@@ -11,6 +11,8 @@ https://{$LINK_IP} {
 		issuer acme {
 			dir https://acme-v02.api.letsencrypt.org/directory
 			profile shortlived
+			# The public firewall only permits ACME validation over HTTP on port 80.
+			disable_tlsalpn_challenge
 		}
 	}
 	header Cache-Control no-store

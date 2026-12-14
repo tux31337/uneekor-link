@@ -32,8 +32,8 @@ AWS의 리전은 서버를 둘 지역이고, 인스턴스는 그 지역에서 �
 
 ### 배포 준비와 검증
 
-1. 개인 프로필로 계정을 확인하고 **비용 승인 후에만** 전용 Lightsail Ubuntu 24.04 x86_64 인스턴스 한 대를 만든다. 예시 이름은 `uneekor-link-test`다. 전용 SSH 키를 사용하고 TCP 22는 관리 PC의 공인 IP 한 개로 제한한다. TCP 80·443은 인증서 검증과 HTTPS/WSS용이다. IPv6 규칙도 확인한다. 8787과 9443은 외부에 열지 않는다.
-2. Rust Linux musl 타깃과 cargo-zigbuild, Zig를 준비한다. Windows에서 아래와 같이 빌드한다. Linux 호스트의 SSH 키 지문은 Lightsail에서 제공하는 호스트 키와 대조한다. 별도 SSH 설정의 `link-personal`은 이 호스트의 ubuntu 사용자와 전용 키를 가리킨다.
+1. 개인 프로필로 계정을 확인하고 **비용 승인 후에만** 전용 Lightsail Ubuntu 24.04 x86_64 인스턴스 한 대를 만든다. 예시 이름은 `uneekor-link-test`다. 전용 SSH 키를 사용하고 TCP 22(SSH)와 443(HTTPS/WSS)은 관리망의 공인 IPv4 한 개(`/32`)로 제한한다. TCP 80은 HTTP-01 인증서 발급·갱신을 위해 모든 IPv4에 허용한다. UDP 443과 IPv6에는 공개 규칙을 추가하지 않는다. 8787과 9443은 외부에 열지 않는다.
+2. Rust Linux musl 타깃과 cargo-zigbuild, Zig를 준비한다. Linux 호스트의 SSH 키 지문을 Lightsail에서 제공하는 호스트 키와 대조하고 전용 설정의 호스트 키 목록에 등록한다. 아래 Windows 예시에서는 전용 설정 파일을 `-F`로 지정한다. `link-personal`은 이 호스트의 ubuntu 사용자와 전용 키를 가리킨다.
 
 ```powershell
 $awsArgs = @('--profile','uneekor-link-personal','--region','ap-northeast-2','--no-cli-pager')
@@ -42,28 +42,33 @@ if ($LASTEXITCODE -ne 0 -or $account -notmatch '^\d{8}4606$') { throw 'Check per
 $name = 'uneekor-link-test'
 $ip = aws lightsail get-instance @awsArgs --instance-name $name --query instance.publicIpAddress --output text
 if ($LASTEXITCODE -ne 0 -or $ip -notmatch '^\d+(\.\d+){3}$') { throw 'Check instance IP' }
+$sshConfig = "$env:USERPROFILE\.ssh\uneekor-link-test\config"
+$sshArgs = @('-F', $sshConfig, '-o', 'StrictHostKeyChecking=yes')
+$target = ssh @sshArgs -G link-personal
+if ($LASTEXITCODE -ne 0 -or $target -notcontains "hostname $ip" -or $target -notcontains 'user ubuntu' -or $target -notcontains 'port 22') { throw 'Check SSH target' }
 cargo build --locked -p link-windows-agent
 if ($LASTEXITCODE -ne 0) { throw 'Agent build failed' }
 cargo zigbuild --locked --release -p link-server --target x86_64-unknown-linux-musl
 if ($LASTEXITCODE -ne 0) { throw 'Linux build failed' }
-ssh link-personal 'mkdir -p -m 700 ~/link-stage'
-scp target/x86_64-unknown-linux-musl/release/link-server deploy/personal/Caddyfile deploy/personal/install.sh link-personal:link-stage/
+ssh @sshArgs link-personal 'mkdir -p -m 700 ~/link-stage'
+if ($LASTEXITCODE -ne 0) { throw 'Check staging directory' }
+scp @sshArgs target/x86_64-unknown-linux-musl/release/link-server deploy/personal/Caddyfile deploy/personal/install.sh link-personal:link-stage/
 if ($LASTEXITCODE -ne 0) { throw 'Upload failed' }
-ssh link-personal "cd link-stage && sudo bash install.sh $ip"
+ssh @sshArgs link-personal "cd link-stage && sudo bash install.sh $ip"
 if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 curl.exe -i "https://$ip/healthz"
 ```
 
 3. [설치 스크립트](deploy/personal/install.sh)는 위 세 파일만 필요하다. 서버에서 Caddy 2.11.9를 다운로드해 SHA-512를 검증하고 최초 실행 시 테스트 전용 키·토큰·클라이언트 ID를 생성한다. 소스 트리, 기존 DB, 운영 키, 로컬 `.env`를 복사하지 않는다. `link-server`는 계정 모드로 루프백에서 실행하며 `https://localhost:9443/accounts/info`의 모의 계정 한 개만 사용한다. 내부 인증서는 이 서버 프로세스만 신뢰한다. 일반 사용자 계정이나 운영 자격을 입력하지 않는다.
-4. HTTPS가 204를 반환하고 인증서 검증이 성공한 후 아래 검사를 실행한다. 테스트 자격은 SSH로 받아 해당 프로세스에만 제공한다. 키 파일이나 토큰을 로그에 출력하지 않는다. `Restart the test link-server now`가 표시되면 180초 안에 다른 터미널에서 `ssh link-personal 'sudo systemctl restart link-server'`를 실행한다. 명령 ID와 관찰 시각을 포함한 이전 결과, 동일 키 재전송, 자동 재접속, 새 명령, 기기 해제를 확인한다. 같은 PC에서 두 클라이언트를 실행하면 인터넷 경유를 확인할 수 있다. LTE 휴대폰과 가정용 PC의 망 분리 검증은 별도다.
+4. HTTPS가 204를 반환하고 인증서 검증이 성공한 후 같은 PowerShell에서 아래 검사를 실행한다. 테스트 자격은 SSH로 받아 해당 프로세스에만 제공한다. 키 파일이나 토큰을 로그에 출력하지 않는다. `Restart the test link-server now`가 표시되면 180초 안에 다른 PowerShell에서 `ssh -F "$env:USERPROFILE\.ssh\uneekor-link-test\config" -o StrictHostKeyChecking=yes link-personal 'sudo systemctl restart link-server'`를 실행한다. 명령 ID와 관찰 시각을 포함한 이전 결과, 동일 키 재전송, 자동 재접속, 새 명령, 기기 해제를 확인한다. 같은 PC에서 두 클라이언트를 실행하면 인터넷 경유를 확인할 수 있다. LTE 휴대폰과 가정용 PC의 망 분리 검증은 별도다.
 
 ```powershell
 & {
     $prior = $env:LINK_ACCESS_TOKEN, $env:LINK_CLIENT_ID, $env:LINK_ORIGIN
     try {
         $env:LINK_ORIGIN = "https://$ip"
-        $env:LINK_ACCESS_TOKEN = ssh link-personal 'sudo sed -n s/^TEST_ACCESS_TOKEN=//p /etc/link-personal/test.env'
-        $env:LINK_CLIENT_ID = ssh link-personal 'sudo sed -n s/^TEST_CLIENT_ID=//p /etc/link-personal/test.env'
+        $env:LINK_ACCESS_TOKEN = ssh @sshArgs link-personal 'sudo sed -n s/^TEST_ACCESS_TOKEN=//p /etc/link-personal/test.env'
+        $env:LINK_CLIENT_ID = ssh @sshArgs link-personal 'sudo sed -n s/^TEST_CLIENT_ID=//p /etc/link-personal/test.env'
         if ($env:LINK_ACCESS_TOKEN -notmatch '^[a-f0-9]{64}$' -or $env:LINK_CLIENT_ID -notmatch '^[a-f0-9]{32}$') { throw 'Check test credentials' }
         node scripts/smoke-account.mjs --remote --wait-restart
     } finally {
@@ -71,6 +76,22 @@ curl.exe -i "https://$ip/healthz"
     }
 }
 ```
+
+### 다른 네트워크에서 테스트하기
+
+집에서 테스트할 때는 **집 네트워크에 연결된 PC**에서 아래 명령을 실행한다. 같은 공인 IPv4를 쓰는 휴대폰도 함께 허용된다. VPN이나 LTE·5G에서는 출구 IP가 달라질 수 있다.
+
+```powershell
+node scripts/ip.mjs status
+node scripts/ip.mjs add
+```
+
+- **준비** · Node 24 최신 패치와 AWS CLI 2.32 이상을 사용한다. 새 PC에는 본인이 보관한 `scripts/.env`를 안전하게 옮기고 본인만 읽을 수 있게 한다. [예시 파일](scripts/.env.example)은 형식만 보여 준다. 루트 폴더의 배포용 `.env`와 구분한다. 개인 AWS 로그인은 [AWS CLI 안내](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)에 따라 `aws login --profile uneekor-link-personal`로 진행한다.
+- **키와 접근 권한** · [로컬 도구](scripts/ip.mjs)는 파일의 `LINK_IP_KEY`를 SHA-256으로 대조한 뒤 개인 AWS 프로필을 사용한다. 키는 이 도구의 실행을 제한한다. AWS 권한이 있는 사용자는 콘솔이나 별도 코드로 직접 변경할 수 있다. AWS 자격을 파일에 넣거나 다른 사람에게 공유하지 않는다.
+- **동작** · 인자 생략 또는 `status`는 조회만 한다. `add`는 [AWS에서 확인한 공인 IPv4](https://checkip.amazonaws.com/) 한 개를 지정된 서울 인스턴스의 TCP 443에 [추가](https://docs.aws.amazon.com/cli/latest/reference/lightsail/open-instance-public-ports.html)하고 기존 규칙을 다시 확인한다. 이미 허용된 IP면 쓰기를 생략한다. 22와 80은 변경하지 않는다. SSH는 필요할 때 별도로 허용한다.
+- **정리** · 등록은 자동 만료되지 않는다. IP가 바뀌거나 테스트가 끝나면 Lightsail의 네트워킹 → IPv4 방화벽에서 기존 관리망을 유지하고 불필요한 443 주소만 제거한다. [접근 제한 검증 절차](docs/work/001-aws-guardrails.md)에 따라 새 연결로 확인한다.
+
+도구를 변경하면 `node --test scripts/ip.test.mjs`로 AWS에 연결하지 않고 검사한다. 키를 교체할 때는 암호학적으로 안전한 임의의 32바이트를 소문자 16진수로 저장하고 해당 64자 문자열의 SHA-256으로 `keyHash`를 갱신한다. 인스턴스를 새로 만들면 대상을 다시 확인한 뒤 ARN의 SHA-256으로 `instanceHash`를 갱신한다. 키 원문, 계정 번호와 실제 IP는 저장소에 남기지 않는다.
 
 ### 운영과 비용 종료
 
