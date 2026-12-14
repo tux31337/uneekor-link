@@ -1,0 +1,491 @@
+use anyhow::{ensure, Context, Result};
+use link_protocol::{
+    Action, AgentMode, AgentResult, Command, CommandState, Device, Outcome, Snapshot, DEV_DEVICE,
+    OBSERVATION_TIMEOUT_MS, START_TTL_MS,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use uuid::Uuid;
+
+pub const DEV_OWNER: &str = "local-dev";
+const ACTIVE: &str = "json_extract(data, '$.state') IN ('accepted','delivered','running')";
+
+pub struct Store(Connection);
+
+impl Store {
+    pub fn open(db: Connection, development: bool) -> Result<Self> {
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS devices (
+               id TEXT PRIMARY KEY, owner TEXT NOT NULL, last_seen_ms INTEGER
+             );
+             CREATE INDEX IF NOT EXISTS device_owner ON devices(owner);
+             CREATE TABLE IF NOT EXISTS registrations (
+               device_id TEXT PRIMARY KEY REFERENCES devices(id),
+               name TEXT NOT NULL, token_hash BLOB NOT NULL UNIQUE
+             );
+             CREATE TABLE IF NOT EXISTS commands (
+               id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id),
+               data TEXT NOT NULL CHECK(json_valid(data)), granted_ms INTEGER
+             );
+             CREATE INDEX IF NOT EXISTS commands_device ON commands(device_id);
+             CREATE TABLE IF NOT EXISTS request_keys (
+               owner TEXT NOT NULL, key TEXT NOT NULL, command_id TEXT NOT NULL REFERENCES commands(id),
+               PRIMARY KEY(owner, key)
+             );",
+        )?;
+        if development {
+            db.execute(
+                "INSERT OR IGNORE INTO devices(id, owner) VALUES(?1,?2)",
+                params![DEV_DEVICE, DEV_OWNER],
+            )?;
+        }
+        db.execute_batch(&format!(
+            "CREATE INDEX IF NOT EXISTS active_commands ON commands(device_id) WHERE {ACTIVE}"
+        ))?;
+        Ok(Self(db))
+    }
+
+    pub fn register(&mut self, owner: &str, name: &str, digest: &[u8]) -> Result<String> {
+        let id = Uuid::new_v4().to_string();
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT INTO devices(id, owner) VALUES(?1,?2)",
+            params![id, owner],
+        )?;
+        tx.execute(
+            "INSERT INTO registrations(device_id,name,token_hash) VALUES(?1,?2,?3)",
+            params![id, name, digest],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn identify(&self, digest: &[u8]) -> Result<Option<(String, String)>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT d.id,d.owner FROM devices d JOIN registrations r ON d.id=r.device_id WHERE token_hash=?1",
+                [digest],
+                |row| Ok((row.get(0)?,row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn revoke(&self, owner: &str, device: &str) -> Result<bool> {
+        Ok(self.0.execute(
+            "DELETE FROM registrations WHERE device_id=?1 AND EXISTS
+             (SELECT 1 FROM devices WHERE id=?1 AND owner=?2)",
+            params![device, owner],
+        )? == 1)
+    }
+
+    pub fn owns(&self, owner: &str, device: &str) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM devices d
+            LEFT JOIN registrations r ON d.id=r.device_id
+            WHERE d.id=?1 AND d.owner=?2 AND (r.device_id IS NOT NULL OR d.id=?3))",
+            params![device, owner, DEV_DEVICE],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn seen(&self, device: &str, now: i64) -> Result<()> {
+        self.0.execute(
+            "UPDATE devices SET last_seen_ms=?1 WHERE id=?2",
+            params![now, device],
+        )?;
+        Ok(())
+    }
+
+    pub fn snapshot(&self, owner: &str, online: impl Fn(&str) -> bool) -> Result<Snapshot> {
+        let mut devices_stmt = self.0.prepare(
+            "SELECT d.id,r.name,d.last_seen_ms FROM devices d LEFT JOIN registrations r ON d.id=r.device_id
+             WHERE d.owner=?1 AND (r.device_id IS NOT NULL OR d.id=?2) ORDER BY d.rowid")?;
+        let devices = devices_stmt
+            .query_map(params![owner, DEV_DEVICE], |row| {
+                let id: String = row.get(0)?;
+                Ok(Device {
+                    online: online(&id),
+                    id,
+                    name: row
+                        .get::<_, Option<String>>(1)?
+                        .unwrap_or_else(|| "개발용 모의 PC".into()),
+                    last_seen_ms: row.get(2)?,
+                    mode: AgentMode::Simulator,
+                    supported_actions: vec![Action::LauncherOpen],
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = self.0.prepare(
+            "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
+             WHERE d.owner=?1 ORDER BY c.rowid DESC LIMIT 20",
+        )?;
+        let mut recent_commands = Vec::new();
+        for data in stmt.query_map([owner], |row| row.get::<_, String>(0))? {
+            recent_commands.push(serde_json::from_str(&data?)?);
+        }
+        Ok(Snapshot {
+            devices,
+            recent_commands,
+        })
+    }
+
+    pub fn command(&self, owner: &str, id: &str) -> Result<Option<Command>> {
+        let data: Option<String> = self
+            .0
+            .query_row(
+                "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
+             WHERE c.id=?1 AND d.owner=?2",
+                params![id, owner],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(data.map(|json| serde_json::from_str(&json)).transpose()?)
+    }
+
+    pub fn prior_request(&self, owner: &str, key: Uuid) -> Result<Option<Command>> {
+        let id: Option<String> = self
+            .0
+            .query_row(
+                "SELECT command_id FROM request_keys WHERE owner=?1 AND key=?2",
+                params![owner, key.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match id {
+            Some(id) => self.command(owner, &id),
+            None => Ok(None),
+        }
+    }
+
+    // Caller serializes submission, device admission and dispatch under the same lock.
+    pub fn accept(
+        &mut self,
+        owner: &str,
+        device: &str,
+        key: Uuid,
+        action: Action,
+        now: i64,
+    ) -> Result<(Command, bool)> {
+        let tx = self.0.transaction()?;
+        let active: Option<String> = tx
+            .query_row(
+                &format!("SELECT data FROM commands WHERE device_id=?1 AND {ACTIVE} LIMIT 1"),
+                [device],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let is_new = active.is_none();
+        let command: Command = match active {
+            Some(json) => {
+                let existing: Command = serde_json::from_str(&json)?;
+                ensure!(existing.action == action, "incompatible active command");
+                existing
+            }
+            None => {
+                let command = Command {
+                    id: Uuid::new_v4().to_string(),
+                    device_id: device.into(),
+                    action,
+                    state: CommandState::Accepted,
+                    outcome: None,
+                    observed_at_ms: None,
+                    created_at_ms: now,
+                    start_by_ms: now + START_TTL_MS,
+                    updated_at_ms: now,
+                };
+                tx.execute(
+                    "INSERT INTO commands(id,device_id,data) VALUES(?1,?2,?3)",
+                    params![command.id, device, serde_json::to_string(&command)?],
+                )?;
+                command
+            }
+        };
+        tx.execute(
+            "INSERT INTO request_keys(owner,key,command_id) VALUES(?1,?2,?3)",
+            params![owner, key.to_string(), command.id],
+        )?;
+        tx.commit()?;
+        Ok((command, is_new))
+    }
+
+    fn record(
+        &self,
+        cmd: &mut Command,
+        state: CommandState,
+        outcome: Option<Outcome>,
+        now: i64,
+        grant: Option<i64>,
+    ) -> Result<()> {
+        cmd.state = state;
+        cmd.outcome = outcome;
+        cmd.updated_at_ms = now;
+        self.0.execute(
+            "UPDATE commands SET data=?1, granted_ms=COALESCE(granted_ms,?2)
+             WHERE id=?3 AND device_id=?4",
+            params![serde_json::to_string(cmd)?, grant, cmd.id, cmd.device_id],
+        )?;
+        Ok(())
+    }
+
+    fn device_command(&self, device: &str, id: &str) -> Result<Option<Command>> {
+        let data: Option<String> = self
+            .0
+            .query_row(
+                "SELECT data FROM commands WHERE id=?1 AND device_id=?2",
+                params![id, device],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(data.map(|json| serde_json::from_str(&json)).transpose()?)
+    }
+
+    pub fn grant(&self, device: &str, id: &str, now: i64) -> Result<Option<i64>> {
+        let Some(mut cmd) = self.device_command(device, id)? else {
+            return Ok(None);
+        };
+        if cmd.state != CommandState::Accepted {
+            return Ok(None);
+        }
+        if now >= cmd.start_by_ms {
+            self.record(
+                &mut cmd,
+                CommandState::Expired,
+                Some(Outcome::StartDeadlineElapsed),
+                now,
+                None,
+            )?;
+            return Ok(None);
+        }
+        // Commit the permission before it can reach the wire. Disconnect is now ambiguous.
+        self.record(&mut cmd, CommandState::Delivered, None, now, Some(now))?;
+        Ok(Some(cmd.start_by_ms))
+    }
+
+    pub fn started(&self, device: &str, id: &str, now: i64) -> Result<()> {
+        if let Some(mut cmd) = self.device_command(device, id)? {
+            if cmd.state == CommandState::Delivered {
+                self.record(&mut cmd, CommandState::Running, None, now, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self, device: &str, id: &str, result: AgentResult, now: i64) -> Result<()> {
+        let mut cmd = self
+            .device_command(device, id)?
+            .context("unknown result id")?;
+        let (state, outcome, observed_at_ms) = match result {
+            AgentResult::SimulatedWindowVisible { observed_at_ms } => (
+                CommandState::Succeeded,
+                Outcome::SimulatedWindowVisible,
+                Some(observed_at_ms),
+            ),
+            AgentResult::StartDeadlineElapsed => {
+                (CommandState::Expired, Outcome::StartDeadlineElapsed, None)
+            }
+            AgentResult::Interrupted => (CommandState::Unknown, Outcome::Interrupted, None),
+        };
+        if cmd.outcome == Some(outcome) && cmd.observed_at_ms == observed_at_ms {
+            return Ok(());
+        }
+        ensure!(
+            matches!(
+                cmd.state,
+                CommandState::Delivered | CommandState::Running | CommandState::Unknown
+            ),
+            "command has no outstanding execution permission"
+        );
+        cmd.observed_at_ms = observed_at_ms;
+        self.record(&mut cmd, state, Some(outcome), now, None)
+    }
+
+    // A crash can interrupt recovery; each persisted transition is independently retryable.
+    pub fn recover(&self, now: i64, connected: impl Fn(&str) -> bool) -> Result<bool> {
+        let mut stmt = self.0.prepare(&format!(
+            "SELECT data,granted_ms FROM commands WHERE {ACTIVE}"
+        ))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut changed = false;
+        for (json, grant) in rows {
+            let mut cmd: Command = serde_json::from_str(&json)?;
+            let disconnected = !connected(&cmd.device_id);
+            let (state, outcome) = match grant {
+                Some(grant) if disconnected || now >= grant + OBSERVATION_TIMEOUT_MS => {
+                    (CommandState::Unknown, Outcome::Interrupted)
+                }
+                None if now >= cmd.start_by_ms => {
+                    (CommandState::Expired, Outcome::StartDeadlineElapsed)
+                }
+                None if disconnected => (CommandState::Failed, Outcome::DisconnectedBeforeStart),
+                _ => continue,
+            };
+            self.record(&mut cmd, state, Some(outcome), now, None)?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn store() -> Store {
+        Store::open(Connection::open_in_memory().unwrap(), true).unwrap()
+    }
+
+    #[test]
+    fn credentials_and_execution_reports_are_scoped_to_one_device() -> Result<()> {
+        let mut db = Store::open(Connection::open_in_memory()?, false)?;
+        let first = db.register("a", "first", b"first-hash")?;
+        let second = db.register("a", "second", b"second-hash")?;
+        let third = db.register("b", "third", b"third-hash")?;
+        let key = Uuid::new_v4();
+        let (cmd, _) = db.accept("a", &first, key, Action::LauncherOpen, 0)?;
+        let (other, _) = db.accept("b", &third, key, Action::LauncherOpen, 0)?;
+        assert_ne!(cmd.id, other.id);
+        assert!(db.grant(&second, &cmd.id, 1)?.is_none());
+        assert!(db.grant(&first, &cmd.id, 1)?.is_some());
+        assert!(db
+            .finish(&second, &cmd.id, AgentResult::Interrupted, 2)
+            .is_err());
+        assert!(db.command("b", &cmd.id)?.is_none());
+        assert!(!db.revoke("b", &first)?);
+        assert!(db.revoke("a", &first)?);
+        assert!(db.identify(b"first-hash")?.is_none());
+        assert!(!db.owns("a", &first)?);
+        db.recover(3, |id| id != first)?;
+        assert_eq!(
+            db.command("a", &cmd.id)?.unwrap().state,
+            CommandState::Unknown
+        );
+        assert_eq!(
+            db.command("b", &other.id)?.unwrap().state,
+            CommandState::Accepted
+        );
+        assert_eq!(db.snapshot("a", |_| false)?.devices.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn two_taps_share_the_active_command_and_both_keys_survive_completion() -> Result<()> {
+        let mut db = store();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let (cmd, fresh) = db.accept(DEV_OWNER, DEV_DEVICE, first, Action::LauncherOpen, 0)?;
+        assert!(fresh);
+        let (same, fresh) = db.accept(DEV_OWNER, DEV_DEVICE, second, Action::LauncherOpen, 1)?;
+        assert!(!fresh);
+        assert_eq!(cmd.id, same.id);
+        db.grant(DEV_DEVICE, &cmd.id, 2)?;
+        db.started(DEV_DEVICE, &cmd.id, 3)?;
+        db.finish(
+            DEV_DEVICE,
+            &cmd.id,
+            AgentResult::SimulatedWindowVisible { observed_at_ms: 4 },
+            5,
+        )?;
+        for key in [first, second] {
+            let prior = db.prior_request(DEV_OWNER, key)?.unwrap();
+            assert_eq!(prior.id, cmd.id);
+            assert_eq!(prior.state, CommandState::Succeeded);
+        }
+        assert!(
+            db.accept(
+                DEV_OWNER,
+                DEV_DEVICE,
+                Uuid::new_v4(),
+                Action::LauncherOpen,
+                6
+            )?
+            .1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn expiry_prevents_start_but_does_not_cancel_a_granted_command() -> Result<()> {
+        let mut db = store();
+        let (first, _) = db.accept(
+            DEV_OWNER,
+            DEV_DEVICE,
+            Uuid::new_v4(),
+            Action::LauncherOpen,
+            0,
+        )?;
+        assert!(db.grant(DEV_DEVICE, &first.id, START_TTL_MS)?.is_none());
+        assert_eq!(
+            db.command(DEV_OWNER, &first.id)?.unwrap().state,
+            CommandState::Expired
+        );
+        let (next, _) = db.accept(
+            DEV_OWNER,
+            DEV_DEVICE,
+            Uuid::new_v4(),
+            Action::LauncherOpen,
+            START_TTL_MS,
+        )?;
+        assert!(db
+            .grant(DEV_DEVICE, &next.id, next.start_by_ms - 1)?
+            .is_some());
+        db.recover(next.start_by_ms + 1, |_| true)?;
+        assert_eq!(
+            db.command(DEV_OWNER, &next.id)?.unwrap().state,
+            CommandState::Delivered
+        );
+        db.recover(next.start_by_ms + OBSERVATION_TIMEOUT_MS, |_| true)?;
+        assert_eq!(
+            db.command(DEV_OWNER, &next.id)?.unwrap().state,
+            CommandState::Unknown
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn disconnect_reconciles_only_with_evidence_from_the_original_command() -> Result<()> {
+        let mut db = store();
+        let (before, _) = db.accept(
+            DEV_OWNER,
+            DEV_DEVICE,
+            Uuid::new_v4(),
+            Action::LauncherOpen,
+            0,
+        )?;
+        db.recover(5, |_| false)?;
+        assert_eq!(
+            db.command(DEV_OWNER, &before.id)?.unwrap().outcome,
+            Some(Outcome::DisconnectedBeforeStart)
+        );
+        let (after, _) = db.accept(
+            DEV_OWNER,
+            DEV_DEVICE,
+            Uuid::new_v4(),
+            Action::LauncherOpen,
+            10,
+        )?;
+        let proof = AgentResult::SimulatedWindowVisible { observed_at_ms: 14 };
+        assert!(db.finish(DEV_DEVICE, &after.id, proof, 11).is_err());
+        db.grant(DEV_DEVICE, &after.id, 12)?;
+        // Even without a "started" acknowledgement the permission may have reached the PC.
+        db.recover(15, |_| false)?;
+        assert_eq!(
+            db.command(DEV_OWNER, &after.id)?.unwrap().state,
+            CommandState::Unknown
+        );
+        db.finish(DEV_DEVICE, &after.id, proof, 100)?;
+        db.finish(DEV_DEVICE, &after.id, proof, 200)?;
+        let restored = db.command(DEV_OWNER, &after.id)?.unwrap();
+        assert_eq!(restored.state, CommandState::Succeeded);
+        assert_eq!(restored.observed_at_ms, Some(14));
+        assert_eq!(restored.updated_at_ms, 100);
+        assert!(db
+            .finish(DEV_DEVICE, &after.id, AgentResult::Interrupted, 201)
+            .is_err());
+        Ok(())
+    }
+}
