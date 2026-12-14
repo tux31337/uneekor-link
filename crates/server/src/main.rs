@@ -14,7 +14,7 @@ use axum::{
 };
 use limits::Group;
 use link_protocol::{
-    now_ms, Command, FromServer, Snapshot, SubmitCommand, DEFAULT_PORT, OFFLINE_SECS,
+    now_ms, AgentMode, Command, FromServer, Snapshot, SubmitCommand, DEFAULT_PORT, OFFLINE_SECS,
 };
 use rusqlite::Connection;
 use std::{
@@ -249,7 +249,16 @@ async fn main() -> anyhow::Result<()> {
         .open(db_path.with_added_extension("lock"))?;
     lock.try_lock()
         .context("another server is using this database")?;
-    let store = store::Store::open(Connection::open(db_path)?, development)?;
+    let dev_mode = if development {
+        Some(match env::var("LINK_DEV_MODE").as_deref() {
+            Err(env::VarError::NotPresent) | Ok("simulator") => AgentMode::Simulator,
+            Ok("launcher") => AgentMode::Launcher,
+            _ => anyhow::bail!("invalid LINK_DEV_MODE"),
+        })
+    } else {
+        None
+    };
+    let store = store::Store::open(Connection::open(db_path)?, dev_mode)?;
     store.recover(now_ms(), |_| false)?;
     let app = App {
         hub: Arc::new(Mutex::new(Hub {

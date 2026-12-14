@@ -1,13 +1,14 @@
 export type Action = 'launcher.open';
 export type CommandState = 'accepted' | 'delivered' | 'running' | 'succeeded' | 'failed' | 'expired' | 'unknown';
-export type Outcome = 'simulated_window_visible' | 'start_deadline_elapsed' | 'disconnected_before_start' | 'interrupted';
+export type Outcome = 'simulated_window_visible' | 'window_visible' | 'session_locked' | 'simulator_busy'
+    | 'occupancy_unknown' | 'window_not_visible' | 'start_deadline_elapsed' | 'disconnected_before_start' | 'interrupted';
 
 export interface Device {
     id: string;
     name: string;
     online: boolean;
     last_seen_ms: number | null;
-    mode: 'simulator';
+    mode: 'simulator' | 'launcher';
     supported_actions: Action[];
 }
 

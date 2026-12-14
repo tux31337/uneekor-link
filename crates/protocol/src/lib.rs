@@ -48,17 +48,23 @@ pub enum CommandState {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMode {
+    #[default]
     Simulator,
+    Launcher,
 }
 
-// A real window observation will have a different result code and adapter.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     SimulatedWindowVisible,
+    WindowVisible,
+    SessionLocked,
+    SimulatorBusy,
+    OccupancyUnknown,
+    WindowNotVisible,
     StartDeadlineElapsed,
     DisconnectedBeforeStart,
     Interrupted,
@@ -68,8 +74,31 @@ pub enum Outcome {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentResult {
     SimulatedWindowVisible { observed_at_ms: i64 },
+    WindowVisible { observed_at_ms: i64 },
+    SessionLocked {},
+    SimulatorBusy {},
+    OccupancyUnknown {},
+    WindowNotVisible {},
     StartDeadlineElapsed,
     Interrupted,
+}
+
+impl AgentResult {
+    pub fn valid_for(self, mode: AgentMode) -> bool {
+        match self {
+            Self::SimulatedWindowVisible { observed_at_ms } => {
+                mode == AgentMode::Simulator && observed_at_ms > 0
+            }
+            Self::WindowVisible { observed_at_ms } => {
+                mode == AgentMode::Launcher && observed_at_ms > 0
+            }
+            Self::SessionLocked {}
+            | Self::SimulatorBusy {}
+            | Self::OccupancyUnknown {}
+            | Self::WindowNotVisible {} => mode == AgentMode::Launcher,
+            Self::StartDeadlineElapsed | Self::Interrupted => true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

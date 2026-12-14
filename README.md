@@ -8,10 +8,33 @@
 | --- | --- |
 | [공유 프로토콜](crates/protocol/src/lib.rs) | 버전 1 메시지, `launcher.open`, 명령 상태, 시작 기한, 허용된 결과 |
 | [중앙 서버](crates/server/src/main.rs) | Axum HTTP·WebSocket, SQLite 기기·요청·결과 저장, 한 PC의 진행 중 명령 합치기, 만료와 단절 복구 |
-| [Windows 실행기](crates/windows-agent/src/main.rs) | 서버로 연결, 하트비트·재연결, 실행 전 기록, 관찰 결과 저장·재보고, 같은 저널의 중복 실행기 차단 |
+| [런처 직접 연결 예제](examples/launcher/LinkClient.cs) | .NET 8 ClientWebSocket, 기기 인증, 하트비트·재접속, 실행 기록과 결과 재전송. WPF 창 처리는 런처에서 연결한다. |
+| [PC 공통 모듈](crates/windows-agent/src/lib.rs) | 서버로 연결, 하트비트·재연결, 실행 전 기록, 관찰 결과 저장·재보고, 같은 저널의 중복 사용 차단 |
 | [RN 클라이언트](packages/mobile-client/src/index.ts) | 의존성 없는 TypeScript 기기·명령 조회, 런처 열기 요청, 초기 스냅샷·실시간 갱신·재연결 |
 
-실행 대상은 `--simulate`로 시작하는 모의 PC다. 성공 결과는 `simulated_window_visible`이며 `observed_at_ms`는 모의 실행기가 상태를 확인한 시각, `updated_at_ms`는 서버가 상태를 기록한 시각이다. 개발 모드는 루프백 PC 한 대, 계정 모드는 계정별로 등록한 PC를 지원한다. 제품용 Windows 어댑터와 기존 RN 화면 연결은 후속 작업이다.
+제품은 [런처 직접 연결](#런처-직접-연결-시험)을 우선한다. 현재 AWS 배포본은 모의 기기만 지원한다. 기본 개발 모드는 [별도 EXE](crates/windows-agent/src/main.rs)를 `--simulate`로 시작하는 모의 PC다. [C# DLL 예제](#pc-연결-방식-전환-시험)도 모의 전용이다. 개발 모드는 루프백 PC 한 대, 계정 모드는 계정별로 등록한 PC를 지원한다.
+
+모바일 앱 없이 AWS에서 등록한 PC까지 확인하려면 [PC 지정 테스트](#모바일-앱-없이-특정-pc로-명령-보내기)를 사용한다. 런처 담당자는 [직접 연결 명세와 메시지 예시](docs/work/004-launcher-direct.md)를 참고한다.
+
+## 런처 직접 연결 시험
+
+[.NET 8 콘솔 예제](examples/launcher/Program.cs)는 Rust DLL 없이 `/v1/agent`에 연결한다. [로컬 TLS 검사 준비](#tls와-배포-후-검증) 후 아래 명령을 실행하면 임시 서버와 계정, 인증서, 기기 자격을 만들어 검증하고 정리한다. Windows에서 .NET 8 대상 빌드와 실행이 가능한 SDK를 사용한다.
+
+```powershell
+cargo build --workspace --locked
+dotnet build examples/launcher/Launcher.csproj --artifacts-path target/dotnet
+node scripts/smoke-account.mjs --launcher
+```
+
+`--launcher`는 로컬 전용이다. 같은 이름의 모의 기기 지정 검사에 이어 기기 모드 구분, C# WSS 명령 수신, 미확인 결과 재전송, 서버 재시작 후 재접속, 하트비트와 등록 해제를 검사한다. 콘솔에는 점유 정보가 없으므로 **`failed / occupancy_unknown`이 정상**이다. 실제 UI 서비스 연결 후에만 `window_visible`을 보고한다.
+
+수동 루프백 시험은 [개발용 프로세스](#개발용-프로세스-실행) 예시에서 서버 시작 전에 `$env:LINK_DEV_MODE = 'launcher'`, `$env:LINK_SERVER_DB = 'state/launcher-server.sqlite3'`를 설정한다. 두 모드는 DB를 분리한다. `$linkAgent` 시작 줄을 아래로 교체하고 나머지 명령은 동일하게 실행한다. 시험 전용 PowerShell에서 진행하고 종료 후 해당 창을 닫는다.
+
+```powershell
+$linkAgent = Start-Process -FilePath 'dotnet' -ArgumentList 'target/dotnet/bin/Launcher/debug/Launcher.dll' -PassThru -WindowStyle Hidden
+```
+
+계정 서버에서는 [등록 절차](docs/work/004-launcher-direct.md#기기-등록과-인증)로 `mode: "launcher"` 기기를 새로 등록한다. 예제는 `LINK_ORIGIN`(HTTPS), `LINK_DEVICE_ID`, `LINK_AGENT_TOKEN`을 받아 실행한다. 실행 기록은 `LINK_JOURNAL_DIR` 또는 기본값 `state/launcher` 아래 기기 ID별로 보관한다. 계정 서버에 직접 연결하는 시험은 새 서버 배포 후 진행한다.
 
 ## 개인 AWS 테스트 서버
 
@@ -159,6 +182,64 @@ const command = await client.openLauncher(deviceId, requestKey);
 
 `DELETE /v1/devices/{id}`는 소유자만 호출할 수 있다. 현재 소켓이 닫히고 새 명령과 재접속이 차단된다. 이미 전달한 시작 허가는 회수할 수 없다. 결과 이력과 기존 요청 키는 소유자가 계속 조회할 수 있다. 실행기는 재접속에서 401을 받으면 종료한다. 해제 후 재등록하려면 해당 PC의 `registration.xml`을 지우고 스크립트를 다시 실행한다.
 
+### 모바일 앱 없이 특정 PC로 명령 보내기
+
+1. 대상 Windows PC에서 위의 `simulate.ps1`을 실행한다. 개발 도구가 없는 PC라면 아래 [모의 실행기 ZIP](#별도-windows-pc용-모의-실행기-zip)을 사용한다. 테스트 클라이언트와 대상 PC 모두 서버의 TCP 443에 접속할 수 있어야 한다. 개인 서버의 허용망은 [네트워크 안내](#다른-네트워크에서-테스트하기)를 참고한다.
+2. 관리 PC에서 Node 24로 [테스트 도구](scripts/launcher-test.mjs)를 실행한다. HTTPS 서버 주소 `LINK_ORIGIN`과 테스트 계정의 `LINK_ACCESS_TOKEN`, `LINK_CLIENT_ID`를 사용한다. 개인 AWS에서는 [배포 준비와 검증](#배포-준비와-검증) 2번의 SSH 대상 대조까지만 실행한 뒤 4번의 자격 설정 블록 안에서 `node scripts/smoke-account.mjs --remote --wait-restart` 한 줄을 아래 코드로 바꾼다. 설치나 재시작은 필요 없다.
+
+```powershell
+# 처음 등록할 때만 PC에 표시된 이름과 코드를 확인해 승인한다.
+$code = Read-Host 'HomePC pairing code (Enter if already registered)'
+if ($code) {
+    node scripts/launcher-test.mjs approve HomePC $code
+    if ($LASTEXITCODE -ne 0) { throw 'Pairing approval failed' }
+    Read-Host 'Press Enter when HomePC displays its device ID'
+}
+node scripts/launcher-test.mjs list
+if ($LASTEXITCODE -ne 0) { throw 'Device lookup failed' }
+$deviceId = Read-Host 'Online test device ID'
+node scripts/launcher-test.mjs open $deviceId
+```
+
+3. 이름이 같은 PC가 있을 수 있으므로 목록에서 대상 PC의 `Simulator device` ID와 온라인 상태를 대조한다. `open`은 전송 전에 `request_key`를 출력하고 최대 15회 결과를 조회한다. `succeeded`와 `simulated_window_visible`은 모의 성공이다. 대상 PC의 `Simulator recorded`에 표시된 `command_id`와 `result.observed_at_ms`가 관리 PC의 `id`, `observed_at_ms`와 같고 해당 ID의 `Server acknowledged`가 왔는지 확인한다. 조회가 끝나도 서버에서 실행 중일 수 있다.
+4. 같은 자격 설정 블록 안에서 명령 ID가 있으면 `node scripts/launcher-test.mjs result <명령-ID>`로 다시 조회한다. 접수 응답을 받지 못했다면 `node scripts/launcher-test.mjs open <기기-ID> <기존-request_key>`로 같은 요청을 재전송한다. 키를 생략하면 새 요청이 된다. 이 도구는 PC 등록을 유지한다. 임시 기기를 자동으로 만들고 해제하려면 [원격 검사](#tls와-배포-후-검증)를 사용한다.
+
+### 별도 Windows PC용 모의 실행기 ZIP
+
+Windows x64 개발 PC에서 [패키지 스크립트](scripts/package-simulator.ps1)를 실행한다. 생성된 `target\link-simulator.zip`에는 릴리스 EXE와 등록 스크립트만 들어 있다. 서버 주소와 계정 자격, 기존 기기 등록 파일은 포함하지 않는다.
+
+```powershell
+.\scripts\package-simulator.ps1
+```
+
+대상 PC로 ZIP만 옮긴 뒤 아래 해시가 빌드 시 출력된 SHA-256과 일치하는지 확인한다. 빈 폴더에 압축을 풀고 예시 주소와 이름을 바꿔 실행한다.
+
+```powershell
+Get-FileHash .\link-simulator.zip -Algorithm SHA256
+Expand-Archive .\link-simulator.zip -DestinationPath .\link-simulator
+Set-Location .\link-simulator
+.\simulate.ps1 -Origin https://link.example.com -Name HomePC -Agent .\link-windows-agent.exe
+```
+
+관리 PC에서 [이름과 코드로 승인](#모바일-앱-없이-특정-pc로-명령-보내기)한다. 실행을 중단한 뒤 같은 Windows 사용자로 마지막 줄을 다시 실행하면 기존 기기 ID와 실행 기록을 재사용한다.
+
+## 요청 제한과 재시도
+
+서버는 각 IP와 요청 그룹의 첫 요청부터 10초 동안 아래 횟수까지 허용한다. 인증 실패도 집계한다. 같은 공유기 뒤의 PC와 앱은 출구 IP가 같으면 한도를 공유한다. `/healthz`는 제외한다.
+
+| 요청 그룹 | 10초당 허용 횟수 |
+| --- | --- |
+| PC 등록 생성 / 교환 | 각각 4 / 32 |
+| 등록 승인 / 기기 해제 | 각각 10 |
+| 기기 목록과 명령 조회 | 합산 40 |
+| 명령 제출 | 12 |
+| 앱 / 실행기 WebSocket 업그레이드 | 각각 16 |
+
+- 기본값은 TCP 상대 주소다. [개인 설치 스크립트](deploy/personal/install.sh)는 루프백 서버에 `LINK_TRUST_PROXY=1`을 설정한다. 이 경우 Caddy가 보낸 `X-Forwarded-For`에 IP가 정확히 하나 있어야 한다. 누락·중복·잘못된 값은 `400 invalid_forwarded_for`로 거부한다. `LINK_BIND=0.0.0.0`에서 이 옵션을 켜면 기동하지 않는다. 현재 Docker Compose 구성에서는 프록시 하나의 한도를 모든 사용자가 공유한다.
+- 횟수를 넘으면 `429 {"error":"rate_limited"}`와 남은 초를 올림한 `Retry-After`를 받는다. 기존 등록 한도는 `429 pairing_limit`을 유지하며 계정별 승인 횟수 초과에도 대기 시간을 제공한다. 앱에서는 `LinkHttpError.status`, `code`, 선택 필드 `retryAfterSeconds`로 확인한다. 같은 명령을 재시도할 때는 기존 요청 키를 유지한다.
+- HTTP 계정 인증은 동시 6건, 앱 소켓은 첫 프레임 대기부터 종료까지 서버 전체 8개다. 한도에 도달하면 새 요청을 `503 {"error":"server_busy"}`로 거절한다. 기존 앱 소켓은 각각 독립적으로 재인증한다. 앱과 실행기는 업그레이드 거절 후 기존 재접속 간격을 적용한다. 실행기는 자격 거부(401) 시 종료한다.
+- Windows 등록 도구는 교환 중 429·503을 받으면 기본 3초와 `Retry-After` 중 긴 시간만큼 기다린 뒤 같은 비밀로 재시도한다. 5분 기한을 넘겨 새 요청을 보내지 않는다.
+
 ## TLS와 배포 후 검증
 
 로컬에서는 Node 24 최신 패치, OpenSSL 3, Caddy 2.11.9를 사용한다. PATH에 없으면 `OPENSSL`과 `CADDY`에 실행 파일 절대 경로를 지정한다. 임시 CA와 HTTPS 모의 계정 API를 만들고 로컬 Caddy를 통과한다. 시스템 인증서 저장소는 변경하지 않는다.
@@ -167,6 +248,8 @@ const command = await client.openLauncher(deviceId, requestKey);
 cargo build --workspace --locked
 node scripts/smoke-account.mjs
 ```
+
+로컬 검사는 같은 IP의 모의 PC 4대가 교환 한도를 넘긴 뒤 `Retry-After`에 맞춰 기존 비밀로 등록을 마치고 모두 해제되는지 확인한다. 기기 목록·명령 조회의 합산 한도, HTTP 인증이 몰릴 때의 앱 연결, 소켓 반환과 재접속도 확인한다. 원격 검사에서는 이 부하를 발생시키지 않는다.
 
 서버 실행 파일 교체까지 시험하려면 `cargo build --release --locked -p link-server` 후 `node scripts/smoke-account.mjs --replace`를 실행한다. 같은 임시 DB에서 디버그 서버를 릴리스 서버로 바꿔 자동 재접속과 저장 결과를 확인한다. 모의 계정의 토큰 폐기 후 앱 소켓이 종료될 때까지 약 30초가 걸린다.
 
@@ -177,6 +260,8 @@ node scripts/smoke-account.mjs --remote
 ```
 
 원격 검사는 새 모의 기기를 등록해 WSS 접속, 명령 왕복, 앱 재구독과 동일 키 조회, 기기 해제 및 폐기 자격 거부를 확인한다. 해제한 테스트 기기의 명령 이력은 남는다. 배포 서버를 재시작하지 않는다. 실제 망 분리와 재배포 검증은 별도 PC에서 스크립트를 실행하고 다른 망의 앱에서 명령을 보낸 뒤, 재배포 전후 같은 기기 ID·명령 ID·관찰 시각과 온라인 복귀를 대조한다.
+
+로컬 검사는 같은 이름으로 등록한 모의 PC 두 대의 기기 ID별 전달도 확인한다. 원격에서 같은 검사를 하려면 `node scripts/smoke-account.mjs --remote --two-pcs`를 실행한다. 한 컴퓨터에서 두 실행기를 띄워 각각의 명령 ID·관찰 시각과 서버 결과를 대조하고, 대상 변경 시 키 충돌과 오프라인 재시도를 확인한 뒤 두 등록을 해제한다. 원격 검사 한 번에 계정의 5분당 승인 한도 5회 중 2회를 사용한다.
 
 ## 로컬에서 전체 흐름 실행
 
@@ -191,6 +276,20 @@ node scripts/smoke.mjs
 마지막 명령은 임시 DB, 임의의 로컬 포트, 서로 다른 두 자격으로 서버와 실행기를 띄운다. 실제 RN용 클라이언트가 명령을 보내고 WebSocket으로 모의 창 표시 결과를 받는다. 미허용 동작·인자, 오프라인 거부, 재전송, 실행기 종료, 서버 재시작 후 앱 재구독도 검사한다. 끝나면 이 시나리오가 시작한 프로세스와 임시 데이터를 정리한다.
 
 Windows에서 `.\target\debug\link-windows-agent.exe --inspect-install`을 실행하면 현재 사용자의 런처 등록 경로와 `UneekorLauncher.exe` 파일 존재 여부를 읽기 전용으로 확인한다. 결과는 로컬 터미널에 표시된다. 이 진단은 서버와 독립적으로 실행되며, 창 표시와 UAC는 실기 검증 항목이다.
+
+### PC 연결 방식 전환 시험
+
+Windows x64에서 위 워크스페이스 빌드 후 .NET 8 SDK 또는 .NET 8 대상 빌드와 실행이 가능한 최신 SDK로 시험한다.
+
+```powershell
+cargo build --locked -p link-windows-agent --example link_embedded_sim
+dotnet build examples/embedded/Embedded.csproj --artifacts-path target/dotnet
+node scripts/smoke.mjs --embedded
+```
+
+[전환 시험](scripts/smoke.mjs)은 같은 임시 기기 자격과 실행 기록을 사용해 별도 EXE → [C# 콘솔 예제](examples/embedded/Program.cs) → 별도 EXE 순서로 연결한다. C# 예제는 [Rust DLL](crates/windows-agent/examples/link_embedded_sim.rs)을 프로세스 안에 로드하고 새 명령을 받으면 모의 창 표시 함수를 호출한다. 별도 EXE 없이 동작하며 예제를 닫으면 오프라인이 된다. 자동 전환은 없다.
+
+내장 DLL 예제는 로컬 개발 서버 전용이다. 기존 Uneekor Launcher와 연결하거나 실제 창을 열지 않는다. 제품 방향은 [PC 연결 방식](docs/remote-control.md#pc-연결-방식)에 정리했다.
 
 ## 개발용 프로세스 실행
 
@@ -232,4 +331,4 @@ $linkServer.Kill()
 - 화면이 활성화될 때 `subscribe(onSnapshot, onState)`를 호출하고 화면 이탈·백그라운드·로그아웃 시 반환된 함수를 호출한다. 앱 소켓은 연결 직후 첫 프레임에서 인증한다. 구독이 성립하면 기기와 최근 명령 최대 20건을 함께 받고, 재접속 시에도 최신 스냅샷부터 다시 시작한다. 마지막으로 받은 상태와 앱의 현재 연결 상태는 따로 표시한다.
 - 실행기 소켓은 업그레이드 요청의 Bearer 자격으로 인증한다. 개발 서버는 사용자와 PC를 하나씩 사전 연결한다. 모바일 앱 배포물에 개발용 자격을 넣거나 이 서버를 외부에 공개하지 않는다.
 
-다음 실기 작업은 [Windows 런처 어댑터](crates/windows-agent/src/launcher.rs)에서 설치된 런처의 창 상태와 점유 여부를 확인하는 것이다. 배포본의 콜드 스타트, 트레이 복원, 잠금, Live Range 샷 수신과 포커스 보존이 검증되면 실제 창 관찰 결과를 프로토콜에 추가한다.
+- `mode`는 `launcher` 또는 `simulator`다. 실제 창 표시 성공은 `window_visible`, 모의 성공은 `simulated_window_visible`이다. [전체 결과 코드](docs/work/004-launcher-direct.md#결과와-앱-표시)를 확인한다. `observed_at_ms`는 PC의 관찰 시각, `updated_at_ms`는 서버의 기록 시각이다.

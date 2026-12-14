@@ -11,13 +11,22 @@ const ACTIVE: &str = "json_extract(data, '$.state') IN ('accepted','delivered','
 
 pub struct Store(Connection);
 
+fn device_mode(is_launcher: bool) -> AgentMode {
+    if is_launcher {
+        AgentMode::Launcher
+    } else {
+        AgentMode::Simulator
+    }
+}
+
 impl Store {
-    pub fn open(db: Connection, development: bool) -> Result<Self> {
+    pub fn open(db: Connection, dev_mode: Option<AgentMode>) -> Result<Self> {
         db.execute_batch(
             "PRAGMA foreign_keys=ON;
              PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS devices (
-               id TEXT PRIMARY KEY, owner TEXT NOT NULL, last_seen_ms INTEGER
+               id TEXT PRIMARY KEY, owner TEXT NOT NULL, last_seen_ms INTEGER,
+               is_launcher INTEGER NOT NULL DEFAULT 0 CHECK(is_launcher IN (0,1))
              );
              CREATE INDEX IF NOT EXISTS device_owner ON devices(owner);
              CREATE TABLE IF NOT EXISTS registrations (
@@ -34,24 +43,58 @@ impl Store {
                PRIMARY KEY(owner, key)
              );",
         )?;
-        if development {
+        // Existing registrations and their pending reports belong to the simulator.
+        if !db
+            .prepare("SELECT * FROM devices")?
+            .column_names()
+            .contains(&"is_launcher")
+        {
             db.execute(
-                "INSERT OR IGNORE INTO devices(id, owner) VALUES(?1,?2)",
-                params![DEV_DEVICE, DEV_OWNER],
+                "ALTER TABLE devices ADD COLUMN is_launcher INTEGER NOT NULL DEFAULT 0
+                 CHECK(is_launcher IN (0,1))",
+                [],
+            )?;
+        }
+        if let Some(mode) = dev_mode {
+            db.execute(
+                "INSERT OR IGNORE INTO devices(id, owner, is_launcher) VALUES(?1,?2,?3)",
+                params![DEV_DEVICE, DEV_OWNER, mode == AgentMode::Launcher],
             )?;
         }
         db.execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS active_commands ON commands(device_id) WHERE {ACTIVE}"
         ))?;
-        Ok(Self(db))
+        let store = Self(db);
+        if let Some(mode) = dev_mode {
+            ensure!(
+                store.mode(DEV_DEVICE)? == mode,
+                "choose a separate LINK_SERVER_DB for each LINK_DEV_MODE"
+            );
+        }
+        Ok(store)
     }
 
-    pub fn register(&mut self, owner: &str, name: &str, digest: &[u8]) -> Result<String> {
+    pub fn mode(&self, device: &str) -> Result<AgentMode> {
+        let flag = self.0.query_row(
+            "SELECT is_launcher FROM devices WHERE id=?1",
+            [device],
+            |row| row.get(0),
+        )?;
+        Ok(device_mode(flag))
+    }
+
+    pub fn register(
+        &mut self,
+        owner: &str,
+        name: &str,
+        digest: &[u8],
+        mode: AgentMode,
+    ) -> Result<String> {
         let id = Uuid::new_v4().to_string();
         let tx = self.0.transaction()?;
         tx.execute(
-            "INSERT INTO devices(id, owner) VALUES(?1,?2)",
-            params![id, owner],
+            "INSERT INTO devices(id, owner, is_launcher) VALUES(?1,?2,?3)",
+            params![id, owner, mode == AgentMode::Launcher],
         )?;
         tx.execute(
             "INSERT INTO registrations(device_id,name,token_hash) VALUES(?1,?2,?3)",
@@ -100,19 +143,23 @@ impl Store {
 
     pub fn snapshot(&self, owner: &str, online: impl Fn(&str) -> bool) -> Result<Snapshot> {
         let mut devices_stmt = self.0.prepare(
-            "SELECT d.id,r.name,d.last_seen_ms FROM devices d LEFT JOIN registrations r ON d.id=r.device_id
+            "SELECT d.id,r.name,d.last_seen_ms,d.is_launcher FROM devices d LEFT JOIN registrations r ON d.id=r.device_id
              WHERE d.owner=?1 AND (r.device_id IS NOT NULL OR d.id=?2) ORDER BY d.rowid")?;
         let devices = devices_stmt
             .query_map(params![owner, DEV_DEVICE], |row| {
                 let id: String = row.get(0)?;
+                let mode = device_mode(row.get(3)?);
                 Ok(Device {
                     online: online(&id),
                     id,
                     name: row
                         .get::<_, Option<String>>(1)?
-                        .unwrap_or_else(|| "개발용 모의 PC".into()),
+                        .unwrap_or_else(|| match mode {
+                            AgentMode::Simulator => "개발용 모의 PC".into(),
+                            AgentMode::Launcher => "개발용 런처".into(),
+                        }),
                     last_seen_ms: row.get(2)?,
-                    mode: AgentMode::Simulator,
+                    mode,
                     supported_actions: vec![Action::LauncherOpen],
                 })
             })?
@@ -273,6 +320,10 @@ impl Store {
     }
 
     pub fn finish(&self, device: &str, id: &str, result: AgentResult, now: i64) -> Result<()> {
+        ensure!(
+            result.valid_for(self.mode(device)?),
+            "invalid result for device mode"
+        );
         let mut cmd = self
             .device_command(device, id)?
             .context("unknown result id")?;
@@ -282,6 +333,19 @@ impl Store {
                 Outcome::SimulatedWindowVisible,
                 Some(observed_at_ms),
             ),
+            AgentResult::WindowVisible { observed_at_ms } => (
+                CommandState::Succeeded,
+                Outcome::WindowVisible,
+                Some(observed_at_ms),
+            ),
+            AgentResult::SessionLocked {} => (CommandState::Failed, Outcome::SessionLocked, None),
+            AgentResult::SimulatorBusy {} => (CommandState::Failed, Outcome::SimulatorBusy, None),
+            AgentResult::OccupancyUnknown {} => {
+                (CommandState::Failed, Outcome::OccupancyUnknown, None)
+            }
+            AgentResult::WindowNotVisible {} => {
+                (CommandState::Failed, Outcome::WindowNotVisible, None)
+            }
             AgentResult::StartDeadlineElapsed => {
                 (CommandState::Expired, Outcome::StartDeadlineElapsed, None)
             }
@@ -336,15 +400,86 @@ impl Store {
 mod tests {
     use super::*;
     fn store() -> Store {
-        Store::open(Connection::open_in_memory().unwrap(), true).unwrap()
+        Store::open(
+            Connection::open_in_memory().unwrap(),
+            Some(AgentMode::Simulator),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_database_and_reconnected_launcher_keep_distinct_modes() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE devices(id TEXT PRIMARY KEY, owner TEXT NOT NULL, last_seen_ms INTEGER);
+             INSERT INTO devices VALUES('dev-pc','local-dev',123);",
+        )?;
+        let mut db = Store::open(conn, Some(AgentMode::Simulator))?;
+        let launcher = db.register(DEV_OWNER, "Home", b"hash", AgentMode::Launcher)?;
+        let (cmd, _) = db.accept(
+            DEV_OWNER,
+            &launcher,
+            Uuid::new_v4(),
+            Action::LauncherOpen,
+            10,
+        )?;
+        db.grant(&launcher, &cmd.id, 11)?;
+        let db = Store::open(db.0, Some(AgentMode::Simulator))?;
+        let devices = db.snapshot(DEV_OWNER, |_| false)?.devices;
+        assert_eq!(devices[0].mode, AgentMode::Simulator);
+        assert_eq!(devices[0].last_seen_ms, Some(123));
+        assert_eq!(devices[1].mode, AgentMode::Launcher);
+        db.recover(12, |_| false)?;
+        let simulated = AgentResult::SimulatedWindowVisible { observed_at_ms: 13 };
+        assert!(db.finish(&launcher, &cmd.id, simulated, 14).is_err());
+        let proof = AgentResult::WindowVisible { observed_at_ms: 13 };
+        assert!(!proof.valid_for(AgentMode::Simulator));
+        assert!(!AgentResult::WindowVisible { observed_at_ms: 0 }.valid_for(AgentMode::Launcher));
+        db.finish(&launcher, &cmd.id, proof, 15)?;
+        db.finish(&launcher, &cmd.id, proof, 16)?;
+        let stored = db.command(DEV_OWNER, &cmd.id)?.unwrap();
+        assert_eq!(stored.state, CommandState::Succeeded);
+        assert_eq!(stored.outcome, Some(Outcome::WindowVisible));
+        assert_eq!(stored.observed_at_ms, Some(13));
+        assert_eq!(stored.updated_at_ms, 15);
+        assert!(Store::open(db.0, Some(AgentMode::Launcher)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn launcher_failures_are_explicit_and_have_no_visibility_timestamp() -> Result<()> {
+        let mut db = Store::open(Connection::open_in_memory()?, Some(AgentMode::Launcher))?;
+        for outcome in [
+            "session_locked",
+            "simulator_busy",
+            "occupancy_unknown",
+            "window_not_visible",
+        ] {
+            let result: AgentResult = serde_json::from_value(serde_json::json!({"kind": outcome}))?;
+            assert!(!result.valid_for(AgentMode::Simulator));
+            let (cmd, _) = db.accept(
+                DEV_OWNER,
+                DEV_DEVICE,
+                Uuid::new_v4(),
+                Action::LauncherOpen,
+                10,
+            )?;
+            db.grant(DEV_DEVICE, &cmd.id, 11)?;
+            db.finish(DEV_DEVICE, &cmd.id, result, 12)?;
+            let stored = serde_json::to_value(db.command(DEV_OWNER, &cmd.id)?.unwrap())?;
+            assert_eq!(stored["state"], "failed");
+            assert_eq!(stored["outcome"], outcome);
+            assert!(stored["observed_at_ms"].is_null());
+        }
+        Ok(())
     }
 
     #[test]
     fn credentials_and_execution_reports_are_scoped_to_one_device() -> Result<()> {
-        let mut db = Store::open(Connection::open_in_memory()?, false)?;
-        let first = db.register("a", "first", b"first-hash")?;
-        let second = db.register("a", "second", b"second-hash")?;
-        let third = db.register("b", "third", b"third-hash")?;
+        let mut db = Store::open(Connection::open_in_memory()?, None)?;
+        let first = db.register("a", "first", b"first-hash", AgentMode::Simulator)?;
+        let second = db.register("a", "second", b"second-hash", AgentMode::Simulator)?;
+        let third = db.register("b", "third", b"third-hash", AgentMode::Simulator)?;
         let key = Uuid::new_v4();
         let (cmd, _) = db.accept("a", &first, key, Action::LauncherOpen, 0)?;
         let (other, _) = db.accept("b", &third, key, Action::LauncherOpen, 0)?;

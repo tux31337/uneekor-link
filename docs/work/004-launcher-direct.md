@@ -1,0 +1,83 @@
+# 004 런처 직접 연결 명세 v1
+
+**2026-12-14 · Link 서버와 .NET 8 예제 로컬 검증 통과 · AWS 배포 및 실제 WPF 연결 전**
+
+## 적용 범위
+
+Uneekor Launcher가 시작되면 C# `ClientWebSocket`으로 Link 서버에 연결하고 트레이에서도 유지한다. 완전히 종료하면 오프라인이다. 기존 로컬 `/ws/v1`은 유지한다. 외부 수신 포트, 별도 EXE, Rust DLL은 필요 없다. 첫 원격 동작은 `launcher.open` 한 개이며 GameDay는 포함하지 않는다.
+
+| 담당 | 구현할 내용 |
+| --- | --- |
+| Link 서버 | 기기 등록·인증, 소유자 확인, 시작 허가, 결과 저장과 앱 전달 |
+| 런처 | 사용자별 등록과 토큰 보호, WSS 연결, 실행 기록, UI 스레드에서 점유 확인·창 복원·관찰 |
+| 모바일 | 이름·코드로 등록 승인, 기기 선택, 명령 제출과 결과 표시. [앱 계약](../../README.md#앱-연결-계약) 참고 |
+
+## 런처 개발자가 시작할 곳
+
+1. [로컬 검사](../../README.md#런처-직접-연결-시험)로 서버와 [독립 실행 예제](../../examples/launcher/Program.cs)를 확인한다. 콘솔에는 창이 없어 `failed / occupancy_unknown`이 정상이다.
+2. [LinkClient.cs](../../examples/launcher/LinkClient.cs)와 [Journal.cs](../../examples/launcher/Journal.cs)를 참고해 런처 시작 시 백그라운드에서 `RunAsync`를 한 번 실행한다. 트레이로 숨길 때는 유지한다. 완전 종료·로그아웃 때 취소하고 종료를 기다린다. 등록별로 다른 실행 기록 폴더를 사용한다.
+3. 예제의 `OpenWindowAsync`를 기존 로컬 명령 처리와 공유하는 WPF 서비스에 연결한다. 기존 `launcher_show`는 UI 작업을 예약하고 응답하며 포커스를 바꿀 수 있다. 원격 요청은 점유·잠금 검사 후 UI 스레드에서 **실제 조작 직전** `canStart()`와 취소 여부를 확인한다. 기한이 지났다면 대기 중인 UI 작업도 실행하지 않는다.
+4. 이미 목표 상태인 창은 다시 활성화하지 않는다. 창을 복원했다면 UI 처리 후 메인 창이 보이고 최소화가 해제됐는지 확인한다. 그 시점에만 `new WindowResult("window_visible", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())`를 반환한다. 예제는 콜백을 최대 10초 기다린다. 콜백은 비동기로 구현하고 취소 신호를 준수한다.
+
+## 기기 등록과 인증
+
+모든 HTTP 본문은 UTF-8 JSON이다. 계정 모드에서는 HTTPS를 사용한다. 아래 값은 형식 예시다.
+
+| 호출자와 요청 | 응답과 다음 행동 |
+| --- | --- |
+| 런처 → `POST /v1/pairings` · `{"name":"HomePC","mode":"launcher"}` | 200 `{"code":"A1B2C3D4E5F6","secret":"<교환 비밀>","expires_in":300}`. 이름과 코드만 표시한다. |
+| 로그인한 앱 → `POST /v1/pairings/approve` · `{"name":"HomePC","code":"A1B2C3D4E5F6"}` | 계정 Bearer와 `Client-Id`가 필요하다. 200 `{"approved":true}`. 이름·코드가 다르거나 만료되면 404다. |
+| 런처 → `POST /v1/pairings/exchange` · `{"secret":"<교환 비밀>"}` | 202 `{"pending":true}`이면 약 3초 후 같은 비밀로 재시도한다. 201 `{"device_id":"<기기 UUID>","agent_token":"<기기 토큰>"}`은 한 번만 반환한다. 404면 새로 등록한다. |
+
+- 런처는 기기 ID와 서버 주소를 함께 저장하고 토큰은 Windows 사용자 DPAPI 또는 자격 증명 관리자로 보호한다. 앱 자격, 기기 토큰, 교환 비밀을 서로 대체하거나 로그에 남기지 않는다. 예제는 등록이 끝난 뒤부터 동작하며 테스트용 환경 변수로 자격을 받는다.
+- HTTP 429·503에는 `Retry-After`와 남은 등록 기한을 적용한다. 등록 해제는 소유자가 `DELETE /v1/devices/{id}`를 호출한다. 해제하면 소켓이 끊긴다. 이미 발급한 시작 허가는 회수되지 않는다.
+- 런처가 `wss://<서버>/v1/agent` 업그레이드 헤더에 `Authorization: Bearer <기기 토큰>`을 넣는다. 401은 재접속을 중지하고 등록 상태를 확인한다. 일시적 단절은 1·2·4·8·16·20초 간격으로 재시도한다. 인증서 검증을 유지한다.
+
+## 메시지 순서
+
+각 행은 4 KiB 이하의 JSON 텍스트 메시지 한 개다. `<id>`는 서버가 발급한 같은 명령 UUID이며 시각은 Unix 밀리초다.
+
+| 방향 | 예시 | 처리 |
+| --- | --- | --- |
+| 런처 → 서버 | `{"type":"hello","version":1,"mode":"launcher"}` | 연결 후 5초 이내 첫 프레임이다. 별도 hello 응답은 없다. |
+| 서버 → 런처 | `{"type":"offer","command_id":"<id>","action":"launcher.open"}` | 현재 연결에서만 ID와 단조 시계의 수신 시점을 기억한다. |
+| 런처 → 서버 | `{"type":"received","command_id":"<id>"}` | 아직 실행하지 않는다. |
+| 서버 → 런처 | `{"type":"start","command_id":"<id>","start_by_ms":1800000030000,"remaining_ms":29500}` | 현재 제안의 ID와 대조하고 실행 전 디스크에 기록한다. |
+| 런처 → 서버 | `{"type":"started","command_id":"<id>"}` | 현재 시각이 절대 기한보다 이르고 제안 수신 후 경과 시간이 잔여 시간보다 짧을 때만 동작한다. |
+| 런처 → 서버 | `{"type":"finished","command_id":"<id>","result":{"kind":"window_visible","observed_at_ms":1800000001000}}` | 결과를 디스크에 먼저 저장한다. |
+| 서버 → 런처 | `{"type":"result_ack","command_id":"<id>"}` | 서버 저장 완료. 재전송 대기만 해제하고 ID와 실행 기록은 보존한다. |
+
+- 런처는 20초마다 `{"type":"heartbeat"}`를 보내고 서버는 `{"type":"heartbeat_ack"}`로 응답한다. 60초 무응답이면 재연결한다. 서버는 유효한 프레임이 60초 동안 없는 기기를 오프라인으로 처리한다.
+- 재접속하면 `hello` 직후 미확인 결과만 재전송한다. 실행 전 기록만 남은 ID는 `interrupted`로 보고한다. 이미 기록한 ID는 다시 실행하지 않는다. 시작 기한은 30초이고 허가 후 90초 내에 결과가 없거나 연결이 끊기면 서버는 `unknown`으로 처리한다. 나중에 같은 기기·명령의 저장된 결과로 복구할 수 있다.
+- 잘못된 버전, 등록 모드와 다른 `hello`, 중복 세션, 다른 기기의 결과나 허용되지 않은 결과는 소켓을 닫고 확인 응답을 보내지 않는다. 반복 시 등록 모드와 구현 버전을 먼저 점검한다.
+
+## 결과와 앱 표시
+
+앱은 [요청 예시](003-server-launcher.md#서버에서-확인할-요청)에 따라 빈 `args`로 제출한다. 202는 접수다. 명령 ID로 조회하거나 구독에서 같은 ID를 찾는다. 재시도는 원래 `request_key`를 유지한다. 오프라인에서 새 키는 409 `device_offline`이다.
+
+| 런처의 `result.kind` | 앱의 `state` | 의미 |
+| --- | --- | --- |
+| `window_visible` | `succeeded` | 잠금 해제된 사용자 세션에서 메인 창 표시와 최소화 해제를 확인했다. 양의 정수 `observed_at_ms`를 같이 보낸다. |
+| `session_locked` | `failed` | 사용자 세션이 잠겨 있다. |
+| `simulator_busy` | `failed` | Live Range 등 사용 중인 화면을 보호하기 위해 창을 올리지 않았다. |
+| `occupancy_unknown` | `failed` | 점유 여부를 판단할 수 없어 조작하지 않았다. |
+| `window_not_visible` | `failed` | UI 처리 후에도 창이 숨겨져 있거나 최소화 상태임을 확인했다. |
+| `start_deadline_elapsed` | `expired` | 기한을 지나 시작하지 않았다. |
+| `interrupted` | `unknown` | 실행 여부나 최종 상태의 근거가 없다. |
+
+앱의 `outcome`은 위 코드와 같다. 성공 외 결과에는 `kind`만 보낸다. 앱에서 해당 `observed_at_ms`는 `null`이다. 서버는 허가 전 단절에 `failed / disconnected_before_start`를 기록할 수 있다. `updated_at_ms`는 서버 저장 시각이다. 창 경로, 진단 원문, 임의 명령은 보내지 않는다.
+
+## 호환성과 원복
+
+기존 v1 프레임을 유지한다. [공유 타입](../../crates/protocol/src/lib.rs)과 [모바일 공개 타입](../../packages/mobile-client/src/index.ts)에 모드와 결과를 추가했다. 기존 DB에 `devices.is_launcher`가 없으면 첫 실행 시 추가한다. 기존 기기와 등록 요청에서 모드를 생략한 기기는 `simulator`다. 모의 성공은 `simulated_window_visible`로만 저장한다. 모드를 바꾸려면 별도로 등록한다. 모드 검사는 기기 자격의 용도를 구분하며 실행 파일 자체를 인증하지 않는다.
+
+신규 결과를 읽을 수 있는 앱과 서버를 준비한 뒤 런처 등록을 시작한다. 구버전 서버는 신규 등록 본문의 `mode` 필드와 신규 결과를 처리하지 못한다. 배포 전 서비스를 정지하고 실행 파일·설정·일관된 DB 사본을 백업한다. 원복 시 신규 요청을 중단하고 변경 후 DB를 보존한 뒤 이전 실행 파일·설정·백업 DB를 함께 복구한다. 백업 이후 등록·해제 및 명령 기록 차이를 대조하고 폐기 자격이 복원되지 않도록 확인한다.
+
+## 빌드 및 검증 기록
+
+2026-12-14 · 기준 커밋 `76bf3b3`과 작업 트리 변경 포함. Windows x64, .NET 8 대상, Node 24, 로컬 Caddy와 모의 계정에서 확인했다.
+
+- Rust 형식 검사와 테스트 11개, TypeScript strict 검사, 개발 모드와 기존 모의 EXE·DLL 전환 검사가 통과했다. 이전 DB 읽기, 모드 분리, 성공·실패 코드와 늦은 성공 복구는 Rust 테스트에서 입력한 결과로 확인했다.
+- 직접 연결 예제에서 로컬 WS 명령 수신과 재시도를 확인했다. [계정 모드 검사](../../scripts/smoke-account.mjs)에서 등록과 C# WSS 연결, 잘못된 모드 거부, 점유 미확인 응답, 오프라인 거절, 미확인 결과 재전송, 서버 교체 후 재접속과 새 명령, 등록 해제 후 401 종료가 통과했다.
+- Linux x86_64 musl 서버를 기존 R3와 별도 경로 `target/launcher-server/x86_64-unknown-linux-musl/release/link-server`에 빌드했다. SHA-256은 `d51d849e73834e164f39b533ac4cc6a16786553db2a568b14cf5265f91ca6692`다. Linux 실행 및 AWS 배포 전이다.
+- 실제 WPF 창과 실계정은 미연결이다. 다음은 [실기 기준](../remote-control.md#첫-명령의-성공-조건)에 따라 트레이·최소화 복원, 잠금, Live Range 포커스·샷 수신 보존, 완전 종료 후 오프라인을 확인한다.

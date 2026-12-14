@@ -1,6 +1,6 @@
 use super::*;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use link_protocol::{AgentMode, AppHello, FromAgent, DEV_DEVICE, VERSION};
+use link_protocol::{AppHello, FromAgent, DEV_DEVICE, VERSION};
 use serde::de::DeserializeOwned;
 use tokio::time::timeout;
 
@@ -119,15 +119,13 @@ pub(super) async fn agent(
 }
 
 async fn agent_session(app: App, mut socket: WebSocket, hash: Option<[u8; 32]>) {
-    if !matches!(
-        first(&mut socket).await,
-        Some(FromAgent::Hello {
-            version: VERSION,
-            mode: AgentMode::Simulator
-        })
-    ) {
+    let Some(FromAgent::Hello {
+        version: VERSION,
+        mode,
+    }) = first(&mut socket).await
+    else {
         return;
-    }
+    };
     let id = Uuid::new_v4();
     let (outbound, mut inbox) = mpsc::channel(8);
     let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
@@ -139,6 +137,9 @@ async fn agent_session(app: App, mut socket: WebSocket, hash: Option<[u8; 32]>) 
                 Some(hash) => hub.store.identify(&hash)?.ok_or_else(auth::unauthorized)?,
                 None => (DEV_DEVICE.to_owned(), store::DEV_OWNER.to_owned()),
             };
+            if hub.store.mode(&device)? != mode {
+                return Err(ApiError::new(StatusCode::CONFLICT, "wrong_device_mode"));
+            }
             if hub.sessions.contains_key(&device) {
                 return Err(ApiError::new(StatusCode::CONFLICT, "already_connected"));
             }

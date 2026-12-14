@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import net from 'node:net';
 import { join } from 'node:path';
 import tls from 'node:tls';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createLinkClient } from '../packages/mobile-client/src/index.ts';
+import { run as runLauncherTest } from './launcher-test.mjs';
 import { cleanup, launch, scratch, stop, waitFor } from './processes.mjs';
 
 const remote = process.argv.includes('--remote');
@@ -19,6 +21,8 @@ const apiKey = randomUUID();
 const root = join(scratch, 'root.pem');
 const keyFile = join(scratch, 'key.txt');
 const host = '127.0.0.1';
+const held = [];
+let holdOther = false;
 let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, client;
 
 async function listen(server) {
@@ -28,7 +32,7 @@ async function listen(server) {
 
 async function startServer(binary) {
     server = launch('link-server', [], {
-        LINK_MODE: 'account', LINK_PORT: String(port ?? 0),
+        LINK_MODE: 'account', LINK_PORT: String(port ?? 0), LINK_TRUST_PROXY: '1',
         LINK_ACCOUNT_URL: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
         LINK_ACCOUNT_CA: root, LINK_API_KEY_FILE: keyFile, LINK_SERVER_DB: join(scratch, 'link.sqlite3'),
     }, binary);
@@ -60,7 +64,9 @@ async function localTLS() {
             res.writeHead(401).end();
             return;
         }
-        res.end(JSON.stringify({ result: 'ok', data: { account_uid: id === app.client_id ? 'one' : 'two', client_id: id } }));
+        const respond = () => res.end(JSON.stringify({ result: 'ok', data: { account_uid: id === app.client_id ? 'one' : 'two', client_id: id } }));
+        if (holdOther && id === other.client_id) held.push(respond);
+        else respond();
     });
     await listen(authServer);
     await startServer();
@@ -90,23 +96,249 @@ async function pair(path, body, status) {
     return response.json();
 }
 
-async function rejectedUpgrade(token) {
+async function rejectedUpgrade(token, path = '/v1/agent', status = 401) {
     await new Promise((resolve, reject) => {
-        const req = https.get(origin + '/v1/agent', { headers: {
+        const req = https.get(origin + path, { headers: {
             Authorization: 'Bearer ' + token, Connection: 'Upgrade', Upgrade: 'websocket',
             'Sec-WebSocket-Key': randomBytes(16).toString('base64'), 'Sec-WebSocket-Version': '13',
         } }, res => {
             res.resume();
-            if (res.statusCode === 401) resolve();
-            else reject(new Error('Expected 401, got ' + res.statusCode));
+            if (res.statusCode === status) resolve();
+            else reject(new Error('Expected ' + status + ', got ' + res.statusCode));
         });
         req.once('upgrade', (_, socket) => { socket.destroy(); reject(new Error('Unexpected upgrade')); });
         req.once('error', reject);
     });
 }
 
+async function checkSocketSlots() {
+    const sockets = [];
+    async function open(credentials) {
+        const ws = new WebSocket(origin.replace('https:', 'wss:') + '/v1/app/events');
+        sockets.push(ws);
+        await waitFor(() => ws.readyState === WebSocket.OPEN, 'app upgrade');
+        if (credentials) {
+            let snapshot;
+            ws.onmessage = event => { snapshot = JSON.parse(event.data); };
+            ws.send(JSON.stringify({ type: 'subscribe', ...credentials }));
+            await waitFor(() => snapshot?.devices, 'app authentication');
+        }
+        return ws;
+    }
+    try {
+        for (let i = 0; i < 7; i++) await open(app);
+        const idle = await open();
+        await rejectedUpgrade(app.access_token, '/v1/app/events', 503);
+        await waitFor(() => idle.readyState === WebSocket.CLOSED, 'first frame timeout', 7000);
+        const invalid = await open();
+        invalid.send(JSON.stringify({ type: 'subscribe', ...app, access_token: 'invalid' }));
+        await waitFor(() => invalid.readyState === WebSocket.CLOSED, 'invalid credentials');
+        const live = await open(app);
+        live.close();
+        await waitFor(() => live.readyState === WebSocket.CLOSED, 'normal close');
+        await open(app);
+    } finally {
+        for (const ws of sockets) ws.close();
+    }
+}
+
+async function checkLocalLimits() {
+    const names = ['PC-0', 'PC-1', 'PC-2', 'PC-3'];
+    const pending = await Promise.all(names.map(name => pair('', { name }, 200)));
+    const denied = await fetch(origin + '/v1/pairings', {
+        method: 'POST', headers: { 'X-Forwarded-For': '192.0.2.1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'PC-4' }),
+    });
+    assert.equal(denied.status, 429);
+    assert.deepEqual(await denied.json(), { error: 'rate_limited' });
+    assert.ok(Number(denied.headers.get('Retry-After')) > 0);
+    for (let i = 0; i < 32; i++) await pair('/exchange', { secret: pending[i % pending.length].secret }, 202);
+    const { secret } = pending[0];
+    const limited = await fetch(origin + '/v1/pairings/exchange', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret }),
+    });
+    assert.equal(limited.status, 429);
+    assert.deepEqual(await limited.json(), { error: 'rate_limited' });
+    const retry = Number(limited.headers.get('Retry-After'));
+    assert.ok(retry > 0 && retry <= 10);
+    const exchangeRetryAt = Date.now() + retry * 1000;
+    await Promise.all(pending.map(({ code }, i) => client.approvePairing(names[i], code)));
+
+    // Block only the second account so the app can still verify over WSS.
+    const second = createLinkClient(origin, () => other);
+    holdOther = true;
+    const slow = Promise.allSettled(Array.from({ length: 6 }, () => second.devices()));
+    try {
+        await waitFor(() => held.length === 6, 'HTTP auth saturation', 3500);
+        await assert.rejects(client.devices(), { status: 503, code: 'server_busy' });
+        let snapshot;
+        const stop = client.subscribe(next => { snapshot = next; });
+        try {
+            await waitFor(() => snapshot, 'WSS during HTTP saturation', 2500);
+        } finally {
+            stop();
+        }
+    } finally {
+        holdOther = false;
+        for (const respond of held.splice(0)) respond();
+    }
+    const completed = await slow;
+    for (const result of completed) assert.equal(result.status, 'fulfilled');
+    // The six slow reads and the 503 all count against the same IP before authentication.
+    for (let i = completed.length + 1; i < 40; i++) await client.devices();
+    let readRetryAt;
+    await assert.rejects(client.devices(), error => {
+        assert.equal(error.status, 429);
+        assert.equal(error.code, 'rate_limited');
+        assert.ok(error.retryAfterSeconds > 0 && error.retryAfterSeconds <= 10);
+        readRetryAt = Date.now() + error.retryAfterSeconds * 1000;
+        return true;
+    });
+    await assert.rejects(client.command(randomUUID()), { status: 429, code: 'rate_limited' });
+    for (let i = 0; i < 16; i++) await rejectedUpgrade(app.access_token);
+    await rejectedUpgrade(app.access_token, '/v1/agent', 429);
+    await checkSocketSlots();
+    await delay(Math.max(0, Math.max(exchangeRetryAt, readRetryAt) - Date.now()));
+    const recovered = await Promise.all(pending.map(({ secret }) => pair('/exchange', { secret }, 201)));
+    const { devices } = await client.devices();
+    assert.equal(devices.length, names.length);
+    for (const [i, { device_id }] of recovered.entries()) {
+        assert.equal(devices.find(d => d.id === device_id)?.name, names[i]);
+    }
+    await Promise.all(recovered.map(({ device_id }) => client.revokeDevice(device_id)));
+    assert.deepEqual((await client.devices()).devices, []);
+    console.log('PASS: four PCs on one IP, shared read quota, HTTP saturation, WSS capacity and slot recovery, pairing recovery');
+}
+
+function startSimulator({ agent_token }) {
+    return launch('link-windows-agent', ['--simulate'], {
+        LINK_AGENT_TOKEN: agent_token, LINK_AGENT_DB: join(scratch, randomUUID() + '.sqlite3'), LINK_ORIGIN: origin,
+        ...remote ? {} : { LINK_AGENT_CA: root },
+    });
+}
+
+async function checkTargeting(name, first, initial, snapshot) {
+    // Two devices may have the same display name. Only their IDs distinguish them.
+    const { code, secret } = await pair('', { name }, 200);
+    await runLauncherTest(client, ['approve', name, code], result => assert.equal(result.approved, true));
+    const peer = await pair('/exchange', { secret }, 201);
+    const device = initial.device_id;
+    const otherId = peer.device_id;
+    const online = id => snapshot()?.devices.some(d => d.id === id && d.online);
+    const run = async (...args) => {
+        const output = [];
+        await runLauncherTest(client, args, value => output.push(value));
+        return output;
+    };
+    const records = agent => agent.output.text.split(/\r?\n/).filter(line => line.startsWith('Simulator recorded '))
+        .map(line => JSON.parse(line.slice('Simulator recorded '.length)));
+    const receipt = command => ({
+        command_id: command.id, result: { kind: 'simulated_window_visible', observed_at_ms: command.observed_at_ms },
+    });
+    try {
+        assert.notEqual(device, otherId);
+        const second = startSimulator(peer);
+        await waitFor(() => online(device) && online(otherId), 'both simulators online');
+        const [devices] = await run('list');
+        for (const id of [device, otherId]) {
+            assert.ok(devices.some(d => d.id === id && d.name === name && d.online));
+        }
+        const output = await run('open', otherId);
+        const key = output[0].request_key;
+        const completed = output.at(-1);
+        assert.equal(completed.device_id, otherId);
+        assert.equal(completed.outcome, 'simulated_window_visible');
+        assert.ok(completed.observed_at_ms > 0);
+        assert.deepEqual((await run('open', otherId, key)).at(-1), completed);
+        assert.deepEqual((await run('result', completed.id)).at(-1), completed);
+        await assert.rejects(run('open', device, key), { status: 409, code: 'request_key_conflict' });
+        const next = (await run('open', device)).at(-1);
+        assert.equal(next.device_id, device);
+        assert.notEqual(next.id, completed.id);
+        assert.notEqual(next.id, initial.id);
+        for (const [agent, command] of [[first, next], [second, completed]]) {
+            await waitFor(() => agent.output.text.includes('Server acknowledged ' + JSON.stringify(command.id)), 'result ack');
+        }
+        await stop(second.child);
+        await waitFor(() => online(device) && snapshot().devices.some(d => d.id === otherId && !d.online), 'only selected simulator offline');
+        await assert.rejects(run('open', otherId), { status: 409, code: 'device_offline' });
+        assert.deepEqual((await run('open', otherId, key)).at(-1), completed);
+        assert.deepEqual(records(first), [receipt(initial), receipt(next)]);
+        assert.deepEqual(records(second), [receipt(completed)]);
+    } finally {
+        await client.revokeDevice(otherId);
+    }
+    console.log('PASS: two same-name simulators, targeted delivery, matching receipts, key conflict and offline retry');
+}
+
+async function checkLauncher(snapshot) {
+    const name = 'Direct-' + randomUUID().slice(0, 8);
+    const { code, secret } = await pair('', { name, mode: 'launcher' }, 200);
+    await client.approvePairing(name, code);
+    const registration = await pair('/exchange', { secret }, 201);
+    const id = registration.device_id;
+    const current = () => snapshot()?.devices.find(d => d.id === id);
+    const dll = fileURLToPath(new URL('../target/dotnet/bin/Launcher/debug/Launcher.dll', import.meta.url));
+    const start = () => launch('dotnet', [dll], {
+        LINK_DEVICE_ID: id, LINK_AGENT_TOKEN: registration.agent_token, LINK_ORIGIN: origin,
+        LINK_AGENT_CA: root, LINK_JOURNAL_DIR: scratch,
+    }, 'dotnet');
+    const waitOnline = async ({ child, output }) => {
+        await waitFor(() => {
+            if (output.error) throw output.error;
+            if (child.exitCode !== null) throw new Error(output.text);
+            return current()?.online;
+        }, 'direct C# WSS').catch(error => { console.error(output.text); throw error; });
+    };
+    const device = await waitFor(current, 'launcher registration');
+    assert.equal(device.mode, 'launcher');
+    assert.equal(device.online, false);
+    const wrong = startSimulator(registration);
+    await waitFor(() => wrong.output.text.includes('connection ended'), 'reject simulator hello');
+    await stop(wrong.child);
+    assert.equal(current().last_seen_ms, null);
+    const launcher = start();
+    await waitOnline(launcher);
+    const key = randomUUID();
+    const command = await client.openLauncher(id, key);
+    const acknowledged = 'Server acknowledged ' + command.id;
+    await waitFor(() => launcher.output.text.includes(acknowledged), 'launcher ack');
+    const result = await waitFor(() => snapshot()?.recent_commands.find(
+        c => c.id === command.id && c.state === 'failed'), 'launcher failure snapshot');
+    assert.equal(result.outcome, 'occupancy_unknown');
+    assert.equal(result.observed_at_ms, null);
+    assert.equal(launcher.output.text.split('Received launcher.open').length - 1, 1);
+    await stop(launcher.child);
+    await waitFor(() => current()?.online === false, 'launcher offline');
+    await assert.rejects(client.openLauncher(id, randomUUID()), { status: 409, code: 'device_offline' });
+    assert.deepEqual(await client.openLauncher(id, key), result);
+
+    // Restore the on-disk state just before the ack. A fresh process must only replay the result.
+    const receipt = join(scratch, id, command.id);
+    await rename(receipt + '.done', receipt + '.pending');
+    const restarted = start();
+    await waitOnline(restarted);
+    await waitFor(() => restarted.output.text.includes(acknowledged), 'replayed result ack');
+    assert.deepEqual(await client.command(command.id), result);
+    assert.ok(!restarted.output.text.includes('Received launcher.open'));
+    return async () => {
+        await waitOnline(restarted);
+        assert.deepEqual(await client.command(command.id), result);
+        assert.equal(current().mode, 'launcher');
+        const fresh = await client.openLauncher(id, randomUUID());
+        await waitFor(() => restarted.output.text.includes('Server acknowledged ' + fresh.id), 'post-restart ack');
+        const seen = (await client.devices()).devices.find(d => d.id === id).last_seen_ms;
+        await waitFor(() => current()?.last_seen_ms > seen, 'idle launcher heartbeat', 25000);
+        await client.revokeDevice(id);
+        await waitFor(() => restarted.child.exitCode === 1 && restarted.output.text.includes('Registration rejected'),
+            'launcher stops on 401');
+        console.log('PASS: direct C# launcher WSS, mode isolation, safe refusal, replay, server restart and revocation');
+    };
+}
+
 try {
     if (remote) {
+        assert.ok(!process.argv.includes('--launcher'), 'The direct launcher test requires local TLS');
         origin = process.env.LINK_ORIGIN;
         assert.ok(origin && new URL(origin).protocol === 'https:' && new URL(origin).origin === origin);
         app.access_token = process.env.LINK_ACCESS_TOKEN;
@@ -116,6 +348,11 @@ try {
         await localTLS();
     }
     client = createLinkClient(origin, () => app);
+    if (!remote) {
+        await checkLocalLimits();
+        await stop(server.child);
+        await startServer();
+    }
     await client.devices();
     const name = 'Simulator-' + randomUUID().slice(0, 8);
     const { code, secret } = await pair('', { name }, 200);
@@ -126,7 +363,7 @@ try {
         await assert.rejects(client.approvePairing('wrong', code), { status: 404 });
         await rejectedUpgrade(app.access_token);
     }
-    await client.approvePairing(name, code);
+    await runLauncherTest(client, ['approve', name, code], result => assert.equal(result.approved, true));
     registered = await pair('/exchange', { secret }, 201);
     const { device_id: device, agent_token: token } = registered;
     await pair('/exchange', { secret }, 404);
@@ -139,10 +376,7 @@ try {
     });
     unsubscribe = subscribe();
     await waitFor(() => snapshot?.devices.some(d => d.id === device), 'initial WSS app snapshot');
-    const agent = launch('link-windows-agent', ['--simulate'], {
-        LINK_AGENT_TOKEN: token, LINK_AGENT_DB: join(scratch, 'agent.sqlite3'), LINK_ORIGIN: origin,
-        ...remote ? {} : { LINK_AGENT_CA: root },
-    });
+    const agent = startSimulator(registered);
     const online = () => snapshot?.devices.find(d => d.id === device && d.online);
     await waitFor(() => {
         if (agent.output.error) throw agent.output.error;
@@ -155,7 +389,12 @@ try {
     const observed = await waitFor(result, 'WSS result');
     assert.equal(observed.outcome, 'simulated_window_visible');
     assert.ok(observed.observed_at_ms > 0);
+    if (!remote || process.argv.includes('--two-pcs')) {
+        await checkTargeting(name, agent, observed, () => snapshot);
+    }
+    let verifyLauncher;
     if (!remote) {
+        if (process.argv.includes('--launcher')) verifyLauncher = await checkLauncher(() => snapshot);
         const second = createLinkClient(origin, () => other);
         let secondSnapshot;
         otherUnsubscribe = second.subscribe(next => { secondSnapshot = next; });
@@ -166,7 +405,11 @@ try {
         for (let i = 0; i < 5; i++) {
             await assert.rejects(second.approvePairing(name, code), { status: 404 });
         }
-        await assert.rejects(second.approvePairing(name, code), { status: 429 });
+        await assert.rejects(second.approvePairing(name, code), error => {
+            assert.equal(error.status, 429);
+            assert.equal(error.code, 'pairing_limit');
+            return error.retryAfterSeconds > 0 && error.retryAfterSeconds <= 300;
+        });
         disconnected = false;
         await stop(server.child);
         await waitFor(() => disconnected, 'disconnect');
@@ -184,6 +427,7 @@ try {
         unsubscribe = subscribe();
     }
     await waitFor(() => online() && result(), 'reconnect', waitRestart ? 90000 : 15000);
+    await verifyLauncher?.();
     assert.deepEqual(result(), observed);
     assert.deepEqual(await client.openLauncher(device, key), observed);
     assert.deepEqual(await client.command(command.id), observed);

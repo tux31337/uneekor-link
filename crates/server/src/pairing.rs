@@ -15,6 +15,7 @@ pub fn digest(token: &str) -> [u8; 32] {
 
 struct Pending {
     name: String,
+    mode: AgentMode,
     code: String,
     owner: Option<String>,
     created: Instant,
@@ -37,6 +38,8 @@ impl Pairings {
 #[serde(deny_unknown_fields)]
 pub struct Create {
     name: String,
+    #[serde(default)]
+    mode: AgentMode,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +85,7 @@ pub async fn create(State(app): State<App>, Json(input): Json<Create>) -> ApiRes
             digest(&secret),
             Pending {
                 name: input.name,
+                mode: input.mode,
                 code: code.clone(),
                 owner: None,
                 created: Instant::now(),
@@ -139,7 +143,9 @@ pub async fn exchange(
             return Ok((StatusCode::ACCEPTED, Json(json!({"pending":true}))));
         };
         let token = secret();
-        let id = hub.store.register(owner, &pair.name, &digest(&token))?;
+        let id = hub
+            .store
+            .register(owner, &pair.name, &digest(&token), pair.mode)?;
         hub.changed(owner);
         hub.pairings.pending.remove(&key);
         Ok((
