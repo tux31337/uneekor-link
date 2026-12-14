@@ -1,0 +1,11 @@
+{
+	admin off
+}
+
+{$LINK_DOMAIN} {
+	header {
+		Cache-Control "no-store"
+		Strict-Transport-Security "max-age=31536000"
+	}
+	reverse_proxy {$LINK_UPSTREAM}
+}

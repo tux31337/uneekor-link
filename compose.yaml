@@ -1,0 +1,39 @@
+name: uneekor-link
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    environment:
+      LINK_MODE: account
+      LINK_BIND: 0.0.0.0
+      LINK_SERVER_DB: /data/server.sqlite3
+      LINK_ACCOUNT_URL: ${LINK_ACCOUNT_URL:?Set the HTTPS accounts/info URL}
+      LINK_API_KEY_FILE: /run/secrets/account_key
+    secrets: [account_key]
+    volumes:
+      - link_data:/data
+  proxy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on: [server]
+    environment:
+      LINK_DOMAIN: ${LINK_DOMAIN:?Set the public DNS name}
+      LINK_UPSTREAM: server:8787
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+secrets:
+  account_key:
+    file: ${LINK_API_KEY_FILE:?Set the path to the account API key file}
+volumes:
+  link_data:
+  caddy_data:
+  caddy_config:
