@@ -1,0 +1,36 @@
+{
+	admin off
+	persist_config off
+	skip_install_trust
+	auto_https disable_redirects
+	default_sni {$LINK_IP}
+}
+
+https://{$LINK_IP} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	header Cache-Control no-store
+	reverse_proxy 127.0.0.1:8787
+}
+
+# The private port must stay separate from the public virtual host.
+https://localhost:9443 {
+	bind 127.0.0.1
+	tls internal
+	@account {
+		method POST
+		path /accounts/info
+		header Api-Key {$TEST_API_KEY}
+		header Access-Token {$TEST_ACCESS_TOKEN}
+		header Client-Id {$TEST_CLIENT_ID}
+	}
+	handle @account {
+		header Content-Type application/json
+		respond `{"result":"ok","data":{"account_uid":"personal-simulator","client_id":"{$TEST_CLIENT_ID}"}}`
+	}
+	respond 401
+}
