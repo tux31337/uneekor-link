@@ -16,3 +16,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+
+[[example]]
+name = "link_embedded_sim"
+crate-type = ["cdylib"]

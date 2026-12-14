@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createLinkClient, LinkHttpError } from '../packages/mobile-client/src/index.ts';
 import { launch, waitFor, stop, scratch, cleanup } from './processes.mjs';
 
@@ -42,14 +43,17 @@ try {
     const connections = [];
     unsubscribe = client.subscribe((next) => { snapshot = next; }, (state) => connections.push(state));
     await waitFor(() => snapshot, 'initial app snapshot');
-    const agent = launch('link-windows-agent', ['--simulate'], {
+    const deviceEnv = {
         LINK_PORT: port, LINK_AGENT_TOKEN: agentToken, LINK_AGENT_DB: join(scratch, 'agent.sqlite3'),
-    });
-    await waitFor(() => {
-        if (agent.output.error) throw agent.output.error;
-        if (agent.child.exitCode !== null) throw new Error(agent.output.text);
-        return snapshot?.devices[0].online;
+    };
+    const standalone = () => launch('link-windows-agent', ['--simulate'], deviceEnv);
+    const waitOnline = ({ child, output }) => waitFor(() => {
+        if (output.error) throw output.error;
+        if (child.exitCode !== null) throw new Error(output.text);
+        return snapshot?.devices.some(d => d.id === device.id && d.online);
     }, 'online device over WebSocket');
+    const agent = standalone();
+    await waitOnline(agent);
 
     async function postRaw(action, args) {
         return fetch(server.url + '/v1/commands', {
@@ -83,6 +87,33 @@ try {
     assert.equal(snapshot.devices[0].online, false);
     assert.deepEqual(snapshot.recent_commands, [observed]);
     console.log('PASS: mobile HTTP + WebSocket, simulated Windows agent, idempotency, authorization, offline admission and restart recovery');
+
+    if (process.argv.includes('--embedded')) {
+        const host = fileURLToPath(new URL('../target/dotnet/bin/Embedded/debug/Embedded.dll', import.meta.url));
+        const embedded = launch('dotnet', [host], deviceEnv, 'dotnet');
+        await waitOnline(embedded);
+        const duplicate = standalone();
+        await waitFor(() => duplicate.child.exitCode !== null, 'duplicate host exit');
+        assert.notEqual(duplicate.child.exitCode, 0);
+        assert.match(duplicate.output.text, /another agent is using this journal/);
+
+        assert.deepEqual(await client.openLauncher(device.id, key), observed);
+        const nextKey = randomUUID();
+        const next = await client.openLauncher(device.id, nextKey);
+        const result = await waitFor(() => snapshot.recent_commands.find(
+            cmd => cmd.id === next.id && cmd.state === 'succeeded',
+        ), 'embedded result');
+        assert.equal(result.outcome, 'simulated_window_visible');
+        const callback = 'Simulated window shown inside .NET host';
+        await waitFor(() => embedded.output.text.includes(callback), 'C# callback');
+        assert.equal(embedded.output.text.split(callback).length - 1, 1);
+        await stop(embedded.child);
+        await waitFor(() => !snapshot.devices[0].online, 'embedded host offline');
+        await assert.rejects(client.openLauncher(device.id, randomUUID()), denied(409, 'device_offline'));
+        await waitOnline(standalone());
+        assert.deepEqual(await client.openLauncher(device.id, nextKey), result);
+        console.log('PASS: standalone to .NET host and back, one device, exclusive journal, one simulated callback');
+    }
 } finally {
     unsubscribe?.();
     await cleanup();
