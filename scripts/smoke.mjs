@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { createLinkClient, LinkHttpError } from '../packages/mobile-client/src/index.ts';
+import { launch, waitFor, stop, scratch, cleanup } from './processes.mjs';
+
+const appToken = randomBytes(32).toString('hex');
+const agentToken = randomBytes(32).toString('hex');
+let unsubscribe;
+
+async function startServer(port) {
+    const { child, output } = launch('link-server', [], {
+        LINK_PORT: String(port),
+        LINK_APP_TOKEN: appToken,
+        LINK_AGENT_TOKEN: agentToken,
+        LINK_SERVER_DB: join(scratch, 'server.sqlite3'),
+    });
+    const url = await waitFor(() => {
+        if (output.error) throw output.error;
+        if (child.exitCode !== null) throw new Error(output.text);
+        return output.text.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    }, 'server listener');
+    return { child, url };
+}
+
+try {
+    const server = await startServer(0);
+    const port = new URL(server.url).port;
+    const client = createLinkClient(server.url, () => appToken);
+    const initial = await client.devices();
+    assert.equal(initial.devices.length, 1);
+    const [device] = initial.devices;
+    assert.equal(device.online, false);
+    assert.equal(device.mode, 'simulator');
+    const denied = (status, code) => (error) =>
+        error instanceof LinkHttpError && error.status === status && (!code || error.code === code);
+    await assert.rejects(createLinkClient(server.url, () => agentToken).devices(), denied(401));
+    await assert.rejects(client.openLauncher(device.id, randomUUID()), denied(409, 'device_offline'));
+    assert.equal((await client.devices()).recent_commands.length, 0);
+
+    let snapshot;
+    const connections = [];
+    unsubscribe = client.subscribe((next) => { snapshot = next; }, (state) => connections.push(state));
+    await waitFor(() => snapshot, 'initial app snapshot');
+    const agent = launch('link-windows-agent', ['--simulate'], {
+        LINK_PORT: port, LINK_AGENT_TOKEN: agentToken, LINK_AGENT_DB: join(scratch, 'agent.sqlite3'),
+    });
+    await waitFor(() => {
+        if (agent.output.error) throw agent.output.error;
+        if (agent.child.exitCode !== null) throw new Error(agent.output.text);
+        return snapshot?.devices[0].online;
+    }, 'online device over WebSocket');
+
+    async function postRaw(action, args) {
+        return fetch(server.url + '/v1/commands', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + appToken, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ device_id: device.id, action, args, request_key: randomUUID() }),
+        });
+    }
+    assert.equal((await postRaw('gameday.start', {})).status, 422);
+    assert.equal((await postRaw('launcher.open', { path: 'unexpected' })).status, 422);
+    const key = randomUUID();
+    const [first, retry] = await Promise.all([
+        client.openLauncher(device.id, key), client.openLauncher(device.id, key),
+    ]);
+    assert.equal(first.id, retry.id);
+    const observed = await waitFor(() => snapshot.recent_commands.find(
+        (cmd) => cmd.id === first.id && cmd.state === 'succeeded',
+    ), 'simulated observation over WebSocket');
+    assert.equal(observed.outcome, 'simulated_window_visible');
+    assert.ok(observed.observed_at_ms > 0);
+    assert.deepEqual(await client.command(first.id), observed);
+    await assert.rejects(client.openLauncher('another-pc', key), denied(409, 'request_key_conflict'));
+    await stop(agent.child);
+    await waitFor(() => !snapshot.devices[0].online, 'offline event');
+    assert.deepEqual(await client.openLauncher(device.id, key), observed);
+    await stop(server.child);
+    await waitFor(() => connections.includes('disconnected'), 'app disconnect');
+    snapshot = undefined;
+    await startServer(port);
+    await waitFor(() => snapshot, 'automatic app reconnect and snapshot');
+    assert.equal(snapshot.devices[0].online, false);
+    assert.deepEqual(snapshot.recent_commands, [observed]);
+    console.log('PASS: mobile HTTP + WebSocket, simulated Windows agent, idempotency, authorization, offline admission and restart recovery');
+} finally {
+    unsubscribe?.();
+    await cleanup();
+}
