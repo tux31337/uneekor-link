@@ -53,7 +53,7 @@ pub struct Exchange {
 }
 
 fn limited() -> ApiError {
-    ApiError(StatusCode::TOO_MANY_REQUESTS, "pairing_limit")
+    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "pairing_limit")
 }
 
 pub async fn create(State(app): State<App>, Json(input): Json<Create>) -> ApiResult<Json<Value>> {
@@ -62,7 +62,10 @@ pub async fn create(State(app): State<App>, Json(input): Json<Create>) -> ApiRes
         || input.name.chars().count() > 64
         || input.name.chars().any(char::is_control)
     {
-        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid_name"));
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_name",
+        ));
     }
     app.with_hub(move |hub| {
         hub.pairings.expire();
@@ -99,13 +102,13 @@ pub async fn approve(
     let owner = app.auth.owner(&headers).await?;
     app.with_hub(move |hub| {
         hub.pairings.expire();
-        let (_, attempts) = hub
-            .pairings
-            .attempts
-            .entry(owner.clone())
-            .or_insert((Instant::now(), 0));
+        let accounts = &mut hub.pairings.attempts;
+        if accounts.len() >= 4096 && !accounts.contains_key(&owner) {
+            return Err(ApiError::busy());
+        }
+        let (start, attempts) = accounts.entry(owner.clone()).or_insert((Instant::now(), 0));
         if *attempts >= 5 {
-            return Err(limited());
+            return Err(limited().retry_after(TTL.saturating_sub(start.elapsed())));
         }
         *attempts += 1;
         let pair = hub

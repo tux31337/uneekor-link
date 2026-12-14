@@ -33,12 +33,14 @@ export type ConnectionState = 'connecting' | 'live' | 'disconnected';
 export class LinkHttpError extends Error {
     readonly status: number;
     readonly code: string;
+    readonly retryAfterSeconds?: number;
 
-    constructor(status: number, code: string) {
+    constructor(status: number, code: string, retryAfterSeconds?: number) {
         super(code);
         this.name = 'LinkHttpError';
         this.status = status;
         this.code = code;
+        this.retryAfterSeconds = retryAfterSeconds;
     }
 }
 
@@ -75,7 +77,9 @@ export function createLinkClient(baseUrl: string, accessToken: () => Credentials
         });
         if (!response.ok) {
             const payload = await response.json().catch(() => null);
-            throw new LinkHttpError(response.status, typeof payload?.error === 'string' ? payload.error : 'request_failed');
+            const retry = response.headers.get('Retry-After');
+            throw new LinkHttpError(response.status, typeof payload?.error === 'string' ? payload.error : 'request_failed',
+                retry && /^\d+$/.test(retry) ? Number(retry) : undefined);
         }
         return response.json() as Promise<T>;
     }

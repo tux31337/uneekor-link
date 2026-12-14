@@ -82,6 +82,7 @@ StateDirectory=link-server
 StateDirectoryMode=0700
 Environment=LINK_MODE=account
 Environment=LINK_BIND=127.0.0.1
+Environment=LINK_TRUST_PROXY=1
 Environment=LINK_SERVER_DB=/var/lib/link-server/server.sqlite3
 Environment=LINK_ACCOUNT_URL=https://localhost:9443/accounts/info
 LoadCredential=key:/etc/link-personal/key

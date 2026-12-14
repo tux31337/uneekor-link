@@ -22,10 +22,22 @@ async fn send(ws: &mut WebSocket, value: &impl serde::Serialize) -> anyhow::Resu
     Ok(())
 }
 
-pub(super) async fn app_events(State(app): State<App>, ws: WebSocketUpgrade) -> Response {
-    ws.max_frame_size(4096)
+pub(super) async fn app_events(
+    State(app): State<App>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let slot = app
+        .app_sockets
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::busy())?;
+    Ok(ws
+        .max_frame_size(4096)
         .max_message_size(4096)
-        .on_upgrade(move |socket| app_session(app, socket))
+        .on_upgrade(move |socket| async move {
+            let _slot = slot;
+            app_session(app, socket).await;
+        }))
 }
 
 async fn app_session(app: App, mut socket: WebSocket) {
@@ -128,7 +140,7 @@ async fn agent_session(app: App, mut socket: WebSocket, hash: Option<[u8; 32]>) 
                 None => (DEV_DEVICE.to_owned(), store::DEV_OWNER.to_owned()),
             };
             if hub.sessions.contains_key(&device) {
-                return Err(ApiError(StatusCode::CONFLICT, "already_connected"));
+                return Err(ApiError::new(StatusCode::CONFLICT, "already_connected"));
             }
             hub.store.seen(&device, now_ms())?;
             hub.changed(&owner);
@@ -196,13 +208,13 @@ fn process(
     frame: FromAgent,
 ) -> ApiResult<Option<FromServer>> {
     if !hub.online(device) {
-        return Err(ApiError(StatusCode::CONFLICT, "stale_session"));
+        return Err(ApiError::new(StatusCode::CONFLICT, "stale_session"));
     }
     let session = hub
         .sessions
         .get_mut(device)
         .filter(|s| s.id == session_id)
-        .ok_or(ApiError(StatusCode::CONFLICT, "stale_session"))?;
+        .ok_or(ApiError::new(StatusCode::CONFLICT, "stale_session"))?;
     session.last_seen = Instant::now();
     let owner = session.owner.clone();
     let now = now_ms();
@@ -210,7 +222,7 @@ fn process(
     hub.changed(&owner);
     Ok(match frame {
         FromAgent::Hello { .. } => {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "duplicate_hello"))
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "duplicate_hello"))
         }
         FromAgent::Heartbeat => Some(FromServer::HeartbeatAck),
         FromAgent::Received { command_id } => {

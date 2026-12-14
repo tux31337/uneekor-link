@@ -18,15 +18,33 @@ if (Test-Path -LiteralPath $file) {
 } else {
     $params = @{ Method = 'Post'; ContentType = 'application/json; charset=utf-8'; MaximumRedirection = 0 }
     $body = @{ name = $Name } | ConvertTo-Json
+    $started = [DateTime]::UtcNow
     $pair = Invoke-RestMethod @params -Uri "$server/v1/pairings" -Body $body
     Write-Host "Approve this PC in the app within 5 minutes: $Name / $($pair.code)"
-    $until = [DateTime]::UtcNow.AddSeconds($pair.expires_in)
+    $until = $started.AddSeconds($pair.expires_in)
     $exchange = @{ secret = $pair.secret } | ConvertTo-Json
-    do {
-        Start-Sleep -Seconds 3
-        if ([DateTime]::UtcNow -ge $until) { throw 'Pairing expired' }
-        $result = Invoke-RestMethod @params -Uri "$server/v1/pairings/exchange" -Body $exchange
-    } while ($result.pending)
+    $delay = 3
+    while ($true) {
+        if ([DateTime]::UtcNow.AddSeconds($delay) -ge $until) { throw 'Pairing expired' }
+        Start-Sleep -Seconds $delay
+        $remaining = [Math]::Floor(($until - [DateTime]::UtcNow).TotalSeconds)
+        if ($remaining -lt 1) { throw 'Pairing expired' }
+        $delay = 3
+        try {
+            $result = Invoke-RestMethod @params -Uri "$server/v1/pairings/exchange" -Body $exchange -TimeoutSec $remaining
+            if (-not $result.pending) { break }
+        } catch {
+            $response = $_.Exception.Response
+            if ([int]$response.StatusCode -notin 429, 503) { throw }
+            # Windows PowerShell and PowerShell 7 expose different response header types.
+            $retry = if ($response.Headers -is [System.Net.WebHeaderCollection]) {
+                $response.Headers['Retry-After']
+            } else {
+                $response.Headers.RetryAfter.Delta.TotalSeconds
+            }
+            if ($retry -as [int] -gt $delay) { $delay = [int]$retry }
+        }
+    }
     $registration = [pscustomobject]@{
         Origin = $server
         Device = [guid]$result.device_id

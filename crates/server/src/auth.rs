@@ -8,6 +8,7 @@ pub enum Auth {
         agent: String,
     },
     Account {
+        http_slots: Semaphore,
         client: Client,
         endpoint: Url,
         key: String,
@@ -27,7 +28,7 @@ struct Account {
 }
 
 pub fn unauthorized() -> ApiError {
-    ApiError(StatusCode::UNAUTHORIZED, "unauthorized")
+    ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized")
 }
 
 pub fn bearer(headers: &HeaderMap) -> ApiResult<&str> {
@@ -74,6 +75,7 @@ impl Auth {
                         .add_root_certificate(reqwest::Certificate::from_pem(&fs::read(path)?)?);
                 }
                 Ok(Self::Account {
+                    http_slots: Semaphore::new(6),
                     client: builder.build()?,
                     endpoint,
                     key,
@@ -95,8 +97,16 @@ impl Auth {
     }
 
     pub async fn owner(&self, headers: &HeaderMap) -> ApiResult<String> {
+        let token = bearer(headers)?;
+        // Each app socket already reserves its own verification capacity until disconnect.
+        let _slot = match self {
+            Self::Account { http_slots, .. } => {
+                Some(http_slots.try_acquire().map_err(|_| ApiError::busy())?)
+            }
+            Self::Development { .. } => None,
+        };
         self.verify(
-            bearer(headers)?,
+            token,
             headers.get("client-id").and_then(|h| h.to_str().ok()),
         )
         .await
@@ -110,6 +120,7 @@ impl Auth {
                 client,
                 endpoint,
                 key,
+                ..
             } => {
                 let id = client_id
                     .filter(|s| !s.is_empty() && s.len() <= 256)
@@ -118,7 +129,7 @@ impl Auth {
                     return Err(unauthorized());
                 }
                 let unavailable =
-                    || ApiError(StatusCode::SERVICE_UNAVAILABLE, "account_unavailable");
+                    || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "account_unavailable");
                 let response = client
                     .post(endpoint.clone())
                     .header("api-key", key)

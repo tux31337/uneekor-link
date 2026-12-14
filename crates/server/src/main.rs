@@ -1,4 +1,5 @@
 mod auth;
+mod limits;
 mod pairing;
 mod sockets;
 mod store;
@@ -8,9 +9,10 @@ use axum::{
     extract::{Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
+use limits::Group;
 use link_protocol::{
     now_ms, Command, FromServer, Snapshot, SubmitCommand, DEFAULT_PORT, OFFLINE_SECS,
 };
@@ -24,7 +26,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Semaphore};
 use uuid::Uuid;
 
 struct Session {
@@ -74,7 +76,7 @@ impl Hub {
         let now = now_ms();
         if let Some(prior) = self.store.prior_request(owner, req.request_key)? {
             if prior.device_id != req.device_id || prior.action != req.action {
-                return Err(ApiError(StatusCode::CONFLICT, "request_key_conflict"));
+                return Err(ApiError::new(StatusCode::CONFLICT, "request_key_conflict"));
             }
             return Ok(prior);
         }
@@ -85,7 +87,7 @@ impl Hub {
         let session = self
             .sessions
             .get(&req.device_id)
-            .ok_or(ApiError(StatusCode::CONFLICT, "device_offline"))?;
+            .ok_or(ApiError::new(StatusCode::CONFLICT, "device_offline"))?;
         let (command, fresh) =
             self.store
                 .accept(owner, &req.device_id, req.request_key, req.action, now)?;
@@ -114,6 +116,7 @@ impl Hub {
 struct App {
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
+    app_sockets: Arc<Semaphore>,
 }
 
 impl App {
@@ -138,15 +141,37 @@ impl App {
     }
 }
 
-struct ApiError(StatusCode, &'static str);
+#[derive(Debug)]
+struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    retry_after: Option<u64>,
+}
 type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
+    fn new(status: StatusCode, code: &'static str) -> Self {
+        Self {
+            status,
+            code,
+            retry_after: None,
+        }
+    }
+
+    fn retry_after(mut self, delay: Duration) -> Self {
+        self.retry_after = Some(delay.as_secs() + u64::from(delay.subsec_nanos() != 0));
+        self
+    }
+
+    fn busy() -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, "server_busy")
+    }
+
     fn not_found() -> Self {
-        Self(StatusCode::NOT_FOUND, "not_found")
+        Self::new(StatusCode::NOT_FOUND, "not_found")
     }
     fn internal() -> Self {
-        Self(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
     }
 }
 impl From<anyhow::Error> for ApiError {
@@ -157,7 +182,14 @@ impl From<anyhow::Error> for ApiError {
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+        let mut response =
+            (self.status, Json(serde_json::json!({ "error": self.code }))).into_response();
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, seconds.into());
+        }
+        response
     }
 }
 
@@ -201,6 +233,7 @@ async fn main() -> anyhow::Result<()> {
         Ok("0.0.0.0") if !development => Ipv4Addr::UNSPECIFIED,
         _ => anyhow::bail!("invalid bind address for this mode"),
     };
+    let limits = Arc::new(limits::Limits::load(bind)?);
     let port: u16 = env::var("LINK_PORT").map_or(Ok(DEFAULT_PORT), |s| s.parse())?;
     let db_path = PathBuf::from(
         env::var_os("LINK_SERVER_DB").unwrap_or_else(|| "state/server.sqlite3".into()),
@@ -226,22 +259,41 @@ async fn main() -> anyhow::Result<()> {
             updates: HashMap::new(),
         })),
         auth: Arc::new(auth),
+        app_sockets: Arc::new(Semaphore::new(8)),
     };
     let router = if development {
         Router::new()
     } else {
         Router::new()
-            .route("/v1/pairings", post(pairing::create))
-            .route("/v1/pairings/approve", post(pairing::approve))
-            .route("/v1/pairings/exchange", post(pairing::exchange))
-            .route("/v1/devices/{id}", axum::routing::delete(pairing::revoke))
+            .route(
+                "/v1/pairings",
+                limits.route(Group::Create, post(pairing::create)),
+            )
+            .route(
+                "/v1/pairings/approve",
+                limits.route(Group::Approve, post(pairing::approve)),
+            )
+            .route(
+                "/v1/pairings/exchange",
+                limits.route(Group::Exchange, post(pairing::exchange)),
+            )
+            .route(
+                "/v1/devices/{id}",
+                limits.route(Group::Revoke, delete(pairing::revoke)),
+            )
     }
     .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
-    .route("/v1/devices", get(devices))
-    .route("/v1/commands", post(submit))
-    .route("/v1/commands/{id}", get(command))
-    .route("/v1/app/events", get(sockets::app_events))
-    .route("/v1/agent", get(sockets::agent))
+    .route("/v1/devices", limits.route(Group::Read, get(devices)))
+    .route("/v1/commands", limits.route(Group::Submit, post(submit)))
+    .route("/v1/commands/{id}", limits.route(Group::Read, get(command)))
+    .route(
+        "/v1/app/events",
+        limits.route(Group::AppSocket, get(sockets::app_events)),
+    )
+    .route(
+        "/v1/agent",
+        limits.route(Group::AgentSocket, get(sockets::agent)),
+    )
     .layer(axum::extract::DefaultBodyLimit::max(4096))
     .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
@@ -250,9 +302,14 @@ async fn main() -> anyhow::Result<()> {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
+            limits.expire(Instant::now());
             let _ = app.with_hub(|hub| Ok(hub.maintain(now_ms())?)).await;
         }
     });
-    axum::serve(listener, router).await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
