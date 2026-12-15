@@ -2,4 +2,5 @@
 /state/
 /node_modules/
 /scripts/phone/node_modules/
+/scripts/account-qr/node_modules/
 .env

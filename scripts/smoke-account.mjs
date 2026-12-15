@@ -9,14 +9,17 @@ import tls from 'node:tls';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createLinkClient } from '../packages/mobile-client/src/index.ts';
+import { checkAccount } from './check-account.mjs';
 import { run as runLauncherTest } from './launcher-test.mjs';
 import { cleanup, launch, scratch, stop, waitFor } from './processes.mjs';
 
 const remote = process.argv.includes('--remote');
 const waitRestart = remote && process.argv.includes('--wait-restart');
 const app = { access_token: randomUUID(), client_id: randomUUID() };
+const launcher = { access_token: randomUUID(), client_id: randomUUID() };
 const other = { access_token: randomUUID(), client_id: randomUUID() };
-const accounts = new Map([[app.access_token, app.client_id], [other.access_token, other.client_id]]);
+const accounts = new Map([app, launcher, other].map(session => [session.access_token, session.client_id]));
+const rejected = new Map();
 const apiKey = randomUUID();
 const root = join(scratch, 'root.pem');
 const keyFile = join(scratch, 'key.txt');
@@ -58,13 +61,18 @@ async function localTLS() {
     authServer = https.createServer({
         cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')),
     }, (req, res) => {
-        const id = accounts.get(req.headers['access-token']);
-        if (!id || req.url !== '/accounts/info' || req.method !== 'POST' ||
-            req.headers['api-key'] !== apiKey || req.headers['client-id'] !== id) {
-            res.writeHead(401).end();
+        const token = req.headers['access-token'];
+        const id = accounts.get(token);
+        if (!id || req.url !== '/accounts/info' || req.method !== 'POST' || req.headers['api-key'] !== apiKey) {
+            res.writeHead(403).end();
             return;
         }
-        const respond = () => res.end(JSON.stringify({ result: 'ok', data: { account_uid: id === app.client_id ? 'one' : 'two', client_id: id } }));
+        const key = req.headers['client-id'] === id ? rejected.get(token) : 'error-invalid-access-token';
+        if (key) {
+            res.writeHead(401).end(JSON.stringify({ result: 'error', data: { errors: { key } } }));
+            return;
+        }
+        const respond = () => res.end(JSON.stringify({ result: 'ok', data: { account_uid: id === other.client_id ? 'two' : 'one', client_id: id } }));
         if (holdOther && id === other.client_id) held.push(respond);
         else respond();
     });
@@ -86,6 +94,29 @@ async function localTLS() {
         if (proxy.child.exitCode !== null) throw new Error(proxy.output.text);
         return (await fetch(origin + '/healthz').catch(() => null))?.status === 204;
     }, 'Caddy HTTPS');
+}
+
+async function checkLocalSessions() {
+    const endpoint = 'https://' + host + ':' + authServer.address().port + '/accounts/info';
+    const sessions = { endpoint, key: apiKey, app, launcher, other };
+    const pc = createLinkClient(origin, () => launcher);
+    const revoked = 'error-expired-access-token';
+    const expired = 'error-invalid-expired-access-token';
+    for (const [step, appError, pcError] of [
+        ['identity'], ['logout-app', revoked], ['logout-launcher', null, revoked],
+        ['logout-all', revoked, revoked], ['expire-app', expired],
+    ]) {
+        await checkAccount(step, sessions, () => {
+            if (appError) rejected.set(app.access_token, appError);
+            if (pcError) rejected.set(launcher.access_token, pcError);
+        });
+        for (const [reader, error] of [[client, appError], [pc, pcError]]) {
+            if (error) await assert.rejects(reader.devices(), { status: 401 });
+            else await reader.devices();
+        }
+        rejected.clear();
+    }
+    console.log('PASS: mock account identity, client mismatch, expiry, single and all-session logout');
 }
 
 async function pair(path, body, status) {
@@ -351,6 +382,9 @@ try {
     }
     client = createLinkClient(origin, () => app);
     if (!remote) {
+        await checkLocalSessions();
+        await stop(server.child);
+        await startServer();
         await checkLocalLimits();
         await stop(server.child);
         await startServer();
@@ -396,6 +430,7 @@ try {
     }
     const verifyLauncher = process.argv.includes('--launcher') ? await checkLauncher(() => snapshot) : undefined;
     if (!remote) {
+        assert.deepEqual(await createLinkClient(origin, () => launcher).command(command.id), observed);
         const second = createLinkClient(origin, () => other);
         let secondSnapshot;
         otherUnsubscribe = second.subscribe(next => { secondSnapshot = next; });
@@ -448,7 +483,7 @@ try {
     assert.deepEqual(await client.command(command.id), observed);
     if (!remote) {
         disconnected = false;
-        accounts.delete(app.access_token);
+        rejected.set(app.access_token, 'error-expired-access-token');
         await assert.rejects(client.devices(), { status: 401 });
         await waitFor(() => disconnected, 'revalidation of revoked app session', 40000);
     }

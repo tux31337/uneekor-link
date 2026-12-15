@@ -1,6 +1,6 @@
 # 008 기기 등록과 계정 전환
 
-2026-12-15 · 요구사항과 개발 계획 정리 · 설계 및 구현 전
+2026-12-15 · 공유 API QR 시험 세션 발급·갱신·종료 통과 · 실제 앱·런처 비교 전
 
 [제품 기준](../remote-control.md#기기-등록과-제어-권한)에 따라 한 PC를 번갈아 쓰는 사용자가 각자 한 번 등록하고, 자기 세션에서만 제어하도록 한다. 기기 식별과 제어 허용 조건을 분리해 향후 로그인 정책이 바뀌어도 등록 관계를 보존한다. 포맷 이후 물리적 기기 추적과 런처 종료 상태에서의 원격 실행은 이번 범위에서 제외한다.
 
@@ -65,9 +65,32 @@
 - [기존 계정 API 경로](../../../uneekor-api/src/accounts/auth/auth.controller.ts) 중 `GET /v2/accounts/token/validate`는 선택적인 레거시 `member_id`를 돌려준다. `POST /v2/accounts/info`는 같은 검증을 거쳐 `account_uid`와 `account_id`를 반환하므로 계정과 세션을 동시에 확인하는 기존 경로 후보다. 두 경로 모두 설정된 API 키가 필요하다. `/v2`는 기본 접두사다. `/accounts/token/verify`는 Refine용 토큰을 새로 발급한다.
 - 기존 경로 사용 여부를 정하려면 Link의 API 키 사용 범위와 대상 환경의 응답을 확인한다. 로그인 세션의 유효성은 재검증 시점에 알 수 있다. 이미 연결된 Link 세션에 로그아웃을 반영하는 시점과 계정 비활성 상태 처리, Link OTP에서 인증 완료 이메일을 얻는 방식은 후속 설계에서 정한다.
 
-### 다음 작업 · 스테이징 계정과 세션 확인
+### 런처 웹과 Link의 계정 요청 비교
 
-스테이징에서 Link가 사용하도록 허용된 API 키와 시험 계정으로 기존 `POST /v2/accounts/info`를 먼저 확인한다. 결과에는 응답 상태와 계정 식별자의 일치 여부를 남긴다.
+2026-12-15 · 로컬 `uneekor-launcher-web`의 `jm/3.1` 작업 트리와 WPF `3.0`을 대조했다.
+
+- [런처 웹 환경 설정](../../../uneekor-launcher-web/src/lib/env.ts)은 빌드 시 `NEXT_PUBLIC_REST_API_ENDPOINT`와 `NEXT_PUBLIC_API_KEY`를 읽는다. 현재 production 설정과 로컬 `static_fe_staging_261130.zip`의 REST 기본 주소가 같다. 빌드의 staging 표시만으로 별도 시험 서버인지 판단할 수 없다. Link는 대상 주소와 키를 따로 지정한다.
+- [런처 웹 요청](../../../uneekor-launcher-web/src/lib/http/api-http.ts)은 현재 계정의 액세스 토큰과 [WPF 초기화 응답](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Auth.cs)의 `clientId`를 사용한다. [오너 계정 조회](../../../uneekor-launcher-web/src/api/user/me.ts)는 [폼](../../../uneekor-launcher-web/src/lib/http/create-http.ts)에 `client_id`와 [fetchSubProfiles=true](../../../uneekor-launcher-web/src/queries/user/queries.ts)를 담는다. [RN](../../../uneekor-mobileapp/src/data/client/user.ts)과 [Link](../../crates/server/src/auth.rs)는 빈 JSON 객체를 보낸다. 세 경로 모두 `Api-Key`, `Client-Id`, `Access-Token` 헤더를 사용한다. [API 토큰 추출](../../../uneekor-api/src/utils/selectors.ts)은 헤더를 읽으며 [본문 필드](../../../uneekor-api/src/accounts/auth/dto/auth-info.dto.ts)는 선택 사항이다.
+- [오너 토큰 저장](../../../uneekor-launcher-web/src/features/auth/actions/token-vault.ts)은 로그인과 갱신 때 WPF로 `UpdateToken`을 보낸다. [401 재시도](../../../uneekor-launcher-web/src/features/auth/actions/auth-retry.ts)는 계정별 갱신 후 한 번만 허용한다. Link 시험은 갱신 전 원래 액세스 토큰으로 판정한다. WPF [현재 기기 ID](../../../uneekor-launcher/UneekorLauncher/Models/MachineModel.cs)는 MachineCode이므로 Windows 사용자별 등록을 증명하지 않는다.
+- [런처 웹 로그아웃](../../../uneekor-launcher-web/src/features/auth/actions/session.ts)은 서버 요청이 실패해도 로컬에서 계정을 지운다. [RN 로그아웃](../../../uneekor-mobileapp/src/hooks/auth-context.tsx)은 `clearSession`이 끝난 뒤 [userClient.logout()](../../../uneekor-mobileapp/src/data/client/user.ts)을 호출한다. [removeAuthCredentials](../../../uneekor-mobileapp/src/utils/auth-utils.ts)가 캐시를 `null`로 바꾸고 저장소도 지운다. [요청 인터셉터](../../../uneekor-mobileapp/src/data/client/http-client.ts)가 이때 인증 정보를 다시 읽으므로 중간에 새 로그인이 없는 일반 경로에서 `Access-Token`은 빈 문자열이다. [계정 서비스](../../../uneekor-api/src/accounts/auth/auth.service.ts)의 `logout`은 유효한 서명이 없으면 세션을 폐기하지 않고도 성공을 반환한다. 소스 대조 결과이며 실기 전이다. RN 담당자와 기존 세션의 토큰으로 로그아웃을 보내고 실패해도 로컬 상태를 정리하는 순서를 맞춘 뒤, 원래 토큰의 거절을 확인한다.
+
+### 다음 작업 · 공유 API 계정과 세션 확인
+
+2026-12-15 · [공유 API와 런처 키](../../README.md#공유-api와-런처-키로-로컬-시험)로 런처 세션 조회와 [QR 시험 세션 확인](../../README.md#qr로-시험-세션-확인)을 각각 통과했다. 다음은 동일 시험 계정에 로그인한 앱과 런처의 실제 세션을 각각 조회해 계정이 일치하는지 확인하는 것이다. 각 로그인 모듈을 통해 현재 세션을 받아 매번 토큰을 복사하는 절차를 피한다.
+
+**[QR 시험 도구](../../scripts/account-qr/index.mjs)** — [런처 웹의 QR 로그인](../../../uneekor-launcher-web/src/lib/qr-login/qr-login-channel.ts)과 같은 Socket.IO 경로 `/qrlogin`에 런처 키와 실행별 UUID로 한 번 연결한다. [로그인 QR](../../../uneekor-api/src/qrcodelogin/qrcodelogin.controller.ts)은 `GET /v2/qrcodelogin/qrcode/{client_id}?multi=false`로 요청한다. [PC의 임시 화면](../../scripts/account-qr/page.mjs)은 루프백 임의 경로에서 PNG를 표시하고 3분 대기 종료나 연결 해제, 로그인 수신 시 닫힌다. 앱에서 승인하면 `login` 이벤트로 시험 세션을 받는다. 도구는 토큰을 메모리에만 보관하고 Link에 보내지 않는다. 앱 자체의 세션과 Link 기기 등록은 별도 검증 대상이다.
+
+[세션 검사](../../scripts/account-qr/session.mjs)는 다음 순서로 진행한다. HTTP는 런처 키와 시험 클라이언트 ID를 사용하고 조회·로그아웃에는 액세스 토큰을 추가한다. 리디렉션과 자동 재시도는 허용하지 않는다.
+
+| 단계 | 요청과 통과 기준 |
+| --- | --- |
+| 계정 확인 | `POST /v2/accounts/info`에 `{}`를 보내 로그인 응답의 계정·클라이언트와 대조한다. 다른 임의 ID로 같은 토큰을 조회하면 401과 `error-invalid-access-token`이 와야 한다. |
+| 갱신 | 초 단위 발급 시각이 달라지도록 기다린 뒤 [POST /v2/accounts/token](../../../uneekor-api/src/accounts/auth/auth.controller.ts)에 `account_uid`와 `refresh_token`을 보낸다. 새 액세스 토큰으로 원래 계정과 같은 클라이언트가 조회되어야 한다. |
+| 종료 | 로그인 응답의 `client_id`와 토큰의 `aud`가 시험 ID에 일치하면 중간 검사 실패 시에도 최초 토큰으로 `POST /v2/accounts/logout`을 호출한다. 최초·갱신 토큰을 갱신 없이 재조회해 모두 401과 `error-expired-access-token`을 확인한다. 자연 만료, 다른 사유의 401, 통신 실패는 통과로 인정하지 않는다. |
+
+서버 로그아웃 대상은 토큰의 서명된 `aud`로 정해진다. 로컬에서 읽은 `aud`는 다른 클라이언트의 로그아웃을 방지하는 용도로만 쓰고, 서명·계정 검증은 API에 맡긴다. [QR 서비스](../../../uneekor-api/src/qrcodelogin/qrcodelogin.service.ts)의 소스상 미사용 QR 유효기간은 30분이다. 대기 종료가 QR을 회수하지는 않는다. 응답 유실이나 강제 종료 시 [시험 세션 정리 안내](../../README.md#qr로-시험-세션-확인)를 따른다.
+
+**실제 앱·런처 연동 제안** — [RN 로그인 모듈](../../../uneekor-mobileapp/src/data/client/http-client.ts)과 [런처 웹](../../../uneekor-launcher-web/src/features/auth/actions/token-refresh.ts)이 각자의 세션을 갱신한다. [Link 모바일 클라이언트](../../packages/mobile-client/src/index.ts)는 HTTP 요청과 소켓 재연결 때 앱에서 현재 자격을 받는다. RN 담당자와 토큰 공급자 연결을 맞추고 WPF는 오너의 `UpdateToken`과 `DeleteToken`을 반영한다. Link 서버에 갱신 토큰을 보내지 않는다. 실제 두 기기에서 같은 계정으로 로그인한 뒤 계정 일치와 개별 로그아웃을 검증한다. 로그아웃·만료 거절을 확인할 때는 갱신 없이 원래 액세스 토큰으로 재조회한다.
 
 | 확인할 상황 | 기대 결과 |
 | --- | --- |
@@ -76,13 +99,13 @@
 | 앱이나 런처 중 한쪽에서 로그아웃한 뒤 기존 토큰으로 재조회 | 로그아웃한 클라이언트의 토큰은 거절되고, 같은 계정의 다른 클라이언트 세션은 유효하다. |
 | 계정 전체 로그아웃 뒤 기존 토큰으로 재조회 | 앱과 런처의 기존 토큰이 모두 거절된다. |
 
-통과하면 기존 경로를 사용하고 Link의 세션 재검증 시점과 API 일시 장애 시 명령 처리를 설계한다. 스테이징에서 기존 경로의 호출 권한이나 계정·세션 응답이 요구를 충족하지 못하면, Uneekor API에 필요한 계정·세션 검증 변경만 검토한다. 이후 첫 PC와 첫 휴대폰을 함께 등록하는 QR 흐름을 설계하고, 추가·교체·해제용 OTP를 이어서 구체화한다.
+통과하면 기존 경로를 사용하고 Link의 세션 재검증 시점과 API 일시 장애 시 명령 처리를 설계한다. 공유 API에서 기존 경로의 호출 권한이나 계정·세션 응답이 요구를 충족하지 못하면, Uneekor API에 필요한 계정·세션 검증 변경만 검토한다. 이후 첫 PC와 첫 휴대폰을 함께 등록하는 QR 흐름을 설계하고, 추가·교체·해제용 OTP를 이어서 구체화한다.
 
 ## 개발 순서
 
 | 순서 | 할 일 | 완료 기준 |
 | --- | --- | --- |
-| 0. 기존 계정 API 확인 | [스테이징 계정과 세션 확인](#다음-작업--스테이징-계정과-세션-확인)을 진행한다. WPF 창 제어 실기와 별도로 진행할 수 있다. | 기존 경로 사용 여부와 필요한 계정·세션 검증 변경 범위를 정한다. |
+| 0. 기존 계정 API 확인 | [공유 API 계정과 세션 확인](#다음-작업--공유-api-계정과-세션-확인)을 진행한다. WPF 창 제어 실기와 별도로 진행할 수 있다. | 기존 경로 사용 여부와 필요한 계정·세션 검증 변경 범위를 정한다. |
 | 1. 실제 로그인 확인 | [남은 WPF 실기](../handoff.md#이후-wpf-실기) 1~4를 진행한다. 기획과 병행해 RN 담당자와 모바일 식별 정보의 유지 범위를 확인한다. | 로그인·로그아웃·계정 전환 시점과 실기 결과를 기록한다. 모의 계정 시험의 한계를 명시한다. |
 | 2. DB와 API 설계 | Uneekor API와 Link 서버가 각각 관리할 데이터와 인증 책임을 정한다. Link와 WPF는 Codex가, RN 화면은 앱 담당자가 맡는다. 런처 계정과 모바일 기기를 검증할 방법과 명령·구독·해제의 계정 범위를 설계한다. | 승인·거절·재시도 예시, 구버전 처리, DB 이전과 원복안을 검토한다. |
 | 3. 서버와 프로토콜 | 기기와 계정별 등록을 분리하고 권한 검사를 적용한다. 기존 등록은 독립적으로 보존하고 이름이나 하드웨어 값으로 자동 병합하지 않는다. | 복제 DB에서 이전과 원복, 계정별 이력 격리, 같은 요청 키 재전송과 세션 교체를 테스트한다. |
@@ -121,6 +144,26 @@
 | PC 포맷·휴대폰 초기화·교체 | 신규 등록 전 제어 불가 | 깨끗한 시험 환경과 새 단말로 확인 |
 | 향후 로그인 조건 변경을 가정한 단위 테스트 | 같은 등록 데이터에서 로그인 조건만 바뀐다. 미등록·해제된 기기는 계속 차단한다. | 정책 입력만 교체하고 동일 데이터로 비교 |
 
+## RN 로그아웃 후속 과제
+
+2026-12-15 · 3단계 사전 검사. RN `3965824c`와 런처 웹 `e330b2f05`의 계정 조회·로그아웃 소스를 Node에서 실행했다. 세션·저장소·UI와 Axios 네트워크 어댑터를 모의 처리했다. RN은 조회 시 원래 토큰을 보냈지만 로그아웃 시에는 클라이언트 ID만 맞고 토큰이 빠졌다. 런처 웹의 [signOutOwner](../../../uneekor-launcher-web/src/features/auth/actions/session.ts)는 이 기기 로그아웃에 기존 오너 토큰과 클라이언트 ID를 보낸 뒤 로컬 세션을 지웠다. 실제 앱·WPF의 계정 일치와 서버 폐기 여부는 아직 확인하지 않았다.
+
+RN 담당자 검토용 수정안은 미적용 상태다. 앱 원본과 설치된 앱은 변경하지 않았다. 이전 PC의 `target/account008/rn-logout.patch`는 Git에서 제외되므로 다른 PC에서는 아래 내용을 기준으로 최신 RN 소스와 대조한다.
+
+| 파일 | 모의 검증에 사용한 변경 |
+| --- | --- |
+| [auth-context.tsx](../../../uneekor-mobileapp/src/hooks/auth-context.tsx) | 로그아웃 시작 시 `getAuthGeneration()`을 기억한다. 푸시·기기 정리 후에도 같은 세션이면 `userClient.logout(generation)`을 먼저 호출한다. 성공·실패 모두 `finally`에서 같은 세션일 때만 `clearSession('/onboarding')`으로 정리한다. |
+| [user.ts](../../../uneekor-mobileapp/src/data/client/user.ts) | 로그아웃 요청에 `_authGeneration`과 5초 제한 시간을 전달한다. |
+| [http-client.ts](../../../uneekor-mobileapp/src/data/client/http-client.ts) | `HttpClient.post`에서 `SessionRequest` 설정을 받아 요청 직전 로그인 세대를 확인한다. 로그아웃 401에는 자동 갱신·재시도를 생략한다. |
+
+수정안은 세 파일의 타입 검사와 모의 검사 5건을 통과했다. 성공·통신 실패·401에서 로컬 상태 정리, 응답 전 새 로그인 유지, 이전 세대 요청 차단을 확인했다. 통신 실패 시 서버의 세션 폐기까지 보장되지는 않는다. 실제 기존 토큰의 재조회 결과와 이미 연결된 Link 세션의 제어 차단은 별도로 확인한다.
+
 ## 검증 기록
 
-2026-12-15 · 기존 등록 코드와 MachineCode 계산 근거를 대조했다. 위 시나리오는 모두 제품 구현 후 검증할 항목이다. 코드·DB·배포 환경 변경은 없다.
+2026-12-15 · 사용자 승인 후 Windows에서 [QR 시험 도구](../../scripts/account-qr/index.mjs)를 공유 서버에 연결했다. 휴대폰에서 QR 로그인을 승인해 별도 시험 세션을 발급받았다. 계정 조회 200, 다른 클라이언트 ID로 조회 시 401과 `error-invalid-access-token`, 갱신 200, 갱신 후 조회 200과 동일 계정을 확인했다. 시험 세션 로그아웃은 200이었고 최초·갱신 액세스 토큰을 각각 재조회해 모두 401과 `error-expired-access-token`을 확인했다. 도구는 정상 종료했고 토큰과 계정 식별자는 기록하지 않았다. 휴대폰·런처 자체의 계정 일치와 개별 로그아웃 후 다른 세션 유지, Link 기기 등록은 이번 검사에 포함되지 않았다.
+
+2026-12-15 · Windows, Node 24.22.1에서 [기존 검사 6건](../../scripts/check-account.test.mjs)과 [QR 검사 10건](../../scripts/account-qr/qr.test.mjs), [로컬 HTTPS 통합 검사](../../scripts/smoke-account.mjs)를 통과했다. QR 검사에는 잘못된 대상의 로그아웃 방지, 갱신 후 계정 변경, 자연 만료, 로그아웃 응답 유실과 여전히 유효한 토큰이 포함된다. 별도로 임시 CA와 로컬 Socket.IO 4.8.3 모의 서버를 사용해 WSS 로그인 이벤트 수신, 임시 화면 종료, HTTPS 계정 조회·갱신·로그아웃, 최초·갱신 토큰의 401을 확인했다. 로컬 검사는 모의 이미지와 로그인 이벤트를 사용했다. 제품 코드와 배포 환경 변경은 없다.
+
+2026-12-15 · [검사 도구 단위 테스트](../../scripts/check-account.test.mjs) 6건과 [로컬 HTTPS 통합 검사](../../scripts/smoke-account.mjs)를 통과했다. 모의 계정에서 앱·런처의 동일 계정과 다른 계정을 구분했다. 클라이언트 ID 불일치와 만료는 401, 개별 로그아웃은 해당 토큰만 401, 전체 로그아웃은 양쪽 401이었다. 같은 계정의 두 세션에서 같은 명령 결과를 조회했고 다른 계정은 404였다.
+
+공유 API에 런처 키로 `POST /v2/accounts/info`를 호출했다. 세션 누락 시 HTTP 401과 `error-invalid-expired-access-token`을 확인했다. 실제 런처 세션 한 건으로 빈 JSON과 런처 오너 폼을 각각 전송해 모두 HTTP 200과 `result=ok`를 받았다. 두 응답의 `account_uid`가 같고 각 `client_id`는 요청값과 일치했다. 기존 Link 요청 형식으로 런처 계정을 조회할 수 있다. 검사 도구에서 API를 직접 호출했으며 실제 앱 세션, 계정 간 구분, 만료와 로그아웃 후 거절은 미검증이다. 제품 코드·DB·배포 환경 변경은 없다.

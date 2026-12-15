@@ -352,6 +352,75 @@ Set-Location .\link-simulator
 - HTTP 계정 인증은 동시 6건, 앱 소켓은 첫 프레임 대기부터 종료까지 서버 전체 8개다. 한도에 도달하면 새 요청을 `503 {"error":"server_busy"}`로 거절한다. 기존 앱 소켓은 각각 독립적으로 재인증한다. 앱과 실행기는 업그레이드 거절 후 기존 재접속 간격을 적용한다. 실행기는 자격 거부(401) 시 종료한다.
 - Windows 등록 도구는 교환 중 429·503을 받으면 기본 3초와 `Retry-After` 중 긴 시간만큼 기다린 뒤 같은 비밀로 재시도한다. 5분 기한을 넘겨 새 요청을 보내지 않는다.
 
+## 계정 API 호환성 확인
+
+Node 24에서 [QR 시험](scripts/account-qr/index.mjs)으로 별도 세션의 갱신과 종료를 확인하거나, [기존 세션 검사](scripts/check-account.mjs)로 앱과 런처의 계정을 비교한다. 두 검사 모두 Link 서버를 배포하거나 기기를 등록하지 않는다. [시험 준비와 판정 기준](docs/work/008-device-registration.md#다음-작업--공유-api-계정과-세션-확인)을 먼저 확인한다.
+
+### QR로 시험 세션 확인
+
+공유 API 사용이 허용된 시험 계정으로 Uneekor App에 로그인한다. Link 루트의 `.env`에는 `LINK_ACCOUNT_URL=https://api-v2.golfsvc.com/v2/accounts/info`만 필요하다. 같은 상위 폴더의 `uneekor-launcher-web/.env`에서 런처 키와 REST·QR 서버 설정을 읽는다. 공유 API와 `wss://ws.golfsvc.com`만 사용한다. `LINK_TEST_*`에 토큰을 입력할 필요가 없다.
+
+```powershell
+npm ci --prefix scripts/account-qr --ignore-scripts
+node scripts/account-qr/index.mjs --launcher-web
+```
+
+1. 설치 후에는 두 번째 줄만 실행한다. 터미널에 표시된 `127.0.0.1` 주소를 같은 PC에서 열고 3분 이내에 휴대폰으로 QR을 스캔한다. QR이나 주소를 공유하지 않는다.
+2. Uneekor App에서 시험 계정을 확인하고 QR 로그인을 승인한다. 도구가 별도 클라이언트로 로그인하고 QR 화면을 닫은 뒤, 계정 조회·잘못된 클라이언트 ID 거절·갱신 전후 계정 일치를 확인한다.
+3. 터미널에서 `PASS account-qr`까지 기다린다. 도구가 시험 세션만 로그아웃하고 최초·갱신 토큰 모두 로그아웃 사유로 401을 받았는지 확인한다. 계정과 토큰은 파일에 쓰지 않는다. 앱·런처 자체의 로그인 상태 비교는 아래 검사로 진행한다.
+
+승인 전에는 Ctrl+C로 대기를 중단할 수 있다. 화면이 닫혀도 서버에서 미사용 QR이 즉시 폐기되지는 않는다. 이전 QR은 승인하지 않는다. 승인 후 강제 종료, 응답 유실 또는 통신 장애로 종료를 확인하지 못하면 시험 세션이 남을 수 있다. 시험 계정의 로그인 상태를 확인하고 필요한 경우 계정 담당자에게 회수를 요청한다. 다시 실행하면 새 ID를 사용하므로 이전 세션을 정리할 수 없다.
+
+외부 계정 없이 검사하려면 설치 후 `node --test scripts/check-account.test.mjs scripts/account-qr/qr.test.mjs`를 실행한다.
+
+### 공유 API와 런처 키로 로컬 시험
+
+기존 세션 검사는 `POST /accounts/info`만 호출한다. Link 루트의 Git 제외 파일 `.env`에서 `LINK_ACCOUNT_URL=https://api-v2.golfsvc.com/v2/accounts/info`를 사용한다. 각 기기의 계정 조회 요청 헤더에서 `Client-Id`와 `Access-Token` 값만 채운다. 시험 계정 A는 앱과 런처에서 각각 로그인하고, B는 별도 기기나 세션에서 로그인한다.
+
+| 세션 | Client-Id | Access-Token |
+| --- | --- | --- |
+| A 앱 | `LINK_TEST_APP_CLIENT_ID` | `LINK_TEST_APP_ACCESS_TOKEN` |
+| A 런처 오너 | `LINK_TEST_LAUNCHER_CLIENT_ID` | `LINK_TEST_LAUNCHER_ACCESS_TOKEN` |
+| B 앱 또는 런처 | `LINK_TEST_OTHER_CLIENT_ID` | `LINK_TEST_OTHER_ACCESS_TOKEN` |
+
+준비된 세션에 따라 검사를 선택한다.
+
+| 필요한 세션 | 명령 | 확인 대상 |
+| --- | --- | --- |
+| A 런처 | `node scripts/check-account.mjs launcher --launcher-web` | Link JSON과 런처 폼의 계정 일치, 각 응답의 클라이언트 ID |
+| A 앱·런처 | `node scripts/check-account.mjs same-account --launcher-web` | 서로 다른 두 세션의 계정 일치 |
+| A 앱·런처와 B | `node scripts/check-account.mjs identity --launcher-web` | 위 두 검사와 다른 계정 구분, 잘못된 클라이언트 ID 거절 |
+
+아래 로그아웃·만료 검사에도 끝에 `--launcher-web`을 붙인다. 이 옵션에서만 같은 상위 폴더의 `uneekor-launcher-web/.env`에서 런처 키를 읽고 두 프로젝트의 주소가 지정된 공유 API와 일치하는지 검사한다. 런처 키를 복사하지 않는다. 시험 후 입력한 값을 비운다.
+
+### 별도 키와 세션 파일로 시험
+
+1. 시험 프로세스의 `LINK_ACCOUNT_URL`에 승인된 전체 HTTPS 주소를, `LINK_API_KEY_FILE`에 Link용 키 파일 경로를 지정한다. 런처 웹의 환경 파일을 자동으로 읽지 않는다.
+2. `LINK_ACCOUNT_SESSIONS_FILE`에는 소스 트리 밖에서 시험자만 읽을 수 있는 임시 UTF-8 JSON 파일의 경로를 지정한다. 아래 각 값은 해당 세션에서 받은 값으로 채운다. `app`과 `launcher`는 같은 시험 계정으로 따로 로그인한 세션이고 `other`는 다른 시험 계정의 세션이다. 비밀번호와 갱신 토큰은 사용하지 않는다.
+
+```json
+{
+  "app":      { "client_id": "<앱>", "access_token": "<앱 토큰>" },
+  "launcher": { "client_id": "<런처>", "access_token": "<런처 오너 토큰>" },
+  "other":    { "client_id": "<다른 계정의 기기>", "access_token": "<다른 계정 토큰>" }
+}
+```
+
+3. `node scripts/check-account.mjs identity`로 시작한다. 시험 후 임시 세션 파일을 삭제한다.
+
+### 검사 순서
+
+`identity`는 같은 계정과 다른 계정, 런처 폼과 Link JSON의 응답, 잘못된 클라이언트 ID 거절을 확인한다. 검사 결과에는 HTTP 상태와 일치 여부만 남긴다. 아래 검사는 한 번에 하나씩 실행한다. 매번 유효한 세션을 준비한다. 안내가 나오면 해당 동작을 시험 기기에서 마친 뒤 Enter를 누른다. 스크립트는 처음 읽은 토큰으로 다시 조회한다.
+
+| 명령 | 동작과 기대 결과 |
+| --- | --- |
+| `node scripts/check-account.mjs logout-app` | 앱에서 로그아웃하면 앱만 401, 런처는 같은 계정으로 성공 |
+| `node scripts/check-account.mjs logout-launcher` | 런처의 이 기기 로그아웃 후 런처만 401, 앱은 같은 계정으로 성공 |
+| `node scripts/check-account.mjs logout-all` | 전체 로그아웃이 허용된 전용 시험 계정에서 런처로 모든 기기를 로그아웃하면 둘 다 401 |
+| `node scripts/check-account.mjs expire-app` | 앱 토큰만 준비하고 로그아웃 없이 원래 토큰이 만료될 때까지 기다리면 401 |
+
+401일 때는 [계정 서비스](../uneekor-api/src/accounts/auth/auth.service.ts)의 사유 코드까지 대조한다. 로그아웃 전 토큰이 자연 만료되거나 응답 형식이 다르면 통과로 처리하지 않는다. 로컬 단위 검사는 `node --test scripts/check-account.test.mjs`로 실행한다.
+
 ## TLS와 배포 후 검증
 
 로컬에서는 Node 24 최신 패치, OpenSSL 3, Caddy 2.11.9를 사용한다. PATH에 없으면 `OPENSSL`과 `CADDY`에 실행 파일 절대 경로를 지정한다. 임시 CA와 HTTPS 모의 계정 API를 만들고 로컬 Caddy를 통과한다. 시스템 인증서 저장소는 변경하지 않는다.
@@ -361,7 +430,7 @@ cargo build --workspace --locked
 node scripts/smoke-account.mjs
 ```
 
-로컬 검사는 같은 IP의 모의 PC 4대가 교환 한도를 넘긴 뒤 `Retry-After`에 맞춰 기존 비밀로 등록을 마치고 모두 해제되는지 확인한다. 기기 목록·명령 조회의 합산 한도, HTTP 인증이 몰릴 때의 앱 연결, 소켓 반환과 재접속도 확인한다. 원격 검사에서는 이 부하를 발생시키지 않는다.
+로컬 검사는 모의 계정 API에서 계정 일치와 구분, 클라이언트 ID 불일치, 만료와 로그아웃 응답에 따른 Link의 접근 허용·거절을 확인한다. 같은 IP의 모의 PC 4대가 교환 한도를 넘긴 뒤 `Retry-After`에 맞춰 기존 비밀로 등록을 마치고 모두 해제되는지도 확인한다. 기기 목록·명령 조회의 합산 한도, HTTP 인증이 몰릴 때의 앱 연결, 소켓 반환과 재접속도 확인한다. 원격 검사에서는 이 부하를 발생시키지 않는다.
 
 서버 실행 파일 교체까지 시험하려면 `cargo build --release --locked -p link-server` 후 `node scripts/smoke-account.mjs --replace`를 실행한다. 같은 임시 DB에서 디버그 서버를 릴리스 서버로 바꿔 자동 재접속과 저장 결과를 확인한다. 모의 계정의 토큰 폐기 후 앱 소켓이 종료될 때까지 약 30초가 걸린다.
 

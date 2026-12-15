@@ -1,0 +1,8 @@
+{
+    "name": "link-account-qr-test",
+    "private": true,
+    "type": "module",
+    "dependencies": {
+        "socket.io-client": "4.8.4"
+    }
+}
