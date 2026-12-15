@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>휴대폰 승인 · Uneekor Link</title>
+<link rel="stylesheet" href="/style.css">
+<main>
+    <header>Uneekor Link <small>관리 PC</small></header>
+    <section>
+        <h1>휴대폰 연결</h1>
+        <p id="device"></p>
+        <img id="qr" alt="휴대폰으로 스캔할 일회용 QR" hidden>
+        <strong id="code"></strong>
+        <p id="guide"></p>
+        <p id="time"></p>
+        <button id="issue" hidden>연결 시작</button>
+        <button id="approve" hidden>번호가 일치합니다 · 승인</button>
+        <button id="toggle" hidden></button>
+        <button id="revoke" class="secondary" hidden>연결 폐기</button>
+        <p role="alert" id="problem"></p>
+        <p role="alert" id="error"></p>
+    </section>
+</main>
+<script type="module" src="/page.js"></script>
+</html>

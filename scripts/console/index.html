@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>원격 제어 테스트 · Uneekor Link</title>
+  <link rel="stylesheet" href="/console.css">
+  <script type="module" src="/console.js"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 10 14M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M1 12h5l4-9 5 18 3-9h5"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap row">
+      <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8 14 4a4.25 4.25 0 0 1 6 6l-4 4M14 16l-4 4a4.25 4.25 0 0 1-6-6l4-4M8 16l8-8"/></svg>Uneekor Link</div>
+      <span id="server" class="badge" role="status">서버 연결 중</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro row"><h1>원격 제어 테스트</h1><span>LOCAL · 127.0.0.1</span></div>
+    <div class="panels">
+      <section class="devices">
+        <h2>등록된 PC <span id="count">0</span></h2>
+        <div id="list"></div>
+        <form autocomplete="off">
+          <h2>PC 등록 승인</h2>
+          <p>PC에 표시된 이름과 12자리 코드를 입력하세요.</p>
+          <div class="fields">
+            <label>PC 이름<input id="name" required placeholder="예) HomePC" spellcheck="false"></label>
+            <label>등록 코드<input id="code" required spellcheck="false" pattern="[a-fA-F0-9]{12}" maxlength="12" autocomplete="off" placeholder="12자리 영문·숫자" title="0–9, A–F 12자리"></label>
+          </div>
+          <button id="approve">등록 승인</button>
+          <div id="notice" role="status"></div>
+        </form>
+      </section>
+      <section class="control">
+        <div class="row"><h2>런처 제어</h2><span id="online" class="badge">선택 대기</span></div>
+        <div class="target">
+          <div class="icon"><svg aria-hidden="true"><use href="#monitor"/></svg></div>
+          <div><strong id="target">PC를 선택하세요</strong><p id="detail">등록된 PC 목록에서 제어할 대상을 선택하세요.</p></div>
+        </div>
+        <button id="open" disabled><svg aria-hidden="true"><use href="#arrow"/></svg><span>런처 열기</span></button>
+        <div id="problem" role="alert"></div>
+        <div class="row result"><h2>최근 명령 결과</h2><span id="state">대기 중</span></div>
+        <dl aria-live="polite">
+          <dt>명령 ID</dt><dd id="command">—</dd>
+          <dt>결과 코드</dt><dd id="outcome">—</dd>
+          <dt>PC 관찰 시각</dt><dd id="observed">—</dd>
+          <dt>서버 기록 시각</dt><dd id="updated">—</dd>
+        </dl>
+        <p id="explain">선택한 PC의 최근 명령이 여기에 표시됩니다.</p>
+      </section>
+    </div>
+    <section class="console">
+      <div class="row">
+        <h2><svg aria-hidden="true"><use href="#pulse"/></svg>실시간 통신 로그</h2>
+        <div><button id="scroll" aria-pressed="true">자동 스크롤</button><button id="clear">지우기</button></div>
+      </div>
+      <div id="log" role="log" tabindex="0" aria-label="통신 기록"></div>
+    </section>
+  </main>
+  <template id="device">
+    <button type="button" class="device">
+      <span class="row"><strong></strong><span class="badge"></span></span>
+      <small></small>
+    </button>
+  </template>
+</body>
+</html>

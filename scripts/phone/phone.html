@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>런처 열기 · Uneekor Link</title>
+<link rel="stylesheet" href="./style.css">
+<main>
+    <header>Uneekor Link <small id="mode">휴대폰 시험</small></header>
+    <section>
+        <h1>내 PC <span id="online">연결 확인 중</span></h1>
+        <strong id="code"></strong>
+        <p id="guide"></p>
+        <button id="connect" hidden>USB 연결 요청</button>
+        <button id="open" hidden>런처 열기</button>
+        <p role="alert" id="problem"></p>
+        <p role="alert" id="error"></p>
+    </section>
+    <section id="result" hidden>
+        <h2>최근 명령</h2>
+        <p id="state" aria-live="polite"></p>
+        <dl>
+            <dt>결과</dt><dd id="outcome"></dd>
+            <dt>PC 관찰</dt><dd id="observed"></dd>
+            <dt>서버 기록</dt><dd id="updated"></dd>
+            <dt>명령 ID</dt><dd id="command"></dd>
+        </dl>
+    </section>
+</main>
+<script type="module" src="./page.js"></script>
+</html>

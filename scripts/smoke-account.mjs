@@ -23,7 +23,7 @@ const keyFile = join(scratch, 'key.txt');
 const host = '127.0.0.1';
 const held = [];
 let holdOther = false;
-let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, client;
+let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, launcherId, client;
 
 async function listen(server) {
     await new Promise((resolve, reject) => server.once('error', reject).listen(0, host, resolve));
@@ -277,11 +277,12 @@ async function checkLauncher(snapshot) {
     await client.approvePairing(name, code);
     const registration = await pair('/exchange', { secret }, 201);
     const id = registration.device_id;
+    launcherId = id;
     const current = () => snapshot()?.devices.find(d => d.id === id);
     const dll = fileURLToPath(new URL('../target/dotnet/bin/Launcher/debug/Launcher.dll', import.meta.url));
     const start = () => launch('dotnet', [dll], {
         LINK_DEVICE_ID: id, LINK_AGENT_TOKEN: registration.agent_token, LINK_ORIGIN: origin,
-        LINK_AGENT_CA: root, LINK_JOURNAL_DIR: scratch,
+        LINK_JOURNAL_DIR: scratch, ...remote ? {} : { LINK_AGENT_CA: root },
     }, 'dotnet');
     const waitOnline = async ({ child, output }) => {
         await waitFor(() => {
@@ -326,19 +327,20 @@ async function checkLauncher(snapshot) {
         assert.deepEqual(await client.command(command.id), result);
         assert.equal(current().mode, 'launcher');
         const fresh = await client.openLauncher(id, randomUUID());
-        await waitFor(() => restarted.output.text.includes('Server acknowledged ' + fresh.id), 'post-restart ack');
+        await waitFor(() => restarted.output.text.includes('Server acknowledged ' + fresh.id), 'new command ack');
+        assert.equal((await client.command(fresh.id)).outcome, 'occupancy_unknown');
         const seen = (await client.devices()).devices.find(d => d.id === id).last_seen_ms;
         await waitFor(() => current()?.last_seen_ms > seen, 'idle launcher heartbeat', 25000);
         await client.revokeDevice(id);
+        launcherId = undefined;
         await waitFor(() => restarted.child.exitCode === 1 && restarted.output.text.includes('Registration rejected'),
             'launcher stops on 401');
-        console.log('PASS: direct C# launcher WSS, mode isolation, safe refusal, replay, server restart and revocation');
+        console.log('PASS: direct C# launcher WSS, mode isolation, safe refusal, replay, heartbeat and revocation');
     };
 }
 
 try {
     if (remote) {
-        assert.ok(!process.argv.includes('--launcher'), 'The direct launcher test requires local TLS');
         origin = process.env.LINK_ORIGIN;
         assert.ok(origin && new URL(origin).protocol === 'https:' && new URL(origin).origin === origin);
         app.access_token = process.env.LINK_ACCESS_TOKEN;
@@ -392,9 +394,8 @@ try {
     if (!remote || process.argv.includes('--two-pcs')) {
         await checkTargeting(name, agent, observed, () => snapshot);
     }
-    let verifyLauncher;
+    const verifyLauncher = process.argv.includes('--launcher') ? await checkLauncher(() => snapshot) : undefined;
     if (!remote) {
-        if (process.argv.includes('--launcher')) verifyLauncher = await checkLauncher(() => snapshot);
         const second = createLinkClient(origin, () => other);
         let secondSnapshot;
         otherUnsubscribe = second.subscribe(next => { secondSnapshot = next; });
@@ -456,6 +457,7 @@ try {
 } finally {
     unsubscribe?.();
     otherUnsubscribe?.();
+    if (launcherId) await client.revokeDevice(launcherId).catch(() => console.error('Revoke test launcher', launcherId));
     if (registered) await client.revokeDevice(registered.device_id).catch(() => console.error('Revoke test device', registered.device_id));
     authServer?.close();
     authServer?.closeAllConnections();

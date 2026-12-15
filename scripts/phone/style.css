@@ -1,0 +1,23 @@
+:root { font: 16px/1.55 "Segoe UI", "Malgun Gothic", sans-serif; background: #f3f6fa; color: #182539; }
+body, h1, h2, dd, dl { margin: 0; }
+main { width: min(92%, 460px); margin: auto; }
+header, h1 { display: flex; align-items: center; justify-content: space-between; }
+header { padding: 24px 4px 18px; font-size: 22px; font-weight: 750; letter-spacing: -.6px; }
+small, p, dt { color: #586984; font-size: 14px; }
+section { background: white; border: 1px solid #e0e6ef; border-radius: 18px; padding: 22px; margin-bottom: 16px; }
+h1 { font-size: 22px; }
+h2 { font-size: 18px; }
+span { font-size: 13px; border-radius: 20px; background: #eff2f7; color: #52647f; padding: 5px 12px; }
+.live { color: #066347; background: #e0f8ee; }
+button { width: 100%; border: none; border-radius: 12px; background: #205bea; color: white; font: inherit; font-weight: 650; padding: 15px; margin-top: 20px; }
+button:enabled { cursor: pointer; }
+button:disabled, .secondary { color: #52647f; background: #e8edf5; }
+img { width: 100%; }
+input { display: block; box-sizing: border-box; width: 100%; border: 1px solid #a6b2c5; border-radius: 10px; padding: 12px; margin-top: 8px; font: 24px monospace; letter-spacing: .18em; }
+strong { display: block; text-align: center; font-size: 36px; letter-spacing: .12em; }
+p { margin: 12px 0 0; }
+p:empty { display: none; }
+#state { font-weight: 600; color: #174ecb; }
+dl { border-top: 1px solid #e0e6ef; margin-top: 16px; padding-top: 16px; display: grid; grid-template-columns: auto 1fr; gap: 14px 18px; }
+dd { font: 14px/1.55 monospace; overflow-wrap: anywhere; }
+[role=alert] { color: #b42538; }

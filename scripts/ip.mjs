@@ -54,7 +54,7 @@ for (const subnet of [
     reserved.addSubnet(address, Number(prefix));
 }
 
-function publicIPv4(ip) {
+export function publicIPv4(ip) {
     return isIPv4(ip) && !reserved.check(ip);
 }
 
@@ -75,7 +75,7 @@ function currentIP() {
     });
 }
 
-function firewall(ports) {
+export function firewall(ports) {
     const rules = { 22: new Set(), 80: new Set(), 443: new Set() };
     const unexpected = new Error('예상과 다른 방화벽 규칙입니다. Lightsail에서 확인하세요.');
     for (const port of ports) {
@@ -92,17 +92,29 @@ function firewall(ports) {
     return rules;
 }
 
-export async function updateAccess(mode, call, lookup) {
-    if (!['status', 'add'].includes(mode)) throw new Error('사용법: node scripts/ip.mjs [status|add]');
+export function personalServerIP(call = aws) {
     const { Account } = call('sts', 'get-caller-identity');
     if (!/^\d{8}4606$/.test(Account)) throw new Error('개인 AWS 계정을 확인하세요.');
-    const lightsail = (action, ...args) => call('lightsail', action, '--instance-name', instance, ...args);
-    const { instance: target } = lightsail('get-instance');
+    const { instance: target } = call('lightsail', 'get-instance', '--instance-name', instance);
     if (target.name !== instance || target.location.regionName !== region || target.state.name !== 'running'
         || target.arn.split(':')[4] !== Account || digest(target.arn) !== instanceHash
         || target.ipv6Addresses?.length || !publicIPv4(target.publicIpAddress)) {
         throw new Error('지정된 서울 테스트 인스턴스와 일치하지 않습니다.');
     }
+    return target.publicIpAddress;
+}
+
+export function personalPorts(action, ...args) {
+    if (!['get-instance-port-states', 'open-instance-public-ports', 'close-instance-public-ports'].includes(action)) {
+        throw new Error('지원하지 않는 방화벽 작업입니다.');
+    }
+    return aws('lightsail', action, '--instance-name', instance, ...args);
+}
+
+export async function updateAccess(mode, call, lookup) {
+    if (!['status', 'add'].includes(mode)) throw new Error('사용법: node scripts/ip.mjs [status|add]');
+    personalServerIP(call);
+    const lightsail = (action, ...args) => call('lightsail', action, '--instance-name', instance, ...args);
     return allowCurrentIP(mode, lightsail, await lookup());
 }
 

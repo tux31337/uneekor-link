@@ -1,0 +1,8 @@
+{
+    "name": "link-phone-test",
+    "private": true,
+    "type": "module",
+    "dependencies": {
+        "qrcode-generator": "2.0.4"
+    }
+}

@@ -1,4 +1,5 @@
 /target/
 /state/
 /node_modules/
+/scripts/phone/node_modules/
 .env

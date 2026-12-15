@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LTE 연결 승인 · Uneekor Link</title>
+<link rel="stylesheet" href="./style.css">
+<main>
+    <header>Uneekor Link <small>관리 PC</small></header>
+    <section>
+        <h1 id="title">휴대폰 연결 준비</h1>
+        <p id="device"></p>
+        <p id="command"></p>
+        <p id="guide"></p>
+        <img id="qr" alt="휴대폰 카메라로 스캔할 QR" hidden>
+        <strong id="code"></strong>
+        <form id="verify" hidden>
+            <label for="number">휴대폰에 표시된 6자리 번호</label>
+            <input id="number" pattern="[0-9]{6}" inputmode="numeric" autocomplete="off" maxlength="6" required>
+            <button>번호 확인</button>
+        </form>
+        <p id="time"></p>
+        <p id="problem" role="alert"></p>
+        <button id="start" hidden>첫 QR 표시</button>
+        <button id="approve" hidden>번호가 일치합니다 · 승인</button>
+        <button id="stop" class="secondary" hidden>시험 종료 및 원복</button>
+    </section>
+</main>
+<script type="module" src="./page.js"></script>
+</html>
