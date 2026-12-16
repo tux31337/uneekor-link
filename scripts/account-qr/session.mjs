@@ -37,7 +37,16 @@ async function post({ endpoint, key }, action, label, session, log) {
     return result.data;
 }
 
+export async function withQrSession(settings, clientId, payload, use, log = console.log) {
+    if (typeof use !== 'function') throw new TypeError('시험 동작이 필요합니다.');
+    return runSession(settings, clientId, payload, log, use);
+}
+
 export async function checkQrSession(settings, clientId, payload, log = console.log) {
+    return runSession(settings, clientId, payload, log);
+}
+
+async function runSession(settings, clientId, payload, log, use) {
     const info = accountInfo(settings, log);
     const first = parse(payload);
     if (!forThisClient(first, clientId)) {
@@ -49,6 +58,8 @@ export async function checkQrSession(settings, clientId, payload, log = console.
         if (first.account_uid !== uid || !validHeader(first.refresh_token, 8192)) {
             throw new Error('QR 로그인 계정 또는 갱신 정보를 확인할 수 없습니다.');
         }
+        // Keep the login alive until the local test finishes, even if it rejects.
+        if (use) return await use({ client_id: clientId, access_token: first.access_token });
         await info('client-id 불일치', { client_id: randomUUID(), access_token: first.access_token },
             { rejection: 'error-invalid-access-token' });
         // Access tokens issued in the same second can be identical.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { qrSettings, waitForLogin } from './index.mjs';
-import { checkQrSession } from './session.mjs';
+import { checkQrSession, withQrSession } from './session.mjs';
 
 const base = 'https://api-v2.golfsvc.com/v2';
 const local = { LINK_ACCOUNT_URL: base + '/accounts/info', LINK_TEST_APP_ACCESS_TOKEN: 'unused' };
@@ -115,6 +115,26 @@ function mockApi(t, { renewal = next, afterLogout, mismatch = 'error-invalid-acc
     });
     return requests;
 }
+
+test('local registration receives only a verified login and signs it out after the last request', async t => {
+    const requests = mockApi(t);
+    const result = await withQrSession(settings, clientId, first, async credentials => {
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(credentials, { client_id: clientId, access_token: first.access_token });
+        assert.deepEqual(requests.map(r => r.action), ['info']);
+        return true;
+    }, () => {});
+    assert.equal(result, true);
+    assert.deepEqual(requests.map(r => r.action), ['info', 'logout', 'info']);
+});
+
+test('a failed local registration still revokes its own login', async t => {
+    const requests = mockApi(t);
+    await assert.rejects(withQrSession(settings, clientId, first, async () => {
+        throw new Error('registration stopped');
+    }, () => {}), /registration stopped/);
+    assert.deepEqual(requests.map(r => r.action), ['info', 'logout', 'info']);
+});
 
 test('refresh is isolated to the QR client and both access tokens are checked after logout', async t => {
     const requests = mockApi(t);
