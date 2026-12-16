@@ -12,7 +12,7 @@ const children = new Set();
 export function launch(name, args, env, binary) {
     const ext = process.platform === 'win32' ? '.exe' : '';
     const executable = binary ?? join(root, 'target', 'debug', name + ext);
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LINK_')));
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:UNEEKOR_)?LINK_/i.test(key)));
     const child = spawn(executable, args, {
         cwd: scratch,
         env: { ...inherited, ...env },

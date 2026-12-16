@@ -1,0 +1,62 @@
+import { execFileSync } from 'node:child_process';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import { join } from 'node:path';
+import tls from 'node:tls';
+import { launch, scratch, waitFor } from './processes.mjs';
+
+export const host = '127.0.0.1';
+export const root = join(scratch, 'root.pem');
+
+export async function listen(server) {
+    await new Promise((resolve, reject) => server.once('error', reject).listen(0, host, resolve));
+    return server.address().port;
+}
+
+export async function createCertificates() {
+    const openssl = (...args) => execFileSync(process.env.OPENSSL ?? 'openssl', args, {
+        cwd: scratch, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Test Root',
+        '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', 'root.key', '-out', 'root.pem');
+    openssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', 'test.key', '-out', 'test.csr');
+    await writeFile(join(scratch, 'ext'), 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n');
+    openssl('x509', '-req', '-in', 'test.csr', '-CA', 'root.pem', '-CAkey', 'root.key', '-CAcreateserial',
+        '-days', '1', '-extfile', 'ext', '-out', 'test.pem');
+    await unlink(join(scratch, 'root.key'));
+    tls.setDefaultCACertificates([...tls.getCACertificates('default'), await readFile(root, 'utf8')]);
+}
+
+export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary }) {
+    const server = launch('link-server', [], {
+        LINK_MODE: mode, LINK_BIND: host, LINK_PORT: String(port), LINK_TRUST_PROXY: '1',
+        LINK_ACCOUNT_URL: endpoint,
+        ...(ca ? { LINK_ACCOUNT_CA: ca } : {}), LINK_API_KEY_FILE: keyFile, LINK_SERVER_DB: join(scratch, 'link.sqlite3'),
+    }, binary);
+    const boundPort = await waitFor(() => {
+        if (server.output.error) throw server.output.error;
+        if (server.child.exitCode !== null) throw new Error(server.output.text);
+        return server.output.text.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1];
+    }, 'account server');
+    return { server, port: boundPort };
+}
+
+export async function startProxy(port, agentRoute = '') {
+    const temp = net.createServer();
+    const proxyPort = await listen(temp);
+    await new Promise(resolve => temp.close(resolve));
+    const origin = 'https://localhost:' + proxyPort;
+    const config = await readFile(new URL('../deploy/Caddyfile', import.meta.url), 'utf8');
+    await writeFile(join(scratch, 'Caddyfile'), config.replace('admin off', 'admin off\n\tauto_https off\n\tskip_install_trust')
+        .replace('{$LINK_DOMAIN} {', '{$LINK_DOMAIN} {\n\tbind 127.0.0.1\n\ttls test.pem test.key' + agentRoute));
+    const proxy = launch('caddy', ['run', '--config', 'Caddyfile'], {
+        LINK_DOMAIN: origin, LINK_UPSTREAM: host + ':' + port,
+        APPDATA: scratch, XDG_DATA_HOME: scratch, XDG_CONFIG_HOME: scratch,
+    }, process.env.CADDY ?? 'caddy');
+    await waitFor(async () => {
+        if (proxy.output.error) throw proxy.output.error;
+        if (proxy.child.exitCode !== null) throw new Error(proxy.output.text);
+        return (await fetch(origin + '/healthz').catch(() => null))?.status === 204;
+    }, 'Caddy HTTPS');
+    return origin;
+}

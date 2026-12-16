@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import net from 'node:net';
 import { join } from 'node:path';
-import tls from 'node:tls';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createLinkClient } from '../packages/mobile-client/src/index.ts';
 import { checkAccount } from './check-account.mjs';
+import { consoleServer } from './console/server.mjs';
 import { run as runLauncherTest } from './launcher-test.mjs';
+import { createCertificates, host, listen, root, startAccountServer, startProxy } from './local-tls.mjs';
 import { cleanup, launch, scratch, stop, waitFor } from './processes.mjs';
 
 const remote = process.argv.includes('--remote');
+const wpfFirstPc = process.argv.includes('--wpf-first-pc');
+const sharedPc = process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
+const firstPc = wpfFirstPc || process.argv.includes('--first-pc');
 const waitRestart = remote && process.argv.includes('--wait-restart');
 const app = { access_token: randomUUID(), client_id: randomUUID() };
 const launcher = { access_token: randomUUID(), client_id: randomUUID() };
@@ -21,42 +25,20 @@ const other = { access_token: randomUUID(), client_id: randomUUID() };
 const accounts = new Map([app, launcher, other].map(session => [session.access_token, session.client_id]));
 const rejected = new Map();
 const apiKey = randomUUID();
-const root = join(scratch, 'root.pem');
 const keyFile = join(scratch, 'key.txt');
-const host = '127.0.0.1';
 const held = [];
 let holdOther = false;
 let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, launcherId, client;
 
-async function listen(server) {
-    await new Promise((resolve, reject) => server.once('error', reject).listen(0, host, resolve));
-    return server.address().port;
-}
-
 async function startServer(binary) {
-    server = launch('link-server', [], {
-        LINK_MODE: 'account', LINK_PORT: String(port ?? 0), LINK_TRUST_PROXY: '1',
-        LINK_ACCOUNT_URL: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
-        LINK_ACCOUNT_CA: root, LINK_API_KEY_FILE: keyFile, LINK_SERVER_DB: join(scratch, 'link.sqlite3'),
-    }, binary);
-    port = await waitFor(() => {
-        if (server.output.error) throw server.output.error;
-        if (server.child.exitCode !== null) throw new Error(server.output.text);
-        return server.output.text.match(/http:\/\/127\.0\.0\.1:(\d+)/)?.[1];
-    }, 'account server');
+    ({ server, port } = await startAccountServer({
+        mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root,
+        endpoint: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
+    }));
 }
 
-async function localTLS() {
-    const openssl = (...args) => execFileSync(process.env.OPENSSL ?? 'openssl', args, {
-        cwd: scratch, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Test Root',
-        '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', 'root.key', '-out', 'root.pem');
-    openssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', 'test.key', '-out', 'test.csr');
-    await writeFile(join(scratch, 'ext'), 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n');
-    openssl('x509', '-req', '-in', 'test.csr', '-CA', 'root.pem', '-CAkey', 'root.key', '-CAcreateserial',
-        '-days', '1', '-extfile', 'ext', '-out', 'test.pem');
-    tls.setDefaultCACertificates([await readFile(root, 'utf8')]);
+async function localTLS(agentRoute = '') {
+    await createCertificates();
     await writeFile(keyFile, apiKey);
     authServer = https.createServer({
         cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')),
@@ -72,28 +54,16 @@ async function localTLS() {
             res.writeHead(401).end(JSON.stringify({ result: 'error', data: { errors: { key } } }));
             return;
         }
-        const respond = () => res.end(JSON.stringify({ result: 'ok', data: { account_uid: id === other.client_id ? 'two' : 'one', client_id: id } }));
+        const uid = id === other.client_id ? 'two' : sharedPc && id === launcher.client_id ? 'three' : 'one';
+        const respond = () => res.end(JSON.stringify({ result: 'ok', data: {
+            account_uid: uid, client_id: id, email: uid + '@example.com',
+        } }));
         if (holdOther && id === other.client_id) held.push(respond);
         else respond();
     });
     await listen(authServer);
     await startServer();
-    const temp = net.createServer();
-    const proxyPort = await listen(temp);
-    await new Promise(resolve => temp.close(resolve));
-    origin = 'https://localhost:' + proxyPort;
-    const config = await readFile(new URL('../deploy/Caddyfile', import.meta.url), 'utf8');
-    await writeFile(join(scratch, 'Caddyfile'), config.replace('admin off', 'admin off\n\tauto_https off\n\tskip_install_trust')
-        .replace('{$LINK_DOMAIN} {', '{$LINK_DOMAIN} {\n\tbind 127.0.0.1\n\ttls test.pem test.key'));
-    const proxy = launch('caddy', ['run', '--config', 'Caddyfile'], {
-        LINK_DOMAIN: origin, LINK_UPSTREAM: host + ':' + port,
-        APPDATA: scratch, XDG_DATA_HOME: scratch, XDG_CONFIG_HOME: scratch,
-    }, process.env.CADDY ?? 'caddy');
-    await waitFor(async () => {
-        if (proxy.output.error) throw proxy.output.error;
-        if (proxy.child.exitCode !== null) throw new Error(proxy.output.text);
-        return (await fetch(origin + '/healthz').catch(() => null))?.status === 204;
-    }, 'Caddy HTTPS');
+    origin = await startProxy(port, agentRoute);
 }
 
 async function checkLocalSessions() {
@@ -370,7 +340,58 @@ async function checkLauncher(snapshot) {
     };
 }
 
-try {
+async function wpfLocal() {
+    const stop = new AbortController();
+    process.on('SIGINT', () => stop.abort());
+    process.on('SIGTERM', () => stop.abort());
+    const signal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), stop.signal]);
+    // Count the launcher's upgrade attempts independently of the device list, which coalesces sessions.
+    let attempts = 0;
+    const sockets = new Set();
+    const counter = net.createServer(socket => {
+        const upstream = net.connect(Number(port), host);
+        sockets.add(socket);
+        console.log('런처 연결 시도 누적 %d · 현재 연결 %d', ++attempts, sockets.size);
+        socket.on('error', () => socket.destroy());
+        upstream.on('error', () => upstream.destroy());
+        upstream.on('close', () => socket.destroy());
+        socket.on('close', () => {
+            upstream.destroy();
+            sockets.delete(socket);
+            console.log('런처 연결 종료 · 현재 연결 %d', sockets.size);
+        });
+        socket.pipe(upstream).pipe(socket);
+    });
+    const input = createInterface({ input: process.stdin, terminal: false });
+    input.once('line', () => stop.abort());
+    try {
+        const counterPort = await listen(counter);
+        await localTLS('\n\treverse_proxy /v1/agent 127.0.0.1:' + counterPort);
+        client = createLinkClient(origin, () => app);
+        assert.deepEqual((await client.devices()).devices, []);
+        const page = consoleServer(client);
+        const pagePort = await listen(page);
+        console.log('로컬 시험 페이지 http://127.0.0.1:%d/ · Enter 또는 15분 후 종료', pagePort);
+        console.log('시험 런처 전용 PowerShell에서 다음 두 줄을 설정한 뒤 런처를 시작하세요.');
+        console.log("$env:UNEEKOR_LINK_TEST_ORIGIN = '%s'", origin);
+        console.log("$env:LINK_AGENT_CA = '%s'", root.replaceAll("'", "''"));
+        console.log("최소화·최대화, 장비와 GameDay까지 시험하려면 시작 전에 추가로 설정하세요.");
+        console.log("$env:UNEEKOR_LINK_CONTROLS = '1'");
+        if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        page.close();
+        page.closeAllConnections();
+        // This server uses a fresh, local-only database for each run.
+        for (const pc of (await client.devices()).devices) await client.revokeDevice(pc.id);
+        assert.deepEqual((await client.devices()).devices, []);
+        console.log('로컬 시험 등록 정리 완료');
+    } finally {
+        input.close();
+        counter.close();
+        for (const socket of sockets) socket.destroy();
+    }
+}
+
+async function smoke() {
     if (remote) {
         origin = process.env.LINK_ORIGIN;
         assert.ok(origin && new URL(origin).protocol === 'https:' && new URL(origin).origin === origin);
@@ -489,6 +510,49 @@ try {
     }
     console.log('PASS: ' + (remote ? 'remote HTTPS' : 'local Caddy HTTPS, mock accounts, isolation, server restart') +
         ', pairing, WSS simulator, result, reconnect, revocation');
+}
+
+try {
+    if (sharedPc) {
+        assert.equal(process.argv.length, 3, 'PC sharing tests are local only');
+        await localTLS();
+        const { checkSharedPc } = await import('./account-qr/shared-pc.mjs');
+        await checkSharedPc({ origin, app, other, launcher, rejected, restart: async () => {
+            await stop(server.child);
+            await startServer();
+        } });
+    } else if (wpfFirstPc) {
+        assert.equal(process.argv.length, 3, '--wpf-first-pc is local only');
+        await localTLS();
+        const refreshed = randomUUID();
+        accounts.set(refreshed, launcher.client_id);
+        const test = launch('Verify', [], {
+            UNEEKOR_LINK_TEST_ORIGIN: '', UNEEKOR_LINK_FIRST_PC_ORIGIN: origin, UNEEKOR_LINK_FIRST_PC_CA: root,
+            UNEEKOR_LINK_CONTROLS: '1',
+            LINK_PC: launcher.access_token, LINK_PC_ID: launcher.client_id, LINK_REFRESHED: refreshed,
+            LINK_PHONE: app.access_token, LINK_PHONE_ID: app.client_id,
+            LINK_OTHER: other.access_token, LINK_OTHER_ID: other.client_id,
+        }, fileURLToPath(new URL('../target/wpf-test/bin/Verify/debug/Verify.exe', import.meta.url)));
+        await waitFor(() => {
+            if (test.output.error) throw test.output.error;
+            return test.child.exitCode !== null;
+        }, 'WPF registration', 90000);
+        assert.equal(test.child.exitCode, 0, test.output.text);
+        console.log('PASS: WPF QR, cancellation, owner switch, credential recovery, WSS controls and simulated results');
+    } else if (firstPc) {
+        assert.equal(process.argv.length, 3, '--first-pc is local only');
+        const { checkFirstPc } = await import('./account-qr/first-pc.mjs');
+        await localTLS();
+        await checkFirstPc({ origin, app, launcher, other, rejected, restart: async () => {
+            await stop(server.child);
+            await startServer();
+        } });
+    } else if (process.argv.includes('--wpf-local')) {
+        assert.equal(process.argv.length, 3, '--wpf-local은 다른 옵션과 함께 사용할 수 없습니다.');
+        await wpfLocal();
+    } else {
+        await smoke();
+    }
 } finally {
     unsubscribe?.();
     otherUnsubscribe?.();
