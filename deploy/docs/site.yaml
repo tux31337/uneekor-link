@@ -1,0 +1,351 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Uneekor Link developer documentation (us-east-1)
+
+Parameters:
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[^@\s]+@[^@\s]+\.[^@\s]+'
+  OfficeIpv4:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '(?:[0-9]{1,3}\.){3}[0-9]{1,3}/32'
+    ConstraintDescription: Supply one public IPv4 address with /32.
+  Access:
+    Type: String
+    AllowedValues: [closed, office]
+    Default: closed
+
+Conditions:
+  OpenToOffice:
+    Fn::Equals: [{Ref: Access}, office]
+
+Resources:
+  Office:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Scope: CLOUDFRONT
+      IPAddressVersion: IPV4
+      Addresses:
+        Fn::If: [OpenToOffice, [{Ref: OfficeIpv4}], []]
+  Firewall:
+    Type: AWS::WAFv2::WebACL
+    DependsOn: DocsBudget
+    Properties:
+      Scope: CLOUDFRONT
+      DefaultAction: {Block: {}}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: false
+        SampledRequestsEnabled: false
+        MetricName: LinkDocs
+      Rules:
+        # Multiple developers share one office NAT. Evaluate the limit before the terminating allow.
+        - Name: Throttle
+          Priority: 0
+          Action: {Block: {}}
+          Statement:
+            RateBasedStatement:
+              AggregateKeyType: IP
+              EvaluationWindowSec: 300
+              Limit: 2000
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: false
+            MetricName: LinkDocsThrottle
+        - Name: OfficeOnly
+          Priority: 1
+          Action: {Allow: {}}
+          Statement:
+            IPSetReferenceStatement:
+              Arn: {Fn::GetAtt: [Office, Arn]}
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: false
+            SampledRequestsEnabled: false
+            MetricName: OfficeOnly
+
+  CloseTopic:
+    Type: AWS::SNS::Topic
+  CloseTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [{Ref: CloseTopic}]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: budgets.amazonaws.com}
+            Action: sns:Publish
+            Resource: {Ref: CloseTopic}
+            Condition:
+              StringEquals:
+                aws:SourceAccount: {Ref: 'AWS::AccountId'}
+                aws:SourceArn: {Fn::Sub: 'arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/${AWS::StackName}-monthly'}
+  CloseLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: {Fn::Sub: '/aws/lambda/${AWS::StackName}-close'}
+      RetentionInDays: 7
+  CloseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloseDocsOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: budgets:ViewBudget
+                Resource: {Fn::Sub: 'arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/${AWS::StackName}-monthly'}
+              - Effect: Allow
+                Action: [wafv2:GetIPSet, wafv2:UpdateIPSet]
+                Resource: {Fn::GetAtt: [Office, Arn]}
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: {Fn::GetAtt: [CloseLog, Arn]}
+  CloseFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: {Fn::Sub: '${AWS::StackName}-close'}
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 30
+      Role: {Fn::GetAtt: [CloseRole, Arn]}
+      Environment:
+        Variables:
+          STACK: {Ref: 'AWS::StackName'}
+          TOPIC: {Ref: CloseTopic}
+          OFFICE: {Fn::GetAtt: [Office, Arn]}
+      Code:
+        ZipFile: |
+          import os
+          from datetime import datetime, timezone
+          from decimal import Decimal
+          import boto3
+
+          def handler(event, context):
+              stack, topic, office = (os.environ[k] for k in ('STACK', 'TOPIC', 'OFFICE'))
+              region, account = context.invoked_function_arn.split(':')[3:5]
+              if region != 'us-east-1' or topic.split(':')[3:5] != [region, account]:
+                  raise ValueError('Invalid account or region')
+              records = event.get('Records', [])
+              if len(records) != 1 or records[0].get('EventSource') != 'aws:sns':
+                  return 'ignored'
+              sns = records[0]['Sns']
+              if sns['TopicArn'] != topic:
+                  return 'ignored'
+              now = datetime.now(timezone.utc)
+              issued = datetime.fromisoformat(sns['Timestamp']).astimezone(timezone.utc)
+              if (issued.year, issued.month) != (now.year, now.month):
+                  return 'stale'
+
+              # SNS can deliver old or duplicate messages. Use the current budget, never amounts in the message.
+              budget = boto3.client('budgets').describe_budget(
+                  AccountId=account, BudgetName=stack + '-monthly', ShowFilterExpression=True)['Budget']
+              filters = budget.get('FilterExpression', {}).get('And', [])
+              tagged = any(f.get('Tags', {}).get('Key') == 'aws:cloudformation:stack-name'
+                           and f['Tags'].get('Values') == [stack] for f in filters)
+              if not tagged or budget['TimeUnit'] != 'MONTHLY' or budget['BudgetType'] != 'COST':
+                  raise ValueError('Not the monthly docs budget')
+              actual = budget['CalculatedSpend']['ActualSpend']
+              if actual['Unit'] != 'USD' or Decimal(actual['Amount']) < 1:
+                  return 'below'
+
+              if not office.startswith('arn:aws:wafv2:' + region + ':' + account + ':global/ipset/'):
+                  raise ValueError('Unexpected WAF IP set')
+              name, identifier = office.split('/')[-2:]
+              target = dict(Name=name, Id=identifier, Scope='CLOUDFRONT')
+              waf = boto3.client('wafv2')
+              current = waf.get_ip_set(**target)
+              if current['IPSet']['ARN'] != office:
+                  raise ValueError('IP set changed')
+              if not current['IPSet']['Addresses']:
+                  return 'closed'
+              waf.update_ip_set(**target, LockToken=current['LockToken'], Addresses=[])
+              print('Docs access closed by budget')
+              return 'closed'
+  AllowTopic:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: {Ref: CloseFunction}
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: {Ref: CloseTopic}
+  CloseSubscription:
+    Type: AWS::SNS::Subscription
+    DependsOn: AllowTopic
+    Properties:
+      Protocol: lambda
+      TopicArn: {Ref: CloseTopic}
+      Endpoint: {Fn::GetAtt: [CloseFunction, Arn]}
+  DocsBudget:
+    Type: AWS::Budgets::Budget
+    DependsOn: [CloseTopicPolicy, CloseSubscription]
+    Properties:
+      Budget:
+        BudgetName: {Fn::Sub: '${AWS::StackName}-monthly'}
+        TimeUnit: MONTHLY
+        BudgetType: COST
+        BudgetLimit: {Amount: 1, Unit: USD}
+        Metrics: [UnblendedCost]
+        FilterExpression:
+          And:
+            - Tags:
+                Key: 'aws:cloudformation:stack-name'
+                Values: [{Ref: 'AWS::StackName'}]
+            - Not:
+                Dimensions: {Key: RECORD_TYPE, Values: [Credit, Refund]}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, ThresholdType: ABSOLUTE_VALUE, Threshold: 0.5}
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: {Ref: AlertEmail}}
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, ThresholdType: ABSOLUTE_VALUE, Threshold: 1}
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: {Ref: AlertEmail}}
+            - {SubscriptionType: SNS, Address: {Ref: CloseTopic}}
+
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+  OriginAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: {Ref: 'AWS::StackName'}
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: {Ref: Bucket}
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:GetObject
+            Resource: {Fn::Sub: '${Bucket.Arn}/site/*'}
+            Condition:
+              StringEquals:
+                AWS:SourceArn: {Fn::Sub: 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'}
+          # Also reject direct authenticated and pre-signed downloads.
+          - Effect: Deny
+            Principal: '*'
+            Action: [s3:GetObject, s3:GetObjectVersion]
+            Resource: {Fn::Sub: '${Bucket.Arn}/*'}
+            Condition:
+              StringNotEquals:
+                AWS:SourceArn: {Fn::Sub: 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'}
+
+  Viewer:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: {Ref: 'AWS::StackName'}
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Check every request before accessing the private origin
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        var files = [
+            'index.html', 'flows.html', 'mobile.html', 'launcher.html', 'http.html', 'websocket.html',
+            'openapi.yaml', 'openapi.json', 'spec.js', 'docs.css', 'docs.js', 'http.js', 'mark.svg',
+            'swagger-ui-bundle.js', 'swagger-ui.css', 'swagger-ui-bundle.js.LICENSE.txt', 'LICENSE', 'NOTICE'
+        ];
+        function handler(event) {
+            var request = event.request;
+            delete request.headers.authorization;
+            if (request.uri === '/') request.uri = '/index.html';
+            if (files.indexOf(request.uri.slice(1)) === -1) {
+                return {statusCode: 404, headers: {'cache-control': {value: 'no-store'}}};
+            }
+            return request;
+        }
+
+  Headers:
+    # The Free plan supports viewer functions but cannot attach a custom response headers policy.
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: {Fn::Sub: '${AWS::StackName}-headers'}
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Prevent storage and external connections when reading docs
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+            var headers = event.response.headers;
+            headers['cache-control'] = {value: 'no-store'};
+            headers['content-security-policy'] = {value: "default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"};
+            headers['x-content-type-options'] = {value: 'nosniff'};
+            headers['x-frame-options'] = {value: 'DENY'};
+            headers['referrer-policy'] = {value: 'no-referrer'};
+            headers['strict-transport-security'] = {value: 'max-age=31536000'};
+            return event.response;
+        }
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        IPV6Enabled: false
+        WebACLId: {Fn::GetAtt: [Firewall, Arn]}
+        ViewerCertificate: {CloudFrontDefaultCertificate: true}
+        Origins:
+          - Id: PrivateDocs
+            DomainName: {Fn::GetAtt: [Bucket, RegionalDomainName]}
+            OriginPath: /site
+            OriginAccessControlId: {Ref: OriginAccess}
+            S3OriginConfig: {OriginAccessIdentity: ''}
+        DefaultCacheBehavior:
+          TargetOriginId: PrivateDocs
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD]
+          # AWS managed CachingDisabled. The Swagger query is handled in the browser.
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: {Fn::GetAtt: [Viewer, FunctionARN]}
+            - EventType: viewer-response
+              FunctionARN: {Fn::GetAtt: [Headers, FunctionARN]}
+        CustomErrorResponses:
+          - {ErrorCode: 403, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 404, ErrorCachingMinTTL: 0}
+  Plan:
+    Type: AWS::PricingPlanManager::Subscription
+    DependsOn: BucketPolicy
+    Properties:
+      PlanFamily: CloudFront
+      PlanTier: FREE
+      UsageLevel: DEFAULT
+      ResourceArns:
+        - Fn::Sub: 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+        - Fn::GetAtt: [Firewall, Arn]
+
+Outputs:
+  BucketName:
+    Value: {Ref: Bucket}
+    Export:
+      Name: {Fn::Sub: '${AWS::StackName}-bucket'}
+  Domain:
+    Value: {Fn::GetAtt: [Distribution, DomainName]}
+  PlanStatus:
+    Value: {Fn::GetAtt: [Plan, Status]}
+  PlanTier:
+    Value: {Fn::GetAtt: [Plan, CurrentPlanTier]}
+  Access:
+    Value: {Ref: Access}

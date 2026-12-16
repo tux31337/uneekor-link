@@ -1,0 +1,70 @@
+name: Link API docs
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/link-api-docs.yml'
+      - 'deploy/docs/**'
+      - 'docs/api/**'
+      - 'docs/integration/**'
+      - 'scripts/api-docs/**'
+      - 'scripts/ip.mjs'
+      - 'crates/server/src/**'
+      - 'crates/protocol/src/**'
+      - 'packages/mobile-client/src/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: link-api-docs
+  cancel-in-progress: false
+
+jobs:
+  docs:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      fingerprint: ${{ steps.build.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --prefix scripts/api-docs --ignore-scripts
+      - run: npm test --prefix scripts/api-docs
+      - id: build
+        run: node scripts/api-docs/publish.mjs
+
+  publish:
+    needs: docs
+    if: github.ref == 'refs/heads/main' && vars.LINK_DOCS_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --prefix scripts/api-docs --ignore-scripts
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: us-east-1
+          role-to-assume: ${{ secrets.LINK_DOCS_ROLE_ARN }}
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+      - env:
+          LINK_DOCS_ROLE_ARN: ${{ secrets.LINK_DOCS_ROLE_ARN }}
+          LINK_DOCS_FINGERPRINT: ${{ needs.docs.outputs.fingerprint }}
+        run: node scripts/api-docs/publish.mjs --publish

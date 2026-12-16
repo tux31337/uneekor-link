@@ -1,0 +1,164 @@
+:root {
+    --ink: #162338; --muted: #516279; --line: #dce3ec; --tint: #e0f6f1; --accent: #006d60;
+    --navy: #111f32; --bar: 64px; --side: 296px; --mono: Consolas, 'SFMono-Regular', monospace;
+    font: 100%/1.7 'Segoe UI', 'Malgun Gothic', sans-serif;
+    color: var(--ink); scroll-padding-top: calc(var(--bar) + 18px); overflow-wrap: anywhere; word-break: keep-all;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, pre, ol { margin: 0 }
+[hidden] { display: none !important }
+header { background: var(--navy); color: white; position: sticky; top: 0; z-index: 20 }
+.bar, .wrap { max-width: 1536px; margin: auto; display: flex }
+.bar { align-items: center; padding: 0 30px; height: var(--bar); gap: 15px }
+.brand, .download { color: white; display: flex; align-items: center; gap: 10px; text-decoration: none }
+.brand { font-size: 1.23rem; font-weight: 700; letter-spacing: -.035em }
+.version { border: 1px solid #415067; font: .81rem var(--mono); color: #ccd9ec; padding: 4px 7px; border-radius: 6px }
+.download { margin-left: auto; gap: 6px; font-weight: 600; font-size: .9rem }
+.download:hover { color: #61ecce }
+.bar svg, .search svg, .paths svg { height: 19px; width: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none }
+#menu { display: none; border: 0; background: transparent; color: white; cursor: pointer }
+nav {
+    flex: 0 0 var(--side); width: var(--side); border-right: 1px solid var(--line); background: #f8fafc;
+    padding: 22px 15px 35px; position: sticky; top: var(--bar); height: calc(100dvh - var(--bar)); overflow: auto;
+    scrollbar-width: thin; scrollbar-color: #cad4e1 transparent;
+}
+nav a { display: flex; align-items: center; color: #2f4057; font-weight: 500; text-decoration: none; padding: 6px 11px; border-radius: 6px }
+nav a:hover { background: #ecf0f5 }
+nav a[aria-current], nav a.selected { background: var(--tint); color: var(--accent); font-weight: 700 }
+nav section + section { margin-top: 22px }
+nav h3 { font-size: .81rem; font-weight: 700; color: var(--muted); padding: 0 10px 4px }
+.search { background: white; border: 1px solid #cdd7e4; border-radius: 8px; display: flex; align-items: center; padding: 9px 12px; gap: 8px; color: #65738a; margin: 0 4px 16px }
+.search:focus-within { outline: 2px solid var(--accent) }
+.search input { width: 100%; font: inherit; font-size: .89rem; line-height: 1.3; color: var(--ink); border: none; outline: none; min-width: 0 }
+kbd { border: 1px solid var(--line); padding: 0 6px; border-radius: 4px; font: .8rem/1.4 var(--mono) }
+.guide { font-size: .94rem }
+.route { gap: 8px; padding: 6px 5px; line-height: 1.55 }
+.route span { font-size: .75rem; font-weight: 700; width: 39px; text-align: center; flex: none }
+.get { color: #2056b4 }
+.post { color: #007765 }
+.delete { color: #bf2942 }
+.ws { color: #7952ae }
+code { font-family: var(--mono); font-size: .9em }
+.route code { font-size: .875rem; letter-spacing: -.025em; word-break: break-all }
+main { width: 100%; min-width: 0; padding: 44px clamp(28px, 4.5vw, 80px) 100px; display: flex; align-items: flex-start; gap: 45px }
+.home, article, .http { width: 100%; min-width: 0 }
+.home, .http { max-width: 1060px; margin: 0 auto }
+article { flex: 1 }
+main aside { flex: 0 0 158px; position: sticky; top: calc(var(--bar) + 40px); font-size: .9rem; padding-left: 16px; border-left: 1px solid var(--line) }
+main aside a { display: block; margin: 8px 0; color: var(--muted); text-decoration: none; line-height: 1.5 }
+.home aside { display: none }
+main a { color: var(--accent); text-underline-offset: 4px }
+main a:hover { text-decoration: underline }
+.kicker { font-size: .78rem; color: var(--accent); font-weight: 700; letter-spacing: .12em; margin-bottom: 6px }
+h1, h2 { letter-spacing: -.04em; line-height: 1.32 }
+h1 { font-size: clamp(1.8rem, 3vw, 2.55rem) }
+h2 { font-size: 1.48rem; margin: 2.15rem 0 .85rem }
+p { margin: .7rem 0 1.1rem; color: #31445a }
+.lead { font-size: 1.1rem; color: var(--muted); margin-top: 8px }
+.lead a { display: inline-block; font-weight: 600; font-size: .96rem }
+.topology { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr; align-items: center; margin: 28px 0 18px }
+.topology a {
+    height: 100%; display: flex; flex-direction: column; justify-content: center; text-align: center;
+    border: 1px solid #bfd1e1; padding: 16px 6px; border-radius: 10px; font-size: .85rem;
+    color: var(--muted); background: #f5f8fc; text-decoration: none;
+}
+.topology a:hover { border-color: var(--accent) }
+.topology strong { font-size: 1rem; color: var(--ink) }
+.topology a:first-child, .topology a:last-child { background: #effaf8; border-color: #9dcec4 }
+.topology span { text-align: center; min-width: 70px; padding: 0 4px; font: .78rem/1.4 var(--mono); color: var(--muted) }
+.topology span::after { display: block; content: '⟷'; color: var(--accent); font: 1.4rem/1.1 sans-serif }
+.flow-links, .timeline li div { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline }
+.flow-links { padding: 15px 0; font-weight: 600; border-block: 1px solid var(--line) }
+.timeline { padding: 0; list-style: none; counter-reset: step }
+.timeline li { position: relative; padding: 0 0 24px 44px; color: #31445a; counter-increment: step }
+.timeline li:not(:last-child)::before { content: ''; position: absolute; left: 14px; height: 100%; border-left: 2px solid #cae6e1 }
+.timeline li::after {
+    content: counter(step); position: absolute; top: 0; left: 0; width: 30px;
+    font: bold .9rem/30px var(--mono); background: var(--tint); color: var(--accent); border-radius: 50%; text-align: center;
+}
+.timeline li:last-child { padding-bottom: 0 }
+.timeline li div { margin-bottom: 5px; color: var(--ink) }
+.timeline li a { font-size: .9rem; font-weight: 600 }
+.timeline li a code { color: var(--accent); background: none; padding: 0 }
+@media (max-width: 830px), (min-width: 1031px) and (max-width: 1190px) {
+    .topology { grid-template-columns: 1fr }
+    .topology a { padding: 10px; flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 0 12px }
+    .topology span { display: flex; justify-content: center; align-items: center; gap: 5px; padding-block: 6px }
+    .topology span::after { content: '↕' }
+}
+.paths { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 24px }
+.paths a { display: grid; grid-template-columns: auto 1fr; column-gap: 16px; align-items: center; border: 1px solid #cedbe5; border-radius: 12px; padding: 20px; text-decoration: none; color: inherit }
+.paths a:hover { text-decoration: none; border-color: var(--accent); background: #f7fcfb }
+.paths svg { grid-row: span 2; width: 46px; height: 46px; padding: 9px; background: var(--tint); color: var(--accent); border-radius: 11px }
+.paths a + a svg { color: #345db9; background: #eaf0ff }
+.paths strong { font-size: 1.07rem }
+.paths span { color: var(--muted); font-size: .92rem }
+.section-title { display: flex; justify-content: space-between; align-items: baseline; margin-top: 35px; gap: 12px }
+.section-title h2 { margin: 0 }
+.section-title a { font-weight: 600; font-size: .93rem; white-space: nowrap }
+.walk { display: grid; grid-template-columns: 1fr 1.13fr; gap: 26px; margin: 22px 0 }
+.walk ol { display: grid; padding: 0; list-style: none }
+.walk li + li { border-top: 1px solid var(--line) }
+.walk a { display: flex; height: 100%; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; padding: 10px 4px }
+.walk a:hover { color: var(--accent); background: #f5faf9 }
+.role { border-radius: 4px; font-weight: 700; font-size: .77rem; text-align: center; width: 42px; background: #ecf1f6; color: var(--muted); flex: none }
+.walk a code { color: var(--accent); margin-left: auto; font-size: .85rem }
+.example, main pre:not(.microlight) { background: #14243b; color: #e5ecff; border-radius: 12px; min-width: 0; position: relative }
+.caption { padding: 13px 20px; border-bottom: 1px solid #34445c; color: #71e7d3; font: .9rem var(--mono) }
+main pre:not(.microlight) { padding: 20px; margin: 16px 0; font: 1rem/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all }
+main article pre:not(.microlight) { padding-top: 46px }
+.home > pre { padding-right: 70px }
+main .example pre:not(.microlight) { margin: 0; position: static; padding: 16px 20px; font-size: .97rem }
+.copy { position: absolute; top: 8px; right: 10px; background: #243851; border: 1px solid #51627a; border-radius: 5px; font-size: .8rem; padding: 4px 10px; color: white; cursor: pointer }
+.copy:hover { background: #36536a }
+p code, li:not(.walk li) code, td code, th code { background: #eff3f8; border-radius: 4px; padding: 2px 4px; color: #263e5d; word-break: break-word }
+.tip { background: #effaf8; border-left: 3px solid #138d79; padding: 14px 18px; border-radius: 0 8px 8px 0 }
+article li { margin: .6rem 0 }
+.table-wrap { border: 1px solid var(--line); border-radius: 8px; overflow: auto; margin: 1rem 0 }
+article table { width: 100%; border-collapse: collapse; text-align: left }
+article th, article td { padding: 12px 14px; vertical-align: top }
+article th { color: #33465c; background: #f5f8fb; white-space: nowrap }
+article td { border-top: 1px solid var(--line) }
+article td:first-child { min-width: 7rem; font-weight: 600 }
+article td code { word-break: break-all }
+.http .swagger-ui .wrapper { padding: 0 }
+.http .swagger-ui .info { margin: 0 }
+.http .swagger-ui .info .title, .http .swagger-ui .scheme-container, .http .swagger-ui .authorization__btn { display: none }
+.http .swagger-ui .opblock { box-shadow: none; border-radius: 7px; scroll-margin-top: 12px }
+.http .swagger-ui .opblock-tag { margin-top: 20px; flex-wrap: wrap; padding-inline: 0 }
+.http .swagger-ui .opblock-summary { padding: 10px; flex-wrap: wrap }
+.http .swagger-ui .opblock-summary-control { flex-wrap: wrap; gap: 5px }
+.http .swagger-ui .opblock-summary-description, .http .swagger-ui .opblock-description-wrapper p,
+.http .swagger-ui .opblock-tag small, .http .swagger-ui .info p { line-height: 1.65; font-size: .94rem }
+.http .swagger-ui .opblock .opblock-summary-operation-id { font-size: .81rem; padding: 0 5px }
+.http .swagger-ui .opblock-body { overflow: auto }
+@media (max-width: 1220px) {
+    main aside { display: none }
+    .walk { grid-template-columns: 1fr 1fr; gap: 18px }
+    .walk a code { display: none }
+}
+@media (max-width: 1030px) {
+    nav { display: none; position: fixed; z-index: 18; max-width: 95vw; box-shadow: 12px 14px 24px #182b4820 }
+    nav.open, #menu { display: block }
+    main { padding: 30px 25px 70px }
+    .bar { padding: 0 18px }
+}
+@media (max-width: 720px) {
+    :root { --bar: 56px }
+    .bar { padding: 0 12px; gap: 8px }
+    .brand { font-size: 1.07rem; gap: 7px }
+    .download span, .version { display: none }
+    main { padding: 26px 16px 60px }
+    .paths, .walk { grid-template-columns: minmax(0, 1fr); gap: 12px }
+    .paths a { padding: 14px }
+    .paths span { font-size: .85rem }
+    .walk a code { display: inline }
+    .section-title h2, h2 { font-size: 1.25rem }
+    .section-title { align-items: center }
+    article td, article th { padding: 10px }
+    article table { min-width: 460px }
+    .http .swagger-ui .opblock-summary-description { flex-basis: 100% }
+    .http .swagger-ui .opblock .opblock-summary-path { font-size: .83rem }
+    .http .swagger-ui .opblock .opblock-summary-method { min-width: 52px; font-size: .77rem }
+    .http .swagger-ui .opblock .opblock-summary-operation-id { display: none }
+}

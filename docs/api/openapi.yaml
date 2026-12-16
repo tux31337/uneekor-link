@@ -1,0 +1,1018 @@
+openapi: 3.0.3
+info:
+  title: Uneekor Link API
+  version: 1.1.0-dev
+  description: |
+    **shared-pc**는 별도 Windows Agent, PC별 Owner와 Member를 사용하는 개발 모드입니다. 서울 v4에는 배포되지 않았습니다.
+    등록 QR은 런처 설정에서만 표시합니다. 최초 Owner 신청은 해당 PC에서 확인하며 추가 사용자 요청은 Owner 앱에서 승인합니다.
+
+    기존 시험에서 첫 PC와 휴대폰을 함께 등록하려면 **first-pc** 서버를 사용합니다. 앱과 런처는 각자 로그인한 `Authorization: Bearer <access_token>`과 `Client-Id`를 보냅니다.
+    명령 제출 시 앱은 `Link-Controller-Token`을 추가합니다. `account` 서버의 코드 승인 경로와 함께 사용할 수 없습니다.
+
+    요청 본문은 4 KiB 이하의 JSON이며 시각은 Unix 밀리초입니다. 예시 주소와 자격은 가상 값입니다. WebSocket 메시지는 [실시간 통신](websocket.html)에서 확인하세요.
+servers:
+  - url: https://link.example.invalid
+    description: 형식 예시. 시험 환경의 HTTPS 원점으로 교체합니다.
+tags:
+  - name: SharedPC
+    description: PC 공유 개발 모드 전용 · 런처 설정 전용 QR과 승인 관리
+  - name: FirstPC
+    description: 첫 등록 · first-pc 전용 · PC와 앱은 같은 계정, 서로 다른 클라이언트 ID를 사용합니다.
+  - name: Control
+    description: PC 목록과 명령 · shared-pc / first-pc / account / development 공통
+  - name: Pairing
+    description: 코드 승인과 해제 · account 시험 모드 전용
+  - name: Health
+    description: 서버 상태 · 모든 모드
+security:
+  - Login: []
+    ClientId: []
+paths:
+  /v1/pc/enroll:
+    post:
+      tags: [SharedPC]
+      operationId: enrollAgent
+      summary: 새 Agent 설치 자격 발급
+      description: 시험용 설치 초기화 전용입니다. 자격이 한 번 발급된 설치에서 오류 복구를 위해 다시 호출하지 않습니다.
+      security: []
+      responses:
+        '201':
+          description: 새 Agent 설치 자격 발급 처리 완료
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/pc:
+    get:
+      tags: [SharedPC]
+      operationId: readPc
+      summary: 등록 상태와 첫 신청자 확인
+      description: device_id가 null인 정상 응답만 미등록입니다. 유효하지 않은 자격은 401입니다.
+      security: [{ Agent: [] }]
+      responses:
+        '200':
+          description: 등록 상태와 첫 신청자 확인 처리 완료
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PcStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/pc/qr:
+    post:
+      tags: [SharedPC]
+      operationId: issueAccessQr
+      summary: 런처 설정에 표시할 등록 QR 발급
+      description: 처음에는 device_id를 null로 보냅니다. 등록 PC는 조회한 ID와 이름을 그대로 보냅니다. 갱신하면 이전 QR이 취소됩니다.
+      security: [{ Agent: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QrTarget' }
+      responses:
+        '200':
+          description: 런처 설정에 표시할 등록 QR 발급 처리 완료
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedIssue' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 발급 시점의 등록 상태 또는 요청 단계가 바뀌었습니다. 다시 조회합니다. }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/pc/confirm:
+    post:
+      tags: [SharedPC]
+      operationId: confirmOwner
+      summary: 런처에서 첫 Owner 확인
+      description: 신청자를 확인한 런처에서만 호출합니다. 확인하려는 신청이 이미 바뀌었다면 실패합니다.
+      security: [{ Agent: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerClaim' }
+      responses:
+        '200':
+          description: 런처에서 첫 Owner 확인 처리 완료
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PcStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 발급 시점의 등록 상태 또는 요청 단계가 바뀌었습니다. 다시 조회합니다. }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/pc/cancel:
+    post:
+      tags: [SharedPC]
+      operationId: cancelAccessQr
+      summary: 미사용 QR 또는 첫 신청 취소
+      description: 발급한 PC와 QR이 일치해야 합니다. 이미 제출된 Member 신청에는 영향이 없습니다.
+      security: [{ Agent: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SharedScan' }
+      responses:
+        '204':
+          description: 미사용 QR 또는 첫 신청 취소 처리 완료
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 발급 시점의 등록 상태 또는 요청 단계가 바뀌었습니다. 다시 조회합니다. }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/access/preview:
+    post:
+      tags: [SharedPC]
+      operationId: previewAccess
+      summary: PC 이름과 Owner 및 신청 가능 여부 확인
+      description: 기존 제어 단말은 Link-Controller-Token을 함께 보냅니다. 신규 단말의 첫 신청에는 발급받은 controller_token을 보안 저장소에 먼저 저장합니다.
+      security: [{ Login: [], ClientId: [] }, { Login: [], ClientId: [], ControllerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SharedScan' }
+      responses:
+        '200':
+          description: PC 이름과 Owner 및 신청 가능 여부 확인 처리 완료
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessPreview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: 유효한 제어 기기 자격 필요 }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 발급 시점의 등록 상태 또는 요청 단계가 바뀌었습니다. 다시 조회합니다. }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/access/request:
+    post:
+      tags: [SharedPC]
+      operationId: requestAccess
+      summary: Owner 등록 또는 Member 승인 요청
+      description: 미리보기와 같은 앱 로그인, Client-Id와 제어 기기 자격이 필요합니다. awaiting_pc는 런처의 확인을, pending은 Owner의 승인을 기다립니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessSubmission' }
+      responses:
+        '202':
+          description: Owner 등록 또는 Member 승인 요청 처리 완료
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: 유효한 제어 기기 자격 필요 }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 발급 시점의 등록 상태 또는 요청 단계가 바뀌었습니다. 다시 조회합니다. }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/access/{id}:
+    post:
+      tags: [SharedPC]
+      operationId: decideAccess
+      summary: Owner가 승인·거절·권한 회수
+      description: 요청을 받은 PC의 Owner와 승인 단말만 처리합니다. approve와 reject는 대기 요청에, revoke는 승인된 Member에 사용합니다.
+      security: [{ Login: [], ClientId: [], ControllerToken: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessDecision' }
+      responses:
+        '204':
+          description: Owner가 승인·거절·권한 회수 처리 완료
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: 유효한 제어 기기 자격 필요 }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 발급 시점의 등록 상태 또는 요청 단계가 바뀌었습니다. 다시 조회합니다. }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/first-pc:
+    post:
+      tags: [FirstPC]
+      operationId: issueFirstPc
+      summary: 런처에서 등록 QR 발급
+      description: |
+        PC 자격을 저장한 뒤 qr 문자열만 표시합니다. 발급 후 300초 동안 유효합니다.
+        같은 오너·클라이언트가 다시 발급하면 이전 QR은 무효입니다. 서버 재시작 시 미확정 QR이 사라집니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewPc' }
+      responses:
+        '200':
+          description: QR 원문과 이 PC만 보관할 자격
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Issue' }
+        '409':
+          description: 이미 등록된 PC가 있는 계정입니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: already_registered }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidName' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/first-pc/preview:
+    post:
+      tags: [FirstPC]
+      operationId: previewFirstPc
+      summary: 앱에서 PC 이름과 제어 권한 미리보기
+      description: |
+        `previewFirstPc(qr)`로 스캔한 QR을 확인합니다. 등록 확정 전입니다.
+        PC 이름과 계정의 모든 등록 PC를 제어할 수 있다는 안내를 표시합니다.
+        같은 QR을 다시 스캔하면 마지막 미리보기의 토큰만 유효합니다.
+      requestBody: { $ref: '#/components/requestBodies/Qr' }
+      responses:
+        '200':
+          description: PC 이름과 이 휴대폰의 제어 기기 자격
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preview' }
+        '403':
+          description: QR을 발급한 런처와 앱의 Client-Id가 같습니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: same_client }
+        '404': { $ref: '#/components/responses/InvalidQr' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/first-pc/confirm:
+    post:
+      tags: [FirstPC]
+      operationId: confirmFirstPc
+      summary: 앱에서 첫 PC와 휴대폰 등록 확정
+      description: |
+        사용자가 등록을 선택하면 controller_token을 계정별로 안전하게 보관하고 `confirmFirstPc(qr, token)`을 호출합니다.
+        미리보기 때 사용한 로그인 세션과 기기 자격이 필요합니다. 성공 시 같은 계정의 남은 QR도 폐기됩니다.
+        응답을 잃으면 같은 자격으로 등록 상태를 조회합니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Confirmation' }
+      responses:
+        '201':
+          description: 등록 완료. PC가 온라인이 되기까지 기다립니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DefaultPc' }
+        '404': { $ref: '#/components/responses/InvalidQr' }
+        '409':
+          description: 등록된 계정이거나 QR 발급 당시 런처 로그인이 유효하지 않습니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                registered: { value: { error: already_registered } }
+                session: { value: { error: launcher_session_changed } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/first-pc/status:
+    post:
+      tags: [FirstPC]
+      operationId: controllerStatus
+      summary: 앱 또는 런처에서 등록 상태 복원
+      description: |
+        앱은 `controllerStatus(token)`으로 controller_token을, 런처는 agent_token을 보냅니다.
+        자신의 자격 한 가지만 전송합니다. 등록 전이거나 자격과 계정이 일치하지 않으면 device_id가 null입니다.
+        확정 요청이 진행 중일 수 있으므로 null을 한 번 받은 뒤 자격을 삭제하지 않습니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { $ref: '#/components/schemas/PhoneCredential' }
+                - { $ref: '#/components/schemas/PcCredential' }
+            examples:
+              mobile: { value: { controller_token: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' } }
+              launcher: { value: { agent_token: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } }
+      responses:
+        '200':
+          description: 등록된 PC ID 또는 확인되지 않음
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationStatus' }
+              examples:
+                confirmed: { value: { device_id: '00000000-0000-4000-8000-000000000002' } }
+                unconfirmed: { value: { device_id: null } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/first-pc/cancel:
+    post:
+      tags: [FirstPC]
+      operationId: cancelFirstPc
+      summary: 런처에서 미확정 QR 취소
+      description: 등록 창을 닫거나 오너를 전환할 때 발급한 세션으로 호출합니다. 이미 확정된 등록에는 영향이 없습니다.
+      requestBody: { $ref: '#/components/requestBodies/Qr' }
+      responses:
+        '204': { description: 취소 완료. 응답 본문이 없습니다. }
+        '404': { $ref: '#/components/responses/InvalidQr' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/devices:
+    get:
+      tags: [Control]
+      operationId: devices
+      summary: 내 PC의 현재 상태와 최근 명령 조회
+      description: |
+        `devices()`와 앱 구독의 응답 구조는 같습니다. 최근 20건은 계정 전체 기준입니다.
+        shared-pc의 online은 Agent 연결이며 access는 본인 신청과 소유 PC의 사용자 목록입니다. 기존 모드에서 online은 런처의 서버 연결, launcher는 창 상태, monitor는 선택한 장비의 최신 관찰입니다.
+        조회와 구독에는 제어 기기 자격이 필요하지 않습니다.
+      security: [{ Login: [], ClientId: [] }, { LocalApp: [] }]
+      responses:
+        '200':
+          description: 계정 범위의 전체 스냅샷
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Snapshot' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/commands:
+    post:
+      tags: [Control]
+      operationId: sendCommand
+      summary: 온라인 PC에 명령 제출
+      description: |
+        `sendCommand(deviceId, action, requestKey, controllerToken)` 또는 `openLauncher(deviceId, requestKey, controllerToken)`을 호출합니다.
+        **shared-pc**와 **first-pc**에서는 로그인과 Client-Id 외에 **Link-Controller-Token**이 필수입니다. account는 로그인과 Client-Id, development는 개발용 앱 Bearer만 사용합니다.
+
+        사용자 동작 한 건마다 UUID를 새로 만듭니다. HTTP 재전송은 같은 대상·동작·키를 유지합니다.
+        기존 키는 PC가 오프라인이어도 원래 결과를 반환합니다. 같은 사용자가 새 키로 같은 PC에 같은 동작을 요청해도 실행 중이면 같은 ID에 연결합니다.
+        다른 사용자의 명령 또는 다른 동작이 진행 중이면 요청 키를 소비하지 않고 거절합니다. 202 이후 앱 구독이나 ID 조회로 실제 결과를 확인합니다.
+      security:
+        - { Login: [], ClientId: [], ControllerToken: [] }
+        - { Login: [], ClientId: [] }
+        - { LocalApp: [] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Submission' }
+      responses:
+        '202':
+          description: 접수하거나 복원한 명령. 재전송 시 이미 최종 상태일 수 있습니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+              example:
+                id: '00000000-0000-4000-8000-000000000001'
+                device_id: '00000000-0000-4000-8000-000000000002'
+                action: launcher.open
+                state: accepted
+                outcome: null
+                observed_at_ms: null
+                created_at_ms: 1800000000000
+                start_by_ms: 1800000030000
+                updated_at_ms: 1800000000000
+        '403':
+          description: first-pc에서 이 계정에 승인된 휴대폰 자격이 필요합니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: controller_required }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 최신 PC와 로그인 상태를 확인합니다. 키 충돌 시 새 키로 자동 재실행하지 않습니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                offline: { summary: PC 오프라인, value: { error: device_offline } }
+                busy: { summary: 다른 동작 진행 중, value: { error: command_in_progress } }
+                key: { summary: 같은 키로 대상이나 동작이 변경됨, value: { error: request_key_conflict } }
+                action: { summary: 현재 런처 버전에서 미지원, value: { error: unsupported_action } }
+                owner: { summary: 런처 세션 변경, value: { error: launcher_session_changed } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/commands/{id}:
+    get:
+      tags: [Control]
+      operationId: command
+      summary: 명령 ID로 진행 상태와 최종 결과 조회
+      description: |
+        `command(id)`에 접수 응답의 id를 전달합니다. request_key와 구분합니다.
+        unknown은 결과 확인 불가입니다. 나중에 PC가 같은 ID의 관찰을 재전송하면 결과가 갱신될 수 있습니다.
+      security: [{ Login: [], ClientId: [] }, { LocalApp: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 명령 ID
+          schema: { type: string, format: uuid, example: '00000000-0000-4000-8000-000000000001' }
+      responses:
+        '200':
+          description: 현재 명령 상태와 서버에 저장한 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/pairings:
+    post:
+      tags: [Pairing]
+      operationId: createPairing
+      summary: 시험 PC에서 12자리 승인 코드 발급
+      description: PC 이름과 코드만 사용자에게 보여 줍니다. secret은 교환에 사용할 PC 전용 값입니다. mode를 생략하면 simulator입니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewPairing' }
+      responses:
+        '200':
+          description: 5분간 유효한 코드와 교환 자격
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pairing' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidName' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/pairings/approve:
+    post:
+      tags: [Pairing]
+      operationId: approvePairing
+      summary: 앱에서 시험 PC의 이름과 코드 승인
+      description: 앱에서 `approvePairing(name, code)`를 호출합니다. 계정당 5분간 최대 5번 시도할 수 있습니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Approval' }
+      responses:
+        '200':
+          description: 승인 완료. PC에서 교환해야 등록됩니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Approved' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/pairings/exchange:
+    post:
+      tags: [Pairing]
+      operationId: exchangePairing
+      summary: 시험 PC에서 승인 결과와 PC 자격 교환
+      description: 202이면 발급 기한 안에 같은 secret으로 다시 조회합니다. 201로 교환한 secret은 재사용할 수 없습니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Exchange' }
+      responses:
+        '201':
+          description: 한 번만 발급되는 PC 자격을 저장합니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registered' }
+        '202':
+          description: 앱 승인 대기 중
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pending' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/MediaType' }
+        '422': { $ref: '#/components/responses/InvalidInput' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /v1/devices/{id}:
+    delete:
+      tags: [Pairing]
+      operationId: revokeDevice
+      summary: 소유자가 코드로 등록한 시험 PC 해제
+      description: 앱의 `revokeDevice(deviceId)`는 기기 자격을 폐기하고 연결을 종료합니다. 이미 전달된 시작 허가는 회수되지 않습니다.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 해제할 PC ID
+          schema: { $ref: '#/components/schemas/PcId' }
+      responses:
+        '200':
+          description: 해제 완료
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Revoked' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: health
+      summary: 서버 응답 확인
+      description: 인증 없이 서버 응답을 확인합니다. 특정 PC의 온라인 여부는 devices로 조회합니다.
+      security: []
+      responses:
+        '204': { description: 정상 응답. 본문이 없습니다. }
+
+components:
+  securitySchemes:
+    Agent:
+      type: http
+      scheme: bearer
+      description: 공유 모드의 설치별 PC 자격
+    Login:
+      type: http
+      scheme: bearer
+      description: 현재 요청하는 앱 또는 런처의 로그인 access_token
+    ClientId:
+      type: apiKey
+      in: header
+      name: Client-Id
+      description: 해당 로그인의 클라이언트 ID
+    ControllerToken:
+      type: apiKey
+      in: header
+      name: Link-Controller-Token
+      description: 명령 제출 및 Owner의 승인·거절·회수에 필요한 휴대폰 자격
+    LocalApp:
+      type: http
+      scheme: bearer
+      description: 로컬 development 모드의 앱 전용 시험 토큰
+  requestBodies:
+    Qr:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Scan' }
+  responses:
+    BadRequest:
+      description: JSON 구문 오류 또는 프록시 요청 형식 오류
+      content:
+        text/plain:
+          schema: { type: string }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: invalid_forwarded_for }
+    Unauthorized:
+      description: 로그인 토큰이나 Client-Id가 누락되었거나 유효하지 않습니다.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: unauthorized }
+    InvalidQr:
+      description: 다른 계정, 만료·취소·사용된 QR, 이전 미리보기 또는 로그인 세션 불일치
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: not_found }
+    NotFound:
+      description: 현재 계정 또는 자격으로 대상을 찾을 수 없습니다.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: not_found }
+    TooLarge:
+      description: 요청 본문이 4 KiB를 초과했습니다.
+      content:
+        text/plain:
+          schema: { type: string }
+    MediaType:
+      description: JSON Content-Type이 필요합니다.
+      content:
+        text/plain:
+          schema: { type: string }
+    InvalidInput:
+      description: 필드 누락, 추가 필드, 잘못된 값 또는 자료형입니다. 오류 본문이 일반 텍스트일 수 있습니다.
+      content:
+        text/plain:
+          schema: { type: string }
+    InvalidName:
+      description: PC 이름은 앞뒤 공백과 제어 문자 없이 1~64자입니다. JSON 형식 검증 실패는 일반 텍스트입니다.
+      content:
+        text/plain:
+          schema: { type: string }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: invalid_name }
+    RateLimited:
+      description: 요청량 제한입니다. 코드 발급·승인 한도 오류는 pairing_limit입니다.
+      headers:
+        Retry-After:
+          description: 제공되는 경우 재시도까지 기다릴 초
+          schema: { type: integer, minimum: 0 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: rate_limited }
+    Internal:
+      description: 서버 처리 오류
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: internal_error }
+    Busy:
+      description: 서버가 혼잡하거나 계정 서비스를 일시적으로 사용할 수 없습니다. 제출한 명령의 키를 유지합니다.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            server: { value: { error: server_busy } }
+            account: { value: { error: account_unavailable } }
+  schemas:
+    Enrollment:
+      type: object
+      required: [agent_token]
+      properties:
+        agent_token: { $ref: '#/components/schemas/AgentToken' }
+    PcStatus:
+      type: object
+      required: [device_id, name, owner_hint, qr_active, claim_id, applicant_hint]
+      properties:
+        device_id: { type: string, format: uuid, nullable: true }
+        name: { type: string, nullable: true }
+        owner_hint: { type: string, nullable: true, example: 'jo****@example.com' }
+        qr_active: { type: boolean }
+        claim_id: { type: string, format: uuid, nullable: true }
+        applicant_hint: { type: string, nullable: true }
+    QrTarget:
+      type: object
+      additionalProperties: false
+      required: [name, device_id]
+      properties:
+        name: { $ref: '#/components/schemas/PcName' }
+        device_id: { type: string, format: uuid, nullable: true }
+    SharedQr:
+      type: string
+      pattern: '^uneekor-link:register:v2:[0-9a-f]{64}$'
+    SharedScan:
+      type: object
+      additionalProperties: false
+      required: [qr]
+      properties:
+        qr: { $ref: '#/components/schemas/SharedQr' }
+    SharedIssue:
+      type: object
+      required: [qr, expires_in]
+      properties:
+        qr: { $ref: '#/components/schemas/SharedQr' }
+        expires_in: { type: integer, enum: [300] }
+    OwnerClaim:
+      type: object
+      additionalProperties: false
+      required: [claim_id]
+      properties:
+        claim_id: { type: string, format: uuid }
+    AccessPreview:
+      type: object
+      required: [name, intent, device_id, owner_hint, controller_token]
+      properties:
+        name: { $ref: '#/components/schemas/PcName' }
+        intent: { type: string, enum: [claim, request, pending, owner, member] }
+        device_id: { type: string, format: uuid, nullable: true }
+        owner_hint: { type: string, nullable: true }
+        controller_token: { type: string, nullable: true, description: 새 제어 기기에 발급한 경우에만 반환 }
+    AccessSubmission:
+      type: object
+      additionalProperties: false
+      required: [qr, controller_token]
+      properties:
+        qr: { $ref: '#/components/schemas/SharedQr' }
+        controller_token: { $ref: '#/components/schemas/ControllerToken' }
+    AccessReceipt:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [awaiting_pc, pending] }
+    AccessDecision:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, reject, revoke] }
+    AccessRequest:
+      type: object
+      required: [id, device_id, name, applicant_hint, owner_hint, approved, can_manage]
+      properties:
+        id: { type: string, format: uuid }
+        device_id: { $ref: '#/components/schemas/PcId' }
+        name: { $ref: '#/components/schemas/PcName' }
+        applicant_hint: { type: string }
+        owner_hint: { type: string }
+        approved: { type: boolean }
+        can_manage: { type: boolean }
+    PcName:
+      type: string
+      minLength: 1
+      maxLength: 64
+      description: 앞뒤 공백과 제어 문자 없는 PC 표시 이름
+      example: 연습실 PC
+    PcId:
+      type: string
+      description: 서버가 발급한 PC ID. 로컬 개발 모드는 dev-pc입니다.
+      example: '00000000-0000-4000-8000-000000000002'
+    Qr:
+      type: string
+      pattern: '^uneekor-link:register:v1:[0-9a-f]{64}$'
+      description: 런처에서 발급한 등록 전용 QR 원문
+      example: 'uneekor-link:register:v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+    AgentToken:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: PC에서만 보관할 기기 자격
+      example: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ControllerToken:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: 휴대폰이 확정 전에 저장하는 제어 기기 자격
+      example: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    PairingCode:
+      type: string
+      pattern: '^[0-9A-F]{12}$'
+      example: A1B2C3D4E5F6
+    PairingSecret:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      example: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
+    Mode:
+      type: string
+      enum: [launcher, simulator]
+      example: launcher
+    Action:
+      type: string
+      enum: [launcher.open, launcher.minimize, launcher.maximize, launcher.status, device.status, gameday.status, gameday.start]
+      example: launcher.open
+    CommandState:
+      type: string
+      enum: [accepted, delivered, running, succeeded, failed, expired, unknown]
+      example: succeeded
+    Outcome:
+      type: string
+      nullable: true
+      description: 명령의 관찰 결과 또는 거절 사유. 진행 중이면 null입니다.
+      enum: [
+        simulated_window_visible, window_visible, window_normal, window_tray, window_minimized, window_maximized, window_state_unconfirmed,
+        device_connected, device_disconnected, device_reachable, device_unreachable, device_not_configured, device_status_unknown,
+        gameday_running, gameday_stopped, gameday_not_installed, gameday_license_unverified, gameday_update_required,
+        gameday_start_failed, gameday_unconfirmed, session_locked, simulator_busy, occupancy_unknown, window_not_visible,
+        start_deadline_elapsed, disconnected_before_start, interrupted, null
+      ]
+      example: window_visible
+    NewPc:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: '#/components/schemas/PcName' }
+    Issue:
+      type: object
+      required: [qr, agent_token, expires_in]
+      properties:
+        qr: { $ref: '#/components/schemas/Qr' }
+        agent_token: { $ref: '#/components/schemas/AgentToken' }
+        expires_in: { type: integer, example: 300, description: 유효 시간(초) }
+    Scan:
+      type: object
+      additionalProperties: false
+      required: [qr]
+      properties:
+        qr: { $ref: '#/components/schemas/Qr' }
+    Preview:
+      type: object
+      required: [name, controller_token]
+      properties:
+        name: { $ref: '#/components/schemas/PcName' }
+        controller_token: { $ref: '#/components/schemas/ControllerToken' }
+    Confirmation:
+      type: object
+      additionalProperties: false
+      required: [qr, controller_token]
+      properties:
+        qr: { $ref: '#/components/schemas/Qr' }
+        controller_token: { $ref: '#/components/schemas/ControllerToken' }
+    DefaultPc:
+      type: object
+      required: [default_device_id]
+      properties:
+        default_device_id: { $ref: '#/components/schemas/PcId' }
+    PhoneCredential:
+      type: object
+      additionalProperties: false
+      required: [controller_token]
+      properties:
+        controller_token: { $ref: '#/components/schemas/ControllerToken' }
+    PcCredential:
+      type: object
+      additionalProperties: false
+      required: [agent_token]
+      properties:
+        agent_token: { $ref: '#/components/schemas/AgentToken' }
+    RegistrationStatus:
+      type: object
+      required: [device_id]
+      properties:
+        device_id: { type: string, format: uuid, nullable: true }
+    Snapshot:
+      type: object
+      required: [devices, recent_commands]
+      properties:
+        access:
+          type: array
+          items: { $ref: '#/components/schemas/AccessRequest' }
+        devices:
+          type: array
+          items: { $ref: '#/components/schemas/Device' }
+        recent_commands:
+          type: array
+          maxItems: 20
+          description: 최신 접수 순서, 계정 전체 기준
+          items: { $ref: '#/components/schemas/Command' }
+    Device:
+      type: object
+      required: [id, name, mode, online, last_seen_ms, supported_actions, monitor]
+      properties:
+        id: { $ref: '#/components/schemas/PcId' }
+        role: { type: string, enum: [owner, member] }
+        owner_hint: { type: string, example: 'jo****@example.com' }
+        name: { $ref: '#/components/schemas/PcName' }
+        mode: { $ref: '#/components/schemas/Mode' }
+        online: { type: boolean, example: true, description: 이 PC의 Link 세션이 온라인인지 표시 }
+        last_seen_ms: { type: integer, format: int64, nullable: true, example: 1800000001500 }
+        supported_actions:
+          type: array
+          description: 온라인일 때만 버튼 노출 판단에 사용
+          items: { $ref: '#/components/schemas/Action' }
+          example: [launcher.open, launcher.minimize, launcher.maximize, launcher.status, device.status]
+        launcher: { $ref: '#/components/schemas/Launcher' }
+        monitor: { $ref: '#/components/schemas/Monitor' }
+    Launcher:
+      type: object
+      nullable: true
+      description: 현재 연결의 창 상태. 최초 관찰 전, 오프라인, 30초 경과 또는 이전 프로토콜에서는 null입니다.
+      required: [state, observed_at_ms]
+      properties:
+        state:
+          type: string
+          enum: [normal, minimized, maximized, tray, unknown]
+          example: tray
+        observed_at_ms: { type: integer, format: int64, minimum: 1, example: 1800000001500 }
+    Monitor:
+      type: object
+      nullable: true
+      description: 현재 세션의 최신 관찰. 미수신·오프라인·30초 경과 시 null입니다. 이전 서버는 필드 자체를 생략할 수 있습니다.
+      required: [state, observed_at_ms]
+      properties:
+        state:
+          type: string
+          enum: [not_configured, connected, disconnected, reachable, unreachable, unknown]
+          description: 연결·해제 확인과 단순 네트워크 응답·무응답을 구분합니다.
+          example: reachable
+        observed_at_ms: { type: integer, format: int64, minimum: 1, example: 1800000001500 }
+    Submission:
+      type: object
+      additionalProperties: false
+      required: [device_id, action, args, request_key]
+      properties:
+        device_id: { $ref: '#/components/schemas/PcId' }
+        action: { $ref: '#/components/schemas/Action' }
+        args: { type: object, additionalProperties: false, maxProperties: 0, example: {} }
+        request_key:
+          type: string
+          format: uuid
+          description: 같은 사용자 요청을 재전송할 때 유지할 UUID
+          example: '00000000-0000-4000-8000-000000000003'
+    Command:
+      type: object
+      required: [id, device_id, action, state, outcome, observed_at_ms, created_at_ms, start_by_ms, updated_at_ms]
+      properties:
+        id: { type: string, format: uuid, example: '00000000-0000-4000-8000-000000000001' }
+        device_id: { $ref: '#/components/schemas/PcId' }
+        action: { $ref: '#/components/schemas/Action' }
+        state: { $ref: '#/components/schemas/CommandState' }
+        outcome: { $ref: '#/components/schemas/Outcome' }
+        observed_at_ms: { type: integer, format: int64, nullable: true, example: 1800000001000, description: PC가 목표 상태를 관찰한 시각 }
+        created_at_ms: { type: integer, format: int64, example: 1800000000000, description: 서버 접수 시각 }
+        start_by_ms: { type: integer, format: int64, example: 1800000030000, description: 실행 시작 기한 }
+        updated_at_ms: { type: integer, format: int64, example: 1800000001020, description: 서버의 마지막 기록 시각 }
+    NewPairing:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: '#/components/schemas/PcName' }
+        mode: { $ref: '#/components/schemas/Mode' }
+    Pairing:
+      type: object
+      required: [code, secret, expires_in]
+      properties:
+        code: { $ref: '#/components/schemas/PairingCode' }
+        secret: { $ref: '#/components/schemas/PairingSecret' }
+        expires_in: { type: integer, example: 300 }
+    Approval:
+      type: object
+      additionalProperties: false
+      required: [name, code]
+      properties:
+        name: { $ref: '#/components/schemas/PcName' }
+        code: { $ref: '#/components/schemas/PairingCode' }
+    Approved:
+      type: object
+      required: [approved]
+      properties:
+        approved: { type: boolean, enum: [true] }
+    Exchange:
+      type: object
+      additionalProperties: false
+      required: [secret]
+      properties:
+        secret: { $ref: '#/components/schemas/PairingSecret' }
+    Registered:
+      type: object
+      required: [device_id, agent_token]
+      properties:
+        device_id: { $ref: '#/components/schemas/PcId' }
+        agent_token: { $ref: '#/components/schemas/AgentToken' }
+    Pending:
+      type: object
+      required: [pending]
+      properties:
+        pending: { type: boolean, enum: [true] }
+    Revoked:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: { type: boolean, enum: [true] }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, example: not_found }

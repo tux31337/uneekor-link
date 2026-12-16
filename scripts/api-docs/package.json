@@ -1,0 +1,17 @@
+{
+  "name": "uneekor-link-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node serve.mjs",
+    "test": "node --test docs.test.mjs aws.test.mjs"
+  },
+  "dependencies": {
+    "@apidevtools/swagger-parser": "12.1.0",
+    "ajv": "8.17.1",
+    "marked": "17.0.1",
+    "swagger-ui-dist": "5.32.8",
+    "yaml": "2.9.0"
+  }
+}

@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Optional publisher for an existing GitHub OIDC provider and Link docs stack
+Parameters:
+  Subject:
+    Type: String
+    AllowedPattern: 'repo:[A-Za-z0-9-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?:ref:refs/heads/main'
+
+Resources:
+  Publisher:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: {Fn::Sub: 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: {Ref: Subject}
+      Policies:
+        - PolicyName: PublishLinkDocs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: {Fn::Sub: 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/uneekor-link-docs/*'}
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  Fn::Sub:
+                    - 'arn:${AWS::Partition}:s3:::${Bucket}/site/*'
+                    - Bucket: {Fn::ImportValue: uneekor-link-docs-bucket}
+
+Outputs:
+  RoleArn:
+    Value: {Fn::GetAtt: [Publisher, Arn]}
