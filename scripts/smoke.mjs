@@ -62,7 +62,11 @@ try {
             body: JSON.stringify({ device_id: device.id, action, args, request_key: randomUUID() }),
         });
     }
-    assert.equal((await postRaw('gameday.start', {})).status, 422);
+    assert.equal((await postRaw('arbitrary.start', {})).status, 422);
+    assert.equal((await postRaw('gameday.start', { path: 'unexpected' })).status, 422);
+    const unsupported = await postRaw('gameday.start', {});
+    assert.equal(unsupported.status, 409);
+    assert.equal((await unsupported.json()).error, 'unsupported_action');
     assert.equal((await postRaw('launcher.open', { path: 'unexpected' })).status, 422);
     const key = randomUUID();
     const [first, retry] = await Promise.all([

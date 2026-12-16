@@ -5,11 +5,13 @@ use link_protocol::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
+mod shared;
+pub use shared::SharedPc;
 
 pub const DEV_OWNER: &str = "local-dev";
 const ACTIVE: &str = "json_extract(data, '$.state') IN ('accepted','delivered','running')";
 
-pub struct Store(Connection);
+pub struct Store(Connection, bool);
 
 fn device_mode(is_launcher: bool) -> AgentMode {
     if is_launcher {
@@ -21,6 +23,36 @@ fn device_mode(is_launcher: bool) -> AgentMode {
 
 impl Store {
     pub fn open(db: Connection, dev_mode: Option<AgentMode>) -> Result<Self> {
+        ensure!(
+            !db.table_exists(None, "controllers")?,
+            "use a separate LINK_SERVER_DB for first-pc mode"
+        );
+        Self::initialize(db, dev_mode)
+    }
+
+    pub fn open_first_pc(db: Connection) -> Result<Self> {
+        ensure!(
+            !db.table_exists(None, "pc_installations")?,
+            "shared-pc requires its own database"
+        );
+        // The test pairing flow authorizes by account alone. Never mix its grants with QR grants.
+        if !db.table_exists(None, "controllers")? {
+            ensure!(
+                !db.table_exists(None, "devices")?,
+                "first-pc mode requires a new LINK_SERVER_DB"
+            );
+            db.execute_batch(
+                "CREATE TABLE controllers (
+                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, token_hash BLOB NOT NULL UNIQUE,
+                    default_device_id TEXT NOT NULL REFERENCES devices(id)
+                 );
+                 CREATE INDEX controller_owner ON controllers(owner);",
+            )?;
+        }
+        Self::initialize(db, None)
+    }
+
+    fn initialize(db: Connection, dev_mode: Option<AgentMode>) -> Result<Self> {
         db.execute_batch(
             "PRAGMA foreign_keys=ON;
              PRAGMA journal_mode=WAL;
@@ -64,7 +96,7 @@ impl Store {
         db.execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS active_commands ON commands(device_id) WHERE {ACTIVE}"
         ))?;
-        let store = Self(db);
+        let store = Self(db, false);
         if let Some(mode) = dev_mode {
             ensure!(
                 store.mode(DEV_DEVICE)? == mode,
@@ -90,8 +122,20 @@ impl Store {
         digest: &[u8],
         mode: AgentMode,
     ) -> Result<String> {
-        let id = Uuid::new_v4().to_string();
         let tx = self.0.transaction()?;
+        let id = Self::insert_device(&tx, owner, name, digest, mode)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    fn insert_device(
+        tx: &rusqlite::Transaction<'_>,
+        owner: &str,
+        name: &str,
+        digest: &[u8],
+        mode: AgentMode,
+    ) -> Result<String> {
+        let id = Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO devices(id, owner, is_launcher) VALUES(?1,?2,?3)",
             params![id, owner, mode == AgentMode::Launcher],
@@ -100,8 +144,54 @@ impl Store {
             "INSERT INTO registrations(device_id,name,token_hash) VALUES(?1,?2,?3)",
             params![id, name, digest],
         )?;
-        tx.commit()?;
         Ok(id)
+    }
+
+    pub fn has_devices(&self, owner: &str) -> Result<bool> {
+        Self::has_registrations(&self.0, owner)
+    }
+
+    fn has_registrations(db: &Connection, owner: &str) -> Result<bool> {
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM devices WHERE owner=?1)
+                 OR EXISTS(SELECT 1 FROM controllers WHERE owner=?1)",
+            [owner],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn register_first(
+        &mut self,
+        owner: &str,
+        name: &str,
+        agent: &[u8],
+        controller: &[u8],
+    ) -> Result<Option<String>> {
+        // Even after a PC is removed, a new phone must follow the OTP flow.
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::has_registrations(&tx, owner)? {
+            return Ok(None);
+        }
+        let id = Self::insert_device(&tx, owner, name, agent, AgentMode::Launcher)?;
+        tx.execute(
+            "INSERT INTO controllers(id,owner,token_hash,default_device_id) VALUES(?1,?2,?3,?4)",
+            params![Uuid::new_v4().to_string(), owner, controller, id],
+        )?;
+        tx.commit()?;
+        Ok(Some(id))
+    }
+
+    pub fn default_device(&self, owner: &str, controller: &[u8]) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT default_device_id FROM controllers WHERE owner=?1 AND token_hash=?2",
+                params![owner, controller],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn identify(&self, digest: &[u8]) -> Result<Option<(String, String)>> {
@@ -142,14 +232,30 @@ impl Store {
     }
 
     pub fn snapshot(&self, owner: &str, online: impl Fn(&str) -> bool) -> Result<Snapshot> {
-        let mut devices_stmt = self.0.prepare(
+        let mut devices_stmt = self.0.prepare(if self.shared() {
+            "SELECT d.id,r.name,d.last_seen_ms,d.is_launcher,d.owner=?1,i.owner_hint
+             FROM devices d JOIN registrations r ON d.id=r.device_id JOIN pc_installations i ON i.device_id=d.id
+             WHERE d.id<>?2 AND (d.owner=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))
+             ORDER BY d.rowid"
+        } else {
             "SELECT d.id,r.name,d.last_seen_ms,d.is_launcher FROM devices d LEFT JOIN registrations r ON d.id=r.device_id
-             WHERE d.owner=?1 AND (r.device_id IS NOT NULL OR d.id=?2) ORDER BY d.rowid")?;
+             WHERE d.owner=?1 AND (r.device_id IS NOT NULL OR d.id=?2) ORDER BY d.rowid"
+        })?;
         let devices = devices_stmt
             .query_map(params![owner, DEV_DEVICE], |row| {
                 let id: String = row.get(0)?;
                 let mode = device_mode(row.get(3)?);
                 Ok(Device {
+                    role: if self.shared() {
+                        Some(if row.get(4)? {
+                            link_protocol::PcRole::Owner
+                        } else {
+                            link_protocol::PcRole::Member
+                        })
+                    } else {
+                        None
+                    },
+                    owner_hint: if self.shared() { row.get(5)? } else { None },
                     online: online(&id),
                     id,
                     name: row
@@ -161,13 +267,20 @@ impl Store {
                     last_seen_ms: row.get(2)?,
                     mode,
                     supported_actions: vec![Action::LauncherOpen],
+                    monitor: None,
+                    launcher: None,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut stmt = self.0.prepare(
+        let mut stmt = self.0.prepare(if self.shared() {
             "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
-             WHERE d.owner=?1 ORDER BY c.rowid DESC LIMIT 20",
-        )?;
+             WHERE EXISTS (SELECT 1 FROM request_keys k WHERE k.owner=?1 AND k.command_id=c.id)
+             AND (d.owner=?1 OR EXISTS(SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))
+             ORDER BY c.rowid DESC LIMIT 20"
+        } else {
+            "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
+             WHERE d.owner=?1 ORDER BY c.rowid DESC LIMIT 20"
+        })?;
         let mut recent_commands = Vec::new();
         for data in stmt.query_map([owner], |row| row.get::<_, String>(0))? {
             recent_commands.push(serde_json::from_str(&data?)?);
@@ -175,6 +288,7 @@ impl Store {
         Ok(Snapshot {
             devices,
             recent_commands,
+            access: self.shared().then(|| self.access_list(owner)).transpose()?,
         })
     }
 
@@ -182,8 +296,13 @@ impl Store {
         let data: Option<String> = self
             .0
             .query_row(
-                "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
-             WHERE c.id=?1 AND d.owner=?2",
+                if self.shared() {
+                    "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
+                     WHERE c.id=?1 AND EXISTS(SELECT 1 FROM request_keys k WHERE k.owner=?2 AND k.command_id=c.id)
+                     AND (d.owner=?2 OR EXISTS(SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?2 AND m.approved=1))"
+                } else {
+                    "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id WHERE c.id=?1 AND d.owner=?2"
+                },
                 params![id, owner],
                 |row| row.get(0),
             )
@@ -192,18 +311,18 @@ impl Store {
     }
 
     pub fn prior_request(&self, owner: &str, key: Uuid) -> Result<Option<Command>> {
-        let id: Option<String> = self
+        // Keep a request key reserved after revocation. Hub checks current access and
+        // matches the device/action before returning a previous command to the caller.
+        let data: Option<String> = self
             .0
             .query_row(
-                "SELECT command_id FROM request_keys WHERE owner=?1 AND key=?2",
+                "SELECT c.data FROM request_keys k JOIN commands c ON c.id=k.command_id
+                 WHERE k.owner=?1 AND k.key=?2",
                 params![owner, key.to_string()],
                 |row| row.get(0),
             )
             .optional()?;
-        match id {
-            Some(id) => self.command(owner, &id),
-            None => Ok(None),
-        }
+        Ok(data.map(|json| serde_json::from_str(&json)).transpose()?)
     }
 
     // Caller serializes submission, device admission and dispatch under the same lock.
@@ -214,7 +333,7 @@ impl Store {
         key: Uuid,
         action: Action,
         now: i64,
-    ) -> Result<(Command, bool)> {
+    ) -> Result<Option<(Command, bool)>> {
         let tx = self.0.transaction()?;
         let active: Option<String> = tx
             .query_row(
@@ -227,7 +346,13 @@ impl Store {
         let command: Command = match active {
             Some(json) => {
                 let existing: Command = serde_json::from_str(&json)?;
-                ensure!(existing.action == action, "incompatible active command");
+                // The agent holds only one outstanding offer. A different action must not
+                // replace it or consume the caller's request key.
+                if existing.action != action || (self.1 && !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM request_keys WHERE owner=?1 AND command_id=?2)",
+                    params![owner, existing.id], |row| row.get::<_, bool>(0))?) {
+                    return Ok(None);
+                }
                 existing
             }
             None => {
@@ -254,7 +379,7 @@ impl Store {
             params![owner, key.to_string(), command.id],
         )?;
         tx.commit()?;
-        Ok((command, is_new))
+        Ok(Some((command, is_new)))
     }
 
     fn record(
@@ -320,37 +445,12 @@ impl Store {
     }
 
     pub fn finish(&self, device: &str, id: &str, result: AgentResult, now: i64) -> Result<()> {
-        ensure!(
-            result.valid_for(self.mode(device)?),
-            "invalid result for device mode"
-        );
         let mut cmd = self
             .device_command(device, id)?
             .context("unknown result id")?;
-        let (state, outcome, observed_at_ms) = match result {
-            AgentResult::SimulatedWindowVisible { observed_at_ms } => (
-                CommandState::Succeeded,
-                Outcome::SimulatedWindowVisible,
-                Some(observed_at_ms),
-            ),
-            AgentResult::WindowVisible { observed_at_ms } => (
-                CommandState::Succeeded,
-                Outcome::WindowVisible,
-                Some(observed_at_ms),
-            ),
-            AgentResult::SessionLocked {} => (CommandState::Failed, Outcome::SessionLocked, None),
-            AgentResult::SimulatorBusy {} => (CommandState::Failed, Outcome::SimulatorBusy, None),
-            AgentResult::OccupancyUnknown {} => {
-                (CommandState::Failed, Outcome::OccupancyUnknown, None)
-            }
-            AgentResult::WindowNotVisible {} => {
-                (CommandState::Failed, Outcome::WindowNotVisible, None)
-            }
-            AgentResult::StartDeadlineElapsed => {
-                (CommandState::Expired, Outcome::StartDeadlineElapsed, None)
-            }
-            AgentResult::Interrupted => (CommandState::Unknown, Outcome::Interrupted, None),
-        };
+        let (state, outcome, observed_at_ms) = result
+            .resolve(self.mode(device)?, cmd.action)
+            .context("invalid result for device mode or action")?;
         if cmd.outcome == Some(outcome) && cmd.observed_at_ms == observed_at_ms {
             return Ok(());
         }
@@ -408,6 +508,28 @@ mod tests {
     }
 
     #[test]
+    fn first_pc_requires_separate_storage_and_commits_both_credentials_together() -> Result<()> {
+        let legacy = Store::open(Connection::open_in_memory()?, None)?;
+        assert!(Store::open_first_pc(legacy.0).is_err());
+        let mut db = Store::open_first_pc(Connection::open_in_memory()?)?;
+        let id = db.register_first("A", "PC", b"pc-a", b"phone-a")?.unwrap();
+        assert!(db
+            .register_first("A", "Other", b"pc-b", b"phone-b")?
+            .is_none());
+        // A conflict on the last insert must roll back the PC and its credential.
+        assert!(db.register_first("B", "PC", b"pc-b", b"phone-a").is_err());
+        assert!(!db.has_devices("B")?);
+        assert!(db.identify(b"pc-b")?.is_none());
+        let db = Store::open_first_pc(db.0)?;
+        assert_eq!(db.default_device("A", b"phone-a")?, Some(id.clone()));
+        assert_eq!(db.identify(b"pc-a")?, Some((id, "A".into())));
+        assert!(db.default_device("B", b"phone-a")?.is_none());
+        assert!(db.identify(b"phone-a")?.is_none());
+        assert!(Store::open(db.0, None).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn legacy_database_and_reconnected_launcher_keep_distinct_modes() -> Result<()> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(
@@ -416,13 +538,15 @@ mod tests {
         )?;
         let mut db = Store::open(conn, Some(AgentMode::Simulator))?;
         let launcher = db.register(DEV_OWNER, "Home", b"hash", AgentMode::Launcher)?;
-        let (cmd, _) = db.accept(
-            DEV_OWNER,
-            &launcher,
-            Uuid::new_v4(),
-            Action::LauncherOpen,
-            10,
-        )?;
+        let (cmd, _) = db
+            .accept(
+                DEV_OWNER,
+                &launcher,
+                Uuid::new_v4(),
+                Action::LauncherOpen,
+                10,
+            )?
+            .unwrap();
         db.grant(&launcher, &cmd.id, 11)?;
         let db = Store::open(db.0, Some(AgentMode::Simulator))?;
         let devices = db.snapshot(DEV_OWNER, |_| false)?.devices;
@@ -433,8 +557,12 @@ mod tests {
         let simulated = AgentResult::SimulatedWindowVisible { observed_at_ms: 13 };
         assert!(db.finish(&launcher, &cmd.id, simulated, 14).is_err());
         let proof = AgentResult::WindowVisible { observed_at_ms: 13 };
-        assert!(!proof.valid_for(AgentMode::Simulator));
-        assert!(!AgentResult::WindowVisible { observed_at_ms: 0 }.valid_for(AgentMode::Launcher));
+        assert!(proof
+            .resolve(AgentMode::Simulator, Action::LauncherOpen)
+            .is_none());
+        assert!(AgentResult::WindowVisible { observed_at_ms: 0 }
+            .resolve(AgentMode::Launcher, Action::LauncherOpen)
+            .is_none());
         db.finish(&launcher, &cmd.id, proof, 15)?;
         db.finish(&launcher, &cmd.id, proof, 16)?;
         let stored = db.command(DEV_OWNER, &cmd.id)?.unwrap();
@@ -443,6 +571,74 @@ mod tests {
         assert_eq!(stored.observed_at_ms, Some(13));
         assert_eq!(stored.updated_at_ms, 15);
         assert!(Store::open(db.0, Some(AgentMode::Launcher)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn launcher_results_match_the_requested_action_and_busy_keys_are_reusable() -> Result<()> {
+        let mut db = Store::open(Connection::open_in_memory()?, Some(AgentMode::Launcher))?;
+        let mut key = Uuid::new_v4();
+        for (action, kind, state) in [
+            (
+                Action::LauncherMinimize,
+                "window_minimized",
+                CommandState::Succeeded,
+            ),
+            (
+                Action::LauncherMaximize,
+                "window_maximized",
+                CommandState::Succeeded,
+            ),
+            (
+                Action::DeviceStatus,
+                "device_unreachable",
+                CommandState::Succeeded,
+            ),
+            (
+                Action::DeviceStatus,
+                "device_connected",
+                CommandState::Succeeded,
+            ),
+            (
+                Action::DeviceStatus,
+                "device_disconnected",
+                CommandState::Succeeded,
+            ),
+            (
+                Action::GamedayStart,
+                "device_unreachable",
+                CommandState::Failed,
+            ),
+            (
+                Action::GamedayStatus,
+                "gameday_stopped",
+                CommandState::Succeeded,
+            ),
+            (
+                Action::GamedayStart,
+                "gameday_running",
+                CommandState::Succeeded,
+            ),
+        ] {
+            let (cmd, fresh) = db.accept(DEV_OWNER, DEV_DEVICE, key, action, 10)?.unwrap();
+            assert!(fresh);
+            key = Uuid::new_v4();
+            assert!(db
+                .accept(DEV_OWNER, DEV_DEVICE, key, Action::LauncherOpen, 11)?
+                .is_none());
+            assert!(db.prior_request(DEV_OWNER, key)?.is_none());
+            db.grant(DEV_DEVICE, &cmd.id, 12)?;
+            let wrong = AgentResult::WindowVisible { observed_at_ms: 13 };
+            assert!(db.finish(DEV_DEVICE, &cmd.id, wrong, 14).is_err());
+            let result =
+                serde_json::from_value(serde_json::json!({"kind": kind, "observed_at_ms": 13}))?;
+            db.finish(DEV_DEVICE, &cmd.id, result, 14)?;
+            db.finish(DEV_DEVICE, &cmd.id, result, 15)?;
+            let saved = db.command(DEV_OWNER, &cmd.id)?.unwrap();
+            assert_eq!(saved.state, state);
+            assert_eq!(saved.observed_at_ms, Some(13));
+            assert_eq!(saved.updated_at_ms, 14);
+        }
         Ok(())
     }
 
@@ -456,14 +652,18 @@ mod tests {
             "window_not_visible",
         ] {
             let result: AgentResult = serde_json::from_value(serde_json::json!({"kind": outcome}))?;
-            assert!(!result.valid_for(AgentMode::Simulator));
-            let (cmd, _) = db.accept(
-                DEV_OWNER,
-                DEV_DEVICE,
-                Uuid::new_v4(),
-                Action::LauncherOpen,
-                10,
-            )?;
+            assert!(result
+                .resolve(AgentMode::Simulator, Action::LauncherOpen)
+                .is_none());
+            let (cmd, _) = db
+                .accept(
+                    DEV_OWNER,
+                    DEV_DEVICE,
+                    Uuid::new_v4(),
+                    Action::LauncherOpen,
+                    10,
+                )?
+                .unwrap();
             db.grant(DEV_DEVICE, &cmd.id, 11)?;
             db.finish(DEV_DEVICE, &cmd.id, result, 12)?;
             let stored = serde_json::to_value(db.command(DEV_OWNER, &cmd.id)?.unwrap())?;
@@ -481,8 +681,12 @@ mod tests {
         let second = db.register("a", "second", b"second-hash", AgentMode::Simulator)?;
         let third = db.register("b", "third", b"third-hash", AgentMode::Simulator)?;
         let key = Uuid::new_v4();
-        let (cmd, _) = db.accept("a", &first, key, Action::LauncherOpen, 0)?;
-        let (other, _) = db.accept("b", &third, key, Action::LauncherOpen, 0)?;
+        let (cmd, _) = db
+            .accept("a", &first, key, Action::LauncherOpen, 0)?
+            .unwrap();
+        let (other, _) = db
+            .accept("b", &third, key, Action::LauncherOpen, 0)?
+            .unwrap();
         assert_ne!(cmd.id, other.id);
         assert!(db.grant(&second, &cmd.id, 1)?.is_none());
         assert!(db.grant(&first, &cmd.id, 1)?.is_some());
@@ -512,9 +716,13 @@ mod tests {
         let mut db = store();
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
-        let (cmd, fresh) = db.accept(DEV_OWNER, DEV_DEVICE, first, Action::LauncherOpen, 0)?;
+        let (cmd, fresh) = db
+            .accept(DEV_OWNER, DEV_DEVICE, first, Action::LauncherOpen, 0)?
+            .unwrap();
         assert!(fresh);
-        let (same, fresh) = db.accept(DEV_OWNER, DEV_DEVICE, second, Action::LauncherOpen, 1)?;
+        let (same, fresh) = db
+            .accept(DEV_OWNER, DEV_DEVICE, second, Action::LauncherOpen, 1)?
+            .unwrap();
         assert!(!fresh);
         assert_eq!(cmd.id, same.id);
         db.grant(DEV_DEVICE, &cmd.id, 2)?;
@@ -538,6 +746,7 @@ mod tests {
                 Action::LauncherOpen,
                 6
             )?
+            .unwrap()
             .1
         );
         Ok(())
@@ -546,25 +755,29 @@ mod tests {
     #[test]
     fn expiry_prevents_start_but_does_not_cancel_a_granted_command() -> Result<()> {
         let mut db = store();
-        let (first, _) = db.accept(
-            DEV_OWNER,
-            DEV_DEVICE,
-            Uuid::new_v4(),
-            Action::LauncherOpen,
-            0,
-        )?;
+        let (first, _) = db
+            .accept(
+                DEV_OWNER,
+                DEV_DEVICE,
+                Uuid::new_v4(),
+                Action::LauncherOpen,
+                0,
+            )?
+            .unwrap();
         assert!(db.grant(DEV_DEVICE, &first.id, START_TTL_MS)?.is_none());
         assert_eq!(
             db.command(DEV_OWNER, &first.id)?.unwrap().state,
             CommandState::Expired
         );
-        let (next, _) = db.accept(
-            DEV_OWNER,
-            DEV_DEVICE,
-            Uuid::new_v4(),
-            Action::LauncherOpen,
-            START_TTL_MS,
-        )?;
+        let (next, _) = db
+            .accept(
+                DEV_OWNER,
+                DEV_DEVICE,
+                Uuid::new_v4(),
+                Action::LauncherOpen,
+                START_TTL_MS,
+            )?
+            .unwrap();
         assert!(db
             .grant(DEV_DEVICE, &next.id, next.start_by_ms - 1)?
             .is_some());
@@ -584,25 +797,29 @@ mod tests {
     #[test]
     fn disconnect_reconciles_only_with_evidence_from_the_original_command() -> Result<()> {
         let mut db = store();
-        let (before, _) = db.accept(
-            DEV_OWNER,
-            DEV_DEVICE,
-            Uuid::new_v4(),
-            Action::LauncherOpen,
-            0,
-        )?;
+        let (before, _) = db
+            .accept(
+                DEV_OWNER,
+                DEV_DEVICE,
+                Uuid::new_v4(),
+                Action::LauncherOpen,
+                0,
+            )?
+            .unwrap();
         db.recover(5, |_| false)?;
         assert_eq!(
             db.command(DEV_OWNER, &before.id)?.unwrap().outcome,
             Some(Outcome::DisconnectedBeforeStart)
         );
-        let (after, _) = db.accept(
-            DEV_OWNER,
-            DEV_DEVICE,
-            Uuid::new_v4(),
-            Action::LauncherOpen,
-            10,
-        )?;
+        let (after, _) = db
+            .accept(
+                DEV_OWNER,
+                DEV_DEVICE,
+                Uuid::new_v4(),
+                Action::LauncherOpen,
+                10,
+            )?
+            .unwrap();
         let proof = AgentResult::SimulatedWindowVisible { observed_at_ms: 14 };
         assert!(db.finish(DEV_DEVICE, &after.id, proof, 11).is_err());
         db.grant(DEV_DEVICE, &after.id, 12)?;

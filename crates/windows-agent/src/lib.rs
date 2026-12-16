@@ -86,6 +86,7 @@ async fn session(
                         offered = Some((command_id.clone(), Instant::now()));
                         send(&mut socket, FromAgent::Received { command_id }).await?;
                     }
+                    FromServer::Offer { .. } => bail!("unsupported simulator action"),
                     FromServer::Start { command_id, start_by_ms, remaining_ms } => {
                         let (expected,offered_at)=offered.take().context("missing offer")?;
                         ensure!(expected == command_id, "unexpected start permission");

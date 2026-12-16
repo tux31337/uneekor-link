@@ -1,6 +1,8 @@
 mod auth;
+mod first_pc;
 mod limits;
 mod pairing;
+mod shared_pc;
 mod sockets;
 mod store;
 
@@ -14,7 +16,8 @@ use axum::{
 };
 use limits::Group;
 use link_protocol::{
-    now_ms, AgentMode, Command, FromServer, Snapshot, SubmitCommand, DEFAULT_PORT, OFFLINE_SECS,
+    now_ms, Action, AgentMode, Command, FromServer, LauncherStatus, MonitorStatus, Snapshot,
+    SubmitCommand, DEFAULT_PORT, MONITOR_TTL_MS, OFFLINE_SECS,
 };
 use rusqlite::Connection;
 use std::{
@@ -32,15 +35,35 @@ use uuid::Uuid;
 struct Session {
     id: Uuid,
     owner: String,
+    version: u8,
+    monitor: Option<MonitorStatus>,
+    window: Option<LauncherStatus>,
+    actions: &'static [Action],
     outbound: mpsc::Sender<FromServer>,
     last_seen: Instant,
+    launcher: Option<auth::Login>,
+    pending_start: Option<first_pc::PendingStart>,
     _cancel: tokio::sync::oneshot::Sender<()>,
+}
+
+impl Session {
+    fn current_monitor(&self, now: i64) -> Option<MonitorStatus> {
+        self.monitor
+            .filter(|m| now.saturating_sub(m.observed_at_ms) < MONITOR_TTL_MS)
+    }
+
+    fn current_window(&self, now: i64) -> Option<LauncherStatus> {
+        self.window
+            .filter(|w| now.saturating_sub(w.observed_at_ms) < MONITOR_TTL_MS)
+    }
 }
 
 struct Hub {
     store: store::Store,
     sessions: HashMap<String, Session>,
     pairings: pairing::Pairings,
+    registrations: first_pc::Registrations,
+    shared: shared_pc::Registrations,
     updates: HashMap<String, watch::Sender<()>>,
 }
 
@@ -51,6 +74,16 @@ impl Hub {
         }
     }
 
+    fn device_changed(&self, device: &str, owner: &str) -> anyhow::Result<()> {
+        self.changed(owner);
+        if self.store.shared() {
+            for account in self.store.approved_members(device)? {
+                self.changed(&account);
+            }
+        }
+        Ok(())
+    }
+
     fn online(&self, device: &str) -> bool {
         self.sessions
             .get(device)
@@ -59,10 +92,30 @@ impl Hub {
 
     fn maintain(&mut self, now: i64) -> anyhow::Result<()> {
         let count = self.sessions.len();
-        self.sessions
-            .retain(|_, s| s.last_seen.elapsed() < Duration::from_secs(OFFLINE_SECS));
+        let mut expired = Vec::new();
+        self.sessions.retain(|device, s| {
+            let monitor = s.current_monitor(now);
+            let window = s.current_window(now);
+            if s.monitor != monitor || s.window != window {
+                s.monitor = monitor;
+                s.window = window;
+                expired.push((device.clone(), s.owner.clone()));
+            }
+            if s.pending_start
+                .as_ref()
+                .is_some_and(|p| now >= p.start_by_ms)
+            {
+                s.pending_start = None;
+            }
+            s.last_seen.elapsed() < Duration::from_secs(OFFLINE_SECS)
+        });
         self.pairings.expire();
+        self.registrations.expire(Instant::now());
+        self.shared.expire();
         self.updates.retain(|_, tx| tx.receiver_count() > 0);
+        for (device, owner) in expired {
+            self.device_changed(&device, &owner)?;
+        }
         if self.store.recover(now, |device| self.online(device))? || count != self.sessions.len() {
             // Recovery may affect several owners. Each subscriber reads only their own rows.
             for updates in self.updates.values() {
@@ -72,7 +125,15 @@ impl Hub {
         Ok(())
     }
 
-    fn submit(&mut self, owner: &str, req: SubmitCommand) -> ApiResult<Command> {
+    fn submit(
+        &mut self,
+        owner: &str,
+        req: SubmitCommand,
+        controller: Option<first_pc::Controller>,
+    ) -> ApiResult<Command> {
+        if let Some(phone) = &controller {
+            phone.authorize(&self.store, &req.device_id)?;
+        }
         let now = now_ms();
         if let Some(prior) = self.store.prior_request(owner, req.request_key)? {
             if prior.device_id != req.device_id || prior.action != req.action {
@@ -80,34 +141,55 @@ impl Hub {
             }
             return Ok(prior);
         }
-        if !self.store.owns(owner, &req.device_id)? {
+        if !self.store.can_control(owner, &req.device_id)? {
             return Err(ApiError::not_found());
         }
         self.maintain(now)?;
         let session = self
             .sessions
-            .get(&req.device_id)
+            .get_mut(&req.device_id)
             .ok_or(ApiError::new(StatusCode::CONFLICT, "device_offline"))?;
-        let (command, fresh) =
-            self.store
-                .accept(owner, &req.device_id, req.request_key, req.action, now)?;
-        self.changed(owner);
-        if fresh
-            && session
+        if controller
+            .as_ref()
+            .is_some_and(|c| c.session_id != Some(session.id))
+        {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "launcher_session_changed",
+            ));
+        }
+        if !session.actions.contains(&req.action) {
+            return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
+        }
+        let (command, fresh) = self
+            .store
+            .accept(owner, &req.device_id, req.request_key, req.action, now)?
+            .ok_or(ApiError::new(StatusCode::CONFLICT, "command_in_progress"))?;
+        if fresh {
+            let sent = session
                 .outbound
                 .try_send(FromServer::Offer {
                     command_id: command.id.clone(),
                     action: command.action,
                 })
-                .is_err()
-        {
-            self.sessions.remove(&req.device_id);
-            self.maintain(now)?;
-            return self
-                .store
-                .command(owner, &command.id)?
-                .ok_or_else(ApiError::not_found);
+                .is_ok();
+            if !sent {
+                self.sessions.remove(&req.device_id);
+                self.maintain(now)?;
+                return self
+                    .store
+                    .command(owner, &command.id)?
+                    .ok_or_else(ApiError::not_found);
+            }
+            if let Some(phone) = controller {
+                session.pending_start = Some(first_pc::PendingStart {
+                    id: command.id.clone(),
+                    start_by_ms: command.start_by_ms,
+                    phone,
+                });
+            }
         }
+        self.changed(owner);
         Ok(command)
     }
 }
@@ -117,6 +199,7 @@ struct App {
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
     app_sockets: Arc<Semaphore>,
+    window_controls_only: bool,
 }
 
 impl App {
@@ -136,8 +219,20 @@ impl App {
     }
 
     async fn snapshot(&self, owner: String) -> ApiResult<Snapshot> {
-        self.with_hub(move |hub| Ok(hub.store.snapshot(&owner, |id| hub.online(id))?))
-            .await
+        self.with_hub(move |hub| {
+            let mut snapshot = hub.store.snapshot(&owner, |id| hub.online(id))?;
+            let now = now_ms();
+            for device in &mut snapshot.devices {
+                if device.online {
+                    let session = &hub.sessions[&device.id];
+                    device.supported_actions = session.actions.to_vec();
+                    device.monitor = session.current_monitor(now);
+                    device.launcher = session.current_window(now);
+                }
+            }
+            Ok(snapshot)
+        })
+        .await
     }
 }
 
@@ -204,7 +299,14 @@ async fn submit(
     Json(req): Json<SubmitCommand>,
 ) -> ApiResult<(StatusCode, Json<Command>)> {
     let owner = app.auth.owner(&headers).await?;
-    let result = app.with_hub(move |hub| hub.submit(&owner, req)).await;
+    let controller = if app.auth.first_pc() || app.auth.shared_pc() {
+        Some(first_pc::Controller::verify(&app, &headers, &owner, &req).await?)
+    } else {
+        None
+    };
+    let result = app
+        .with_hub(move |hub| hub.submit(&owner, req, controller))
+        .await;
     Ok((StatusCode::ACCEPTED, Json(result?)))
 }
 
@@ -235,9 +337,14 @@ async fn main() -> anyhow::Result<()> {
     };
     let limits = Arc::new(limits::Limits::load(bind)?);
     let port: u16 = env::var("LINK_PORT").map_or(Ok(DEFAULT_PORT), |s| s.parse())?;
-    let db_path = PathBuf::from(
-        env::var_os("LINK_SERVER_DB").unwrap_or_else(|| "state/server.sqlite3".into()),
-    );
+    let default_db = if auth.shared_pc() {
+        "state/shared-pc.sqlite3"
+    } else if auth.first_pc() {
+        "state/first-pc.sqlite3"
+    } else {
+        "state/server.sqlite3"
+    };
+    let db_path = PathBuf::from(env::var_os("LINK_SERVER_DB").unwrap_or_else(|| default_db.into()));
     if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
@@ -258,20 +365,38 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let store = store::Store::open(Connection::open(db_path)?, dev_mode)?;
+    let db = Connection::open(db_path)?;
+    let store = if auth.shared_pc() {
+        store::Store::open_shared(db)?
+    } else if auth.first_pc() {
+        store::Store::open_first_pc(db)?
+    } else {
+        store::Store::open(db, dev_mode)?
+    };
     store.recover(now_ms(), |_| false)?;
     let app = App {
         hub: Arc::new(Mutex::new(Hub {
             store,
             sessions: HashMap::new(),
             pairings: Default::default(),
+            registrations: Default::default(),
+            shared: Default::default(),
             updates: HashMap::new(),
         })),
         auth: Arc::new(auth),
         app_sockets: Arc::new(Semaphore::new(8)),
+        window_controls_only: match env::var("LINK_WINDOW_CONTROLS_ONLY").as_deref() {
+            Ok("1") => true,
+            Err(env::VarError::NotPresent) => false,
+            _ => anyhow::bail!("LINK_WINDOW_CONTROLS_ONLY must be 1 or unset"),
+        },
     };
     let router = if development {
         Router::new()
+    } else if app.auth.shared_pc() {
+        shared_pc::routes(&limits)
+    } else if app.auth.first_pc() {
+        first_pc::routes(&limits)
     } else {
         Router::new()
             .route(

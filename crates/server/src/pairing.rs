@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 const TTL: Duration = Duration::from_secs(300);
 
-fn secret() -> String {
+pub(super) fn secret() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
@@ -59,17 +59,22 @@ fn limited() -> ApiError {
     ApiError::new(StatusCode::TOO_MANY_REQUESTS, "pairing_limit")
 }
 
-pub async fn create(State(app): State<App>, Json(input): Json<Create>) -> ApiResult<Json<Value>> {
-    if input.name.trim() != input.name
-        || input.name.is_empty()
-        || input.name.chars().count() > 64
-        || input.name.chars().any(char::is_control)
+pub(super) fn validate_name(name: &str) -> ApiResult<()> {
+    if name.trim() != name
+        || name.is_empty()
+        || name.chars().count() > 64
+        || name.chars().any(char::is_control)
     {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_name",
         ));
     }
+    Ok(())
+}
+
+pub async fn create(State(app): State<App>, Json(input): Json<Create>) -> ApiResult<Json<Value>> {
+    validate_name(&input.name)?;
     app.with_hub(move |hub| {
         hub.pairings.expire();
         let pending = &mut hub.pairings.pending;
