@@ -4,11 +4,31 @@ const connection = { connecting: '서버 연결 중', live: '서버 연결됨', 
 const descriptions = {
     simulated_window_visible: '모의 PC가 창 표시를 확인했습니다.',
     window_visible: 'PC에서 런처 창 표시를 확인했습니다.',
+    window_minimized: '런처 창이 최소화됐습니다.',
+    window_maximized: '런처 창이 최대화됐습니다.',
+    window_state_unconfirmed: '창 상태를 확인하지 못했습니다.',
+    device_connected: '선택한 런치모니터와의 연결을 확인했습니다.',
+    device_disconnected: '선택한 런치모니터와의 연결이 끊겼습니다.',
+    device_reachable: '네트워크 응답을 받았습니다. 장비 연결은 확인되지 않았습니다.',
+    device_unreachable: '네트워크 응답이 없습니다. 전원과 연결을 확인하세요.',
+    device_not_configured: '런처에서 사용할 장비를 먼저 선택하세요.',
+    device_status_unknown: '장비 상태를 확인하지 못했습니다.',
+    gameday_running: 'PC에서 GameDay 실행을 확인했습니다.',
+    gameday_stopped: 'GameDay가 설치돼 있고 실행 중인 게임은 없습니다.',
+    gameday_not_installed: '런처에서 GameDay 설치를 확인하지 못했습니다.',
+    gameday_license_unverified: 'GameDay 라이선스를 확인하지 못했습니다.',
+    gameday_update_required: 'GameDay를 먼저 업데이트하세요.',
+    gameday_start_failed: '런처에서 GameDay를 시작하지 못했습니다.',
+    gameday_unconfirmed: 'GameDay 실행 여부가 불확실합니다. 상태를 다시 확인하세요.',
     occupancy_unknown: '점유 상태를 확인할 수 없어 중단했습니다. C# 콘솔 예제의 정상 응답입니다.',
     session_locked: 'PC가 잠겨 있습니다.',
     simulator_busy: '시뮬레이터 사용 중입니다.',
     unknown: '실행 결과가 불명확합니다. PC 상태를 먼저 확인하세요.',
     expired: '실행 기한이 지났습니다.',
+};
+const monitorLabels = {
+    not_configured: '미선택', connected: '연결됨', disconnected: '연결 해제',
+    reachable: '네트워크 응답만 확인', unreachable: '네트워크 응답 없음', unknown: '확인 불가',
 };
 const mode = pc => pc.mode === 'launcher' ? '런처' : '모의 PC';
 const clock = ms => new Date(ms).toTimeString().slice(0, 8) + '.' + String(ms % 1000).padStart(3, '0');
@@ -20,6 +40,14 @@ let commands = [];
 const sending = new Set();
 const problems = new Map();
 const keyFor = id => 'link:pending:' + id;
+const controls = Array.from($('controls').querySelectorAll('button'));
+function pending(id) {
+    const value = sessionStorage.getItem(keyFor(id));
+    if (!value) return;
+    // Earlier consoles stored just the key for launcher.open.
+    const [request_key, action = 'launcher.open'] = value.split('/');
+    return { request_key, action };
+}
 
 function log(type, message) {
     const line = document.createElement('div');
@@ -77,17 +105,27 @@ function renderList() {
 function renderControl() {
     const pc = devices.find(p => p.id === selected);
     const cmd = commands.find(c => c.device_id === selected);
-    const retry = pc && sessionStorage.getItem(keyFor(selected));
+    const retry = pc && pending(selected);
     const active = sending.has(selected);
     badge($('online'), pc);
     $('target').textContent = pc?.name ?? 'PC를 선택하세요';
     $('detail').textContent = pc ? mode(pc) + ' · ' + pc.id : '등록된 PC 목록에서 제어할 대상을 선택하세요.';
+    const monitor = state === 'live' && pc?.online ? pc.monitor : null;
+    $('monitorStatus').hidden = pc?.mode !== 'launcher';
+    $('monitorStatus').textContent = monitor
+        ? '장비 · ' + monitorLabels[monitor.state] + ' · ' + clock(monitor.observed_at_ms) : '장비 · 최신 정보 없음';
     $('open').disabled = state !== 'live' || !pc || active || (!retry && (!pc.online || running(cmd)));
-    $('open').querySelector('span').textContent = active ? '전송 중…' : retry ? '같은 요청 재시도'
+    $('open').querySelector('span').textContent = active ? '전송 중…' : retry ? retry.action + ' 재시도'
         : running(cmd) ? '실행 중…' : '런처 열기';
+    for (const button of controls) {
+        button.hidden = !pc?.supported_actions?.includes(button.dataset.action);
+        button.disabled = $('open').disabled || !!retry;
+    }
+    $('controls').hidden = controls.every(button => button.hidden);
     $('problem').textContent = problems.get(selected) ?? (!active && retry ? '응답을 확인하지 못했습니다. 기존 요청 키를 사용합니다.' : '');
     $('state').textContent = cmd?.state ?? '대기 중';
     $('state').className = cmd?.state === 'succeeded' ? 'good' : cmd && !running(cmd) ? 'bad' : '';
+    $('action').textContent = cmd?.action ?? '—';
     $('command').textContent = cmd?.id ?? '—';
     $('outcome').textContent = cmd?.outcome ?? '—';
     $('observed').textContent = stamp(cmd?.observed_at_ms);
@@ -109,6 +147,10 @@ function update(next) {
         if (changed) log('WSS', '목록 수신 · 등록된 PC ' + next.devices.length + '대');
         for (const pc of next.devices) {
             const old = devices.find(d => d.id === pc.id);
+            if (pc.monitor?.state !== old?.monitor?.state) {
+                log('WSS', pc.name + ' [' + pc.id.slice(0, 8) + '] 장비 · ' +
+                    (monitorLabels[pc.monitor?.state] ?? '최신 정보 없음'));
+            }
             if (changed || old?.online !== pc.online) {
                 log('WSS', pc.name + ' [' + pc.id.slice(0, 8) + '] ' + (pc.online ? '온라인' : '오프라인'));
                 redraw = true;
@@ -131,7 +173,7 @@ function update(next) {
             const pc = devices.find(d => d.id === cmd.device_id);
             const old = commands.find(c => c.id === cmd.id);
             if (pc && (changed || old?.state !== cmd.state || old?.outcome !== cmd.outcome)) {
-                log('WSS', pc.name + ' [' + pc.id.slice(0, 8) + '] · ' + cmd.id + ' · ' + cmd.state + (cmd.outcome ? ' / ' + cmd.outcome : ''));
+                log('WSS', pc.name + ' [' + pc.id.slice(0, 8) + '] · ' + cmd.action + ' · ' + cmd.id + ' · ' + cmd.state + (cmd.outcome ? ' / ' + cmd.outcome : ''));
             }
         }
         commands = next.recent_commands;
@@ -170,6 +212,8 @@ async function post(path, data) {
     const hint = {
         not_found: path === '/approve' ? '이름, 코드 또는 유효 시간을 확인하세요.' : '등록된 PC를 확인하세요.',
         device_offline: 'PC가 오프라인입니다.',
+        command_in_progress: '이 PC에서 다른 명령을 처리하고 있습니다.',
+        unsupported_action: '연결된 런처가 지원하지 않는 명령입니다.',
         pairing_limit: '등록 승인 한도를 초과했습니다.',
         rate_limited: '요청이 너무 많습니다.',
         server_busy: '서버가 바쁩니다.',
@@ -201,19 +245,24 @@ form.onsubmit = async event => {
     }
 };
 
-$('open').onclick = async () => {
+$('open').onclick = () => send('launcher.open');
+for (const button of controls) button.onclick = () => send(button.dataset.action);
+
+async function send(requested) {
     const id = selected;
     const key = keyFor(id);
-    const prior = sessionStorage.getItem(key);
-    const request_key = prior ?? crypto.randomUUID();
-    // A timeout, reload or lost HTTP response does not mean AWS rejected the command.
-    sessionStorage.setItem(key, request_key);
+    const prior = pending(id);
+    const { action, request_key } = prior ?? { action: requested, request_key: crypto.randomUUID() };
+    if (action === 'gameday.start' && !confirm($('target').textContent + '에서 GameDay 실행을 요청할까요?')) return;
+    // Keep the key and the action together if the response gets lost or the page reloads.
+    sessionStorage.setItem(key, request_key + '/' + action);
     sending.add(id);
     problems.delete(id);
     renderControl();
-    log('HTTP', 'launcher.open · ' + id + (prior ? ' · 재시도' : ''));
+    log('HTTP', action + ' · ' + id + (prior ? ' · 재시도' : ''));
     try {
-        const cmd = await post('/open', { device_id: id, request_key });
+        const cmd = action === 'launcher.open' ? await post('/open', { device_id: id, request_key })
+            : await post('/control', { device_id: id, request_key, action });
         sessionStorage.removeItem(key);
         log('HTTP', cmd.id + ' · ' + cmd.state);
         // WSS may already have delivered a later state before the POST returned.
@@ -227,4 +276,4 @@ $('open').onclick = async () => {
         sending.delete(id);
         renderControl();
     }
-};
+}

@@ -71,6 +71,27 @@ test('retries forward the original key and only safe errors and command fields r
     assert.deepEqual(calls, Array(3).fill([data.device_id, data.request_key]));
 });
 
+test('controls only forward fixed actions with no arguments and the same request key', async t => {
+    const calls = [];
+    const { post } = await start(t, {
+        sendCommand(device, action, key) {
+            calls.push([device, action, key]);
+            if (calls.length === 1) throw new LinkHttpError(409, 'command_in_progress');
+            return { device_id: device, action, state: 'accepted', hidden: 'secret' };
+        },
+    });
+    const data = { device_id: randomUUID(), request_key: randomUUID(), action: 'gameday.start' };
+    for (const bad of [{ ...data, action: 'launcher.close' }, { ...data, args: { path: 'test' } }])
+        assert.equal((await post('/control', bad)).status, 400);
+    assert.equal((await post('/open', data)).status, 400);
+    const busy = await post('/control', data);
+    assert.equal(busy.status, 409);
+    assert.equal((await busy.json()).error, 'command_in_progress');
+    assert.deepEqual(await (await post('/control', data)).json(),
+        { device_id: data.device_id, action: data.action, state: 'accepted' });
+    assert.deepEqual(calls, Array(2).fill([data.device_id, data.action, data.request_key]));
+});
+
 test('tabs share one subscription, see disconnects and release it when the last tab closes', { timeout: 5000 }, async t => {
     let publish, state, finish;
     let subscriptions = 0;
@@ -94,10 +115,14 @@ test('tabs share one subscription, see disconnects and release it when the last 
     }
     const a = await stream();
     assert.deepEqual(await a.read(), { state: 'connecting' });
-    publish({ devices: [{ id: 'pc', online: true, agent_token: 'hidden' }],
+    publish({ devices: [{ id: 'pc', online: true, agent_token: 'hidden',
+        monitor: { state: 'connected', observed_at_ms: 123, serial: 'hidden', ip: 'hidden' } },
+        { id: 'old', online: true }, { id: 'off', online: false, monitor: { state: 'connected', observed_at_ms: 123 } }],
         recent_commands: [{ id: 'id', observed_at_ms: null, access_token: 'hidden' }] });
     const live = await a.read();
-    assert.deepEqual(live, { state: 'live', devices: [{ id: 'pc', online: true }],
+    assert.deepEqual(live, { state: 'live', devices: [{ id: 'pc', online: true,
+        monitor: { state: 'connected', observed_at_ms: 123 } },
+        { id: 'old', online: true, monitor: null }, { id: 'off', online: false, monitor: null }],
         recent_commands: [{ id: 'id', observed_at_ms: null }] });
     const b = await stream();
     assert.deepEqual(await b.read(), live);

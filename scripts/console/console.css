@@ -63,6 +63,12 @@ input { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; }
 #open { color: white; background: var(--blue); border: none; padding: 13px; }
 #open:enabled:hover { background: #1249cc; }
 #open:disabled { background: #e7ecf4; color: #64748b; }
+#controls:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+#controls button { color: #154ccc; background: #f5f8ff; font-size: 14px; }
+#controls button[hidden] { display: none; }
+#controls button:enabled:hover { border-color: var(--blue); }
+#controls button:disabled { opacity: .55; }
+#controls [data-action="gameday.start"] { grid-column: 1 / -1; }
 .result { margin-top: 22px; }
 #state { font: bold 13px var(--mono); }
 dl { display: grid; grid-template-columns: auto 1fr; margin-top: 16px; gap: 11px 26px; font-size: 14px; }

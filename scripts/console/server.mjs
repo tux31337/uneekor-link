@@ -9,15 +9,19 @@ const files = new Map([
     ['/console.js', ['text/javascript', 'console.js']],
 ].map(([path, [type, file]]) => [path, [type, readFileSync(new URL(file, import.meta.url))]]));
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const controls = new Set(['launcher.minimize', 'launcher.maximize', 'device.status', 'gameday.status', 'gameday.start']);
 
 // Only the app's public display fields may cross the loopback boundary.
-function command({ id, device_id, state, outcome, observed_at_ms, updated_at_ms }) {
-    return { id, device_id, state, outcome, observed_at_ms, updated_at_ms };
+function command({ id, device_id, action, state, outcome, observed_at_ms, updated_at_ms }) {
+    return { id, device_id, action, state, outcome, observed_at_ms, updated_at_ms };
 }
 
 function snapshot({ devices, recent_commands }) {
     return {
-        devices: devices.map(({ id, name, mode, online, last_seen_ms }) => ({ id, name, mode, online, last_seen_ms })),
+        devices: devices.map(({ id, name, mode, online, last_seen_ms, supported_actions, monitor }) => ({
+            id, name, mode, online, last_seen_ms, supported_actions,
+            monitor: online && monitor ? { state: monitor.state, observed_at_ms: monitor.observed_at_ms } : null,
+        })),
         recent_commands: recent_commands.map(command),
     };
 }
@@ -41,15 +45,18 @@ async function submit(req, res, client) {
     } catch {
         return json(res, 400, {});
     }
-    const { name, code, device_id, request_key } = data ?? {};
+    const { name, code, device_id, request_key, action } = data ?? {};
     if (req.url === '/approve' && typeof name === 'string' && name && name.trim() === name
         && [...name].length <= 64 && !/\p{Cc}/u.test(name) && typeof code === 'string' && /^[A-F0-9]{12}$/.test(code)) {
         await client.approvePairing(name, code);
         return json(res, 200, { approved: true });
     }
-    if (req.url === '/open' && typeof device_id === 'string' && uuid.test(device_id)
+    if (typeof device_id === 'string' && uuid.test(device_id)
         && typeof request_key === 'string' && uuid.test(request_key)) {
-        return json(res, 200, command(await client.openLauncher(device_id, request_key)));
+        if (req.url === '/open' && Object.keys(data).length === 2)
+            return json(res, 200, command(await client.openLauncher(device_id, request_key)));
+        if (req.url === '/control' && Object.keys(data).length === 3 && controls.has(action))
+            return json(res, 200, command(await client.sendCommand(device_id, action, request_key)));
     }
     json(res, 400, {});
 }
@@ -100,14 +107,14 @@ export function consoleServer(client) {
             return res.end(content);
         }
         if (req.method === 'GET' && req.url === '/events') return events(res);
-        if (req.method !== 'POST' || !['/approve', '/open'].includes(req.url)) return json(res, 404, {});
+        if (req.method !== 'POST' || !['/approve', '/open', '/control'].includes(req.url)) return json(res, 404, {});
         if (req.headers['content-type'] !== 'application/json') return json(res, 415, {});
         try {
             await submit(req, res, client);
         } catch (error) {
             if (error instanceof LinkHttpError) {
                 const allowed = ['not_found', 'invalid_name', 'device_offline', 'request_key_conflict',
-                    'pairing_limit', 'rate_limited', 'server_busy', 'unauthorized'];
+                    'pairing_limit', 'rate_limited', 'server_busy', 'unauthorized', 'command_in_progress', 'unsupported_action'];
                 return json(res, error.status, {
                     error: allowed.includes(error.code) ? error.code : 'request_failed',
                     retryAfterSeconds: error.retryAfterSeconds,

@@ -40,12 +40,22 @@
         <div class="row"><h2>런처 제어</h2><span id="online" class="badge">선택 대기</span></div>
         <div class="target">
           <div class="icon"><svg aria-hidden="true"><use href="#monitor"/></svg></div>
-          <div><strong id="target">PC를 선택하세요</strong><p id="detail">등록된 PC 목록에서 제어할 대상을 선택하세요.</p></div>
+          <div><strong id="target">PC를 선택하세요</strong><p id="detail">등록된 PC 목록에서 제어할 대상을 선택하세요.</p>
+            <p id="monitorStatus" hidden></p>
+          </div>
         </div>
         <button id="open" disabled><svg aria-hidden="true"><use href="#arrow"/></svg><span>런처 열기</span></button>
+        <div id="controls" hidden>
+          <button data-action="launcher.minimize">창 최소화</button>
+          <button data-action="launcher.maximize">창 최대화</button>
+          <button data-action="device.status">장비 상태 확인</button>
+          <button data-action="gameday.status">GameDay 상태</button>
+          <button data-action="gameday.start">GameDay 실행</button>
+        </div>
         <div id="problem" role="alert"></div>
         <div class="row result"><h2>최근 명령 결과</h2><span id="state">대기 중</span></div>
         <dl aria-live="polite">
+          <dt>명령</dt><dd id="action">—</dd>
           <dt>명령 ID</dt><dd id="command">—</dd>
           <dt>결과 코드</dt><dd id="outcome">—</dd>
           <dt>PC 관찰 시각</dt><dd id="observed">—</dd>
