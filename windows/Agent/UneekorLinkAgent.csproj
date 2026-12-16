@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LinkSource>../../../uneekor-launcher/UneekorLauncher/Link</LinkSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(LinkSource)/AgentPipe.cs;$(LinkSource)/Journal.cs;$(LinkSource)/LinkClient.cs;$(LinkSource)/MonitorSource.cs;$(LinkSource)/WindowsSession.cs" />
+    <Compile Include="$(LinkSource)/FirstPc.cs;$(LinkSource)/Registration.cs;$(LinkSource)/LinkPilot.cs" />
+    <PackageReference Include="Serilog" Version="4.4.0" />
+  </ItemGroup>
+</Project>
