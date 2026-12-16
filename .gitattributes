@@ -1,1 +1,3 @@
 deploy/personal/install.sh text eol=lf
+deploy/first-pc/* text eol=lf
+deploy/pilot/* text eol=lf

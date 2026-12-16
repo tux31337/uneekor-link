@@ -1,6 +1,9 @@
 /target/
+/windows/*/bin/
+/windows/*/obj/
 /state/
 /node_modules/
 /scripts/phone/node_modules/
 /scripts/account-qr/node_modules/
+/scripts/api-docs/node_modules/
 .env
