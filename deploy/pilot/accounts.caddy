@@ -1,0 +1,29 @@
+# Keep the handoff pair unregistered when testing the deployment.
+(pilot_login) {
+    @{args[0]} {
+        header Access-Token {args[1]}
+        header Client-Id {args[2]}
+    }
+    handle @{args[0]} {
+        header Content-Type application/json
+        respond `{"result":"ok","data":{"account_uid":"{args[3]}","client_id":"{args[2]}"}}`
+    }
+}
+
+https://localhost:9444 {
+    bind 127.0.0.1
+    tls internal
+    @pilot {
+        method POST
+        path /accounts/info
+        header Api-Key {$PILOT_KEY}
+    }
+    handle @pilot {
+        import pilot_login pc {$PILOT_PC_TOKEN} {$PILOT_PC_ID} pilot
+        import pilot_login phone {$PILOT_APP_TOKEN} {$PILOT_APP_ID} pilot
+        import pilot_login verifyPc {$CHECK_PC_TOKEN} {$CHECK_PC_ID} check
+        import pilot_login verifyPhone {$CHECK_APP_TOKEN} {$CHECK_APP_ID} check
+        respond 401
+    }
+    respond 401
+}

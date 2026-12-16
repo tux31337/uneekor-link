@@ -1,0 +1,7 @@
+handle_path /pilot/* {
+    @link path /healthz /v1/devices /v1/commands /v1/commands/* /v1/agent /v1/app/events /v1/first-pc /v1/first-pc/preview /v1/first-pc/confirm /v1/first-pc/status /v1/first-pc/cancel
+    handle @link {
+        reverse_proxy 127.0.0.1:8788
+    }
+    respond 404
+}

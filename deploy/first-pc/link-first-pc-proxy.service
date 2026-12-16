@@ -1,0 +1,26 @@
+[Unit]
+Description=Link first PC HTTPS and private mock sessions
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=link-first-pc-proxy
+StateDirectory=link-first-pc-proxy
+StateDirectoryMode=0700
+UMask=0077
+Environment=XDG_DATA_HOME=/var/lib/link-first-pc-proxy
+Environment=XDG_CONFIG_HOME=/var/lib/link-first-pc-proxy
+LoadCredential=mock.env:/etc/link-first-pc/mock/mock.env
+ExecStart=/usr/local/lib/link-first-pc/caddy run --config /etc/link-first-pc/Caddyfile --envfile %d/mock.env
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
