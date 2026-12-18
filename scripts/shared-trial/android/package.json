@@ -1,0 +1,8 @@
+{
+  "name": "link-shared-trial-android",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "jsqr": "1.4.0"
+  }
+}
