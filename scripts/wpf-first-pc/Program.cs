@@ -57,14 +57,17 @@ internal static class Program
             Kind("TEST-A", 4251, false) != "device_disconnected" ||
             Kind("TEST-B", 4251, true) != "device_status_unknown" ||
             Kind("TEST-A", 4221, true) != "device_status_unknown" ||
-            Kind("TEST-A", 4251, true, 3001) != "device_status_unknown" ||
+            Kind("TEST-A", 4251, true, 3001) != null ||
+            Kind("TEST-A", 4251, false, 3001) != null ||
+            Kind("TEST-A", 4251, false, 3000) != "device_disconnected" ||
+            Kind("TEST-B", 4251, false, 3001) != "device_status_unknown" ||
             Kind("TEST-A", 4251, null) != "device_status_unknown") throw new InvalidDataException();
 
         var selected = new MonitorEvidence(4251, "TEST-A", null);
         var frames = new List<JsonElement>();
         var watcher = new MonitorWatcher(new MonitorSource(
             (allowed, _) => Task.FromResult(allowed() ? selected : new MonitorEvidence(0, null, "start_deadline_elapsed")),
-            (_, _, _) =>
+            (_, _, _, _) =>
             {
                 selected = selected with { Serial = "TEST-B" };
                 return Task.FromResult<bool?>(true);
@@ -82,7 +85,7 @@ internal static class Program
 
         var locked = new MonitorWatcher(new MonitorSource(
             (_, _) => Task.FromResult(selected),
-            (_, _, _) =>
+            (_, _, _, _) =>
             {
                 selected = new MonitorEvidence(0, null, "session_locked");
                 return Task.FromResult<bool?>(true);
@@ -137,7 +140,7 @@ internal static class Program
         var reading = new MonitorEvidence(0, null, "device_not_configured");
         var monitor = new MonitorSource((allowed, _) => Task.FromResult(allowed()
             ? Volatile.Read(ref reading) : new MonitorEvidence(0, null, "start_deadline_elapsed")),
-            (_, _, _) => Task.FromResult<bool?>(false));
+            (_, _, _, _) => Task.FromResult<bool?>(false));
         async Task Login(string account, string id, string access, bool signIn = true)
         {
             var generation = await session.BeforeTokenUpdateAsync(account, access, signIn);

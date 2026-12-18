@@ -27,11 +27,15 @@ export async function createCertificates() {
     tls.setDefaultCACertificates([...tls.getCACertificates('default'), await readFile(root, 'utf8')]);
 }
 
-export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary }) {
+export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary, trustProxy = true, mockKey, windowControlsOnly, gameStart,
+    database = join(scratch, 'link.sqlite3') }) {
     const server = launch('link-server', [], {
-        LINK_MODE: mode, LINK_BIND: host, LINK_PORT: String(port), LINK_TRUST_PROXY: '1',
+        LINK_MODE: mode, LINK_BIND: host, LINK_PORT: String(port), LINK_TRUST_PROXY: trustProxy ? '1' : '0',
         LINK_ACCOUNT_URL: endpoint,
-        ...(ca ? { LINK_ACCOUNT_CA: ca } : {}), LINK_API_KEY_FILE: keyFile, LINK_SERVER_DB: join(scratch, 'link.sqlite3'),
+        ...(windowControlsOnly ? { LINK_WINDOW_CONTROLS_ONLY: '1' } : {}),
+        ...(gameStart ? { LINK_GAME_START: '1' } : {}),
+        ...(mockKey ? { LINK_CONTROLLER_MOCK_KEY_FILE: mockKey } : {}),
+        ...(ca ? { LINK_ACCOUNT_CA: ca } : {}), LINK_API_KEY_FILE: keyFile, LINK_SERVER_DB: database,
     }, binary);
     const boundPort = await waitFor(() => {
         if (server.output.error) throw server.output.error;

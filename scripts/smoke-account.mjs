@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import net from 'node:net';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,10 @@ import { cleanup, launch, scratch, stop, waitFor } from './processes.mjs';
 
 const remote = process.argv.includes('--remote');
 const wpfFirstPc = process.argv.includes('--wpf-first-pc');
-const sharedPc = process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
+const sharedKit = process.argv.includes('--shared-kit');
+const sharedWpf = sharedKit || process.argv.includes('--shared-wpf');
+const controllers = process.argv[2] === '--controllers';
+const sharedPc = controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
 const firstPc = wpfFirstPc || process.argv.includes('--first-pc');
 const waitRestart = remote && process.argv.includes('--wait-restart');
 const app = { access_token: randomUUID(), client_id: randomUUID() };
@@ -26,13 +29,16 @@ const accounts = new Map([app, launcher, other].map(session => [session.access_t
 const rejected = new Map();
 const apiKey = randomUUID();
 const keyFile = join(scratch, 'key.txt');
+const mockKey = controllers ? join(scratch, 'controller.key') : undefined;
+const mail = controllers ? (await import('./account-qr/controllers.mjs')).mockMail(accounts) : undefined;
 const held = [];
 let holdOther = false;
 let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, launcherId, client;
 
-async function startServer(binary) {
+async function startServer(binary, windowControlsOnly = false) {
     ({ server, port } = await startAccountServer({
-        mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root,
+        mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root, mockKey, windowControlsOnly,
+        gameStart: sharedPc && !remote && process.argv.includes('--game-start'),
         endpoint: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
     }));
 }
@@ -40,9 +46,13 @@ async function startServer(binary) {
 async function localTLS(agentRoute = '') {
     await createCertificates();
     await writeFile(keyFile, apiKey);
+    if (mockKey) await writeFile(mockKey, randomBytes(32));
     authServer = https.createServer({
         cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')),
     }, (req, res) => {
+        if (mail && req.url === '/accounts/link/mail' && req.method === 'POST' && req.headers['api-key'] === apiKey) {
+            return mail.receive(req, res);
+        }
         const token = req.headers['access-token'];
         const id = accounts.get(token);
         if (!id || req.url !== '/accounts/info' || req.method !== 'POST' || req.headers['api-key'] !== apiKey) {
@@ -57,11 +67,13 @@ async function localTLS(agentRoute = '') {
         const uid = id === other.client_id ? 'two' : sharedPc && id === launcher.client_id ? 'three' : 'one';
         const respond = () => res.end(JSON.stringify({ result: 'ok', data: {
             account_uid: uid, client_id: id, email: uid + '@example.com',
+            link_verified_email: mail?.recipient(uid),
         } }));
         if (holdOther && id === other.client_id) held.push(respond);
         else respond();
     });
     await listen(authServer);
+    if (sharedKit) return;
     await startServer();
     origin = await startProxy(port, agentRoute);
 }
@@ -514,13 +526,40 @@ async function smoke() {
 
 try {
     if (sharedPc) {
-        assert.equal(process.argv.length, 3, 'PC sharing tests are local only');
+        const autoSetup = ['--shared-pc', '--shared-agent', '--shared-wpf', '--controllers'].includes(process.argv[2]) && process.argv[3] === '--auto-setup';
+        const games = ['--shared-pc', '--shared-agent', '--shared-wpf'].includes(process.argv[2]) && process.argv.at(-1) === '--game-start';
+        assert.equal(process.argv.length, 3 + Number(autoSetup) + Number(games), 'PC sharing tests are local only');
         await localTLS();
-        const { checkSharedPc } = await import('./account-qr/shared-pc.mjs');
-        await checkSharedPc({ origin, app, other, launcher, rejected, restart: async () => {
-            await stop(server.child);
-            await startServer();
-        } });
+        const { checkSharedPc } = sharedWpf
+            ? await import('./account-qr/shared-wpf.mjs')
+            : await import('./account-qr/shared-pc.mjs');
+        const sharedAccounts = { app, other, launcher, rejected };
+        if (sharedKit) {
+            const directory = process.env.LINK_SHARED_PC_KIT;
+            assert.ok(directory && isAbsolute(directory), 'Set LINK_SHARED_PC_KIT to the extracted test kit');
+            const { startKit } = await import('./shared-pc/server.mjs');
+            const state = join(scratch, 'Uneekor', 'LinkSharedPc');
+            const boot = () => startKit(directory, state, {
+                ca: root, key: apiKey, endpoint: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
+            });
+            let kit = await boot();
+            const ca = await readFile(kit.agentCa);
+            await checkSharedPc({ ...sharedAccounts, ...kit, directory, restart: async whileOffline => {
+                await stop(kit.proxy.child);
+                await stop(kit.server.child);
+                await whileOffline?.();
+                kit = await boot();
+                assert.deepEqual(await readFile(kit.agentCa), ca);
+            } });
+        } else {
+            const signedInAgain = { ...other, access_token: randomUUID() };
+            accounts.set(signedInAgain.access_token, signedInAgain.client_id);
+            await checkSharedPc({ origin, ...sharedAccounts, signedInAgain, mail, restart: async (whileOffline, { windowControlsOnly } = {}) => {
+                await stop(server.child);
+                await whileOffline?.();
+                await startServer(undefined, windowControlsOnly);
+            } });
+        }
     } else if (wpfFirstPc) {
         assert.equal(process.argv.length, 3, '--wpf-first-pc is local only');
         await localTLS();

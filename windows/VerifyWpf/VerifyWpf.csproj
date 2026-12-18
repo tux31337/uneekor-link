@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(LINK_WPF_DIR)\UneekorLauncher.dll;$(LINK_WPF_DIR)\Fleck.dll;$(LINK_WPF_DIR)\CommunityToolkit.Mvvm.dll;$(LINK_WPF_DIR)\Microsoft.Web.WebView2.Wpf.dll;$(LINK_WPF_DIR)\Microsoft.Web.WebView2.Core.dll" Private="false" ExternallyResolved="true" />
+    <PackageReference Include="System.Text.Json" Version="10.0.3" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+  </ItemGroup>
+  <Target Name="CheckLauncher" BeforeTargets="ResolveReferences" Condition="!Exists('$(LINK_WPF_DIR)\UneekorLauncher.dll')">
+    <Error Text="Set LINK_WPF_DIR to the isolated x64 launcher build directory." />
+  </Target>
+</Project>

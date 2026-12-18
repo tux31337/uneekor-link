@@ -49,6 +49,7 @@ export async function stop(child) {
 export async function cleanup() {
     for (const child of children) await stop(child);
     if (dirname(resolve(scratch)) === resolve(tmpdir()) && basename(scratch).startsWith('uneekor-link-smoke-')) {
-        await rm(scratch, { recursive: true, force: true });
+        // WebView2's browser process can release its profile lock just after the WPF host exits.
+        await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
     }
 }
