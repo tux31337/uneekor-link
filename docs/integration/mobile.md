@@ -1,99 +1,339 @@
-# 모바일 앱에서 Uneekor Link 연결하기
+# 모바일 연동
 
-[연동 범위와 공동 검수표](README.md) · [공개 타입과 메서드](../../packages/mobile-client/src/index.ts) · [등록 API와 오류](../work/008-device-registration.md#첫-등록-시험-api)
+기존 회사 계정으로 로그인한 휴대폰에서 **내 PC 목록 조회**부터 시작한다. 등록한 PC가 없어도 HTTP 인증과 WebSocket 구독을 먼저 검증할 수 있다. 별도의 Link API 키는 필요 없다.
 
-## PC 공유 개발 기준
+**서울 지원 범위**는 [시작하기](README.md#개발-환경-준비)에서 확인한다. [신청 취소와 나가기](#본인-신청-취소와-나가기), [PC 등록 해제](#owner의-pc-등록-해제), [휴대폰 목록](#휴대폰-관리와-이메일-otp)은 018부터 지원한다. 종료·제품 조회·[게임 실행](#게임-실행-v7-api)은 버전과 PC별 `supported_actions`를 함께 확인한다.
 
-`shared-pc`에서는 본인 계정으로 로그인한 모바일 앱이 권한을 요청한다. 런처에서 사용하는 계정과 달라도 된다. PC별 역할과 휴대폰 자격을 구분한다. 현재 서울 v4와 새 모드의 QR 및 자격을 섞지 않는다.
+## 로그인과 첫 요청
 
-1. `uneekor-link:register:v2:`로 시작하는 QR을 읽으면 `previewAccess(qr, controllerToken?)`을 호출한다. 기존 계정의 휴대폰 자격이 있으면 함께 보낸다. QR에서 서버 주소를 읽거나 로그인 토큰을 전달하지 않는다.
-2. `intent`에 맞게 아래 화면을 표시한다. 첫 제어 단말에 발급된 `controller_token`은 사용자가 신청할 때 원점·계정별 보안 저장소에 먼저 보관한다. 기존 단말은 이미 보관한 값을 사용한다.
-3. `requestAccess(qr, controllerToken)` 후 `devices()`와 `subscribe()`의 최신 목록으로 확인한다. 최초 등록은 런처에서, Member 신청은 Owner 앱에서 확정한다. 응답 유실 시 목록부터 확인한다.
-4. Owner는 `access` 중 `can_manage`가 참인 항목의 PC와 신청자를 확인한다. `decideAccess(id, decision, controllerToken)`으로 대기 요청을 승인·거절하거나 기존 권한을 회수한다. 앱 알림은 구독 중 받은 목록 변경을 사용한다. 백그라운드 푸시 발송은 별도 범위다.
+기본 주소는 `https://54.180.163.150/shared`다. [Swagger](../api/openapi.yaml)의 경로 앞에 기본 주소를 붙인다. 아래 HTTP 예제에는 `/shared`가 이미 들어 있다. 꺾쇠 안의 값은 현재 로그인 세션에서 가져온다.
 
-| intent | 화면 | 다음 동작 |
-| --- | --- | --- |
-| `claim` | 미등록 PC 이름과 Owner 권한 | 신청 후 `awaiting_pc`, PC에서 확인 |
-| `request` | PC 이름, 마스킹된 Owner | 신청 후 `pending`, Owner 승인 대기 |
-| `pending` | 기존 신청 대기 | 재신청하지 않고 목록 갱신 |
-| `owner`, `member` | 해당 PC 제어 | 이미 승인된 휴대폰으로 선택 |
+```http
+GET /shared/v1/devices HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Protocol: 6
+```
 
-목록의 `devices[].role`과 `owner_hint`는 해당 PC의 역할과 마스킹된 Owner다. `access`는 본인 신청과 본인이 관리하는 요청만 제공한다. `approved`가 거짓인 요청에는 제어 버튼을 제공하지 않는다. 회수 후 선택한 PC가 목록에서 사라지면 해당 상태와 버튼을 즉시 지운다. 기존 자격이 필요한 403 응답을 받으면 새 Owner 등록으로 우회하지 않는다.
+**200 OK**와 함께 세 배열이 오면 인증에 성공했다. 등록도 신청도 없는 계정의 응답은 아래와 같다.
 
-## 기존 first-pc 시험
+```json
+{"devices":[],"access":[],"recent_commands":[]}
+```
 
-**첫 화면 흐름**은 Link 진입 → PC 등록 QR 스캔 → 이름과 권한 확인 → 등록 → PC 온라인 대기 → 런처 열기 → 결과 확인이다. 이미 승인된 휴대폰은 저장한 자격으로 등록을 확인하고 PC 목록으로 이동한다.
+첫 목록은 요청한 v6 기준이다. **응답 헤더에 `Link-Protocol: 7`이 있으면** `Link-Protocol: 7`로 목록을 다시 읽고 구독은 `?version=7`로 연다. 헤더가 없으면 v6을 유지한다. 이후 PC 목록·명령 제출·명령 조회는 구독과 같은 버전 헤더를 보낸다. 아래에서 버전 헤더를 생략한 예시는 기본 5종을 사용하는 경우다.
 
-서울 시험 서버는 [전용 시험 세션](pilot.md)을 사용한다. `createPilotClient(session)`에 별도로 받은 앱 시험 파일의 내용을 넘기면 HTTPS와 WSS 모두 `/pilot`으로 연결한다. 개인 AWS에 실계정 토큰을 보내지 않는다. 시험 런처는 창 열기·최소화·최대화와 `launcher.status`, `device.status`를 지원한다. `devices[].launcher.state`는 `normal`, `minimized`, `maximized`, `tray`, `unknown`이다. `launcher`와 `monitor`는 오프라인 또는 30초 미갱신 시 `null`이다.
-
-## 일반 계정 API를 사용하는 환경
-
-아래는 `uneekor-mobileapp`의 기존 코드에 연결하는 제안이다. [모바일 패키지](../../packages/mobile-client/package.json)는 현재 `private`이고 TypeScript 소스를 내보낸다. 로컬 시험용으로 Link 루트에서 `npm pack ./packages/mobile-client --ignore-scripts`를 실행해 생성한 `.tgz`를 앱에서 참조할 수 있다. 아래 실계정 예시는 로컬 또는 별도 승인된 환경에만 사용한다.
-
-| 앱 코드 | 연결할 동작 |
+| 앱에서 준비할 값 | 사용 방법 |
 | --- | --- |
-| `src/components/home/home-screen/qr-scanner-modal.tsx` | `processQRCode`에서 `uneekor-link:register:v1:`로 시작하면 등록 처리로 분기한다. 잘못된 Link QR도 여기서 처리를 끝낸다. 기존 로그인 QR만 `getQrLoginClientId`와 `sendToken`으로 보낸다. |
-| `src/utils/config.ts`, `src/utils/auth-utils.ts` | 앱 설정의 고정 Link 원점과 현재 로그인 정보를 사용한다. QR에서 서버 주소를 읽지 않는다. |
-| `src/utils/storage.ts` | 네이티브 `Storage`에 서버 환경·계정별로 `controller_token`을 보관한다. QR과 토큰을 화면 경로, 분석 이벤트, 일반 캐시에 넣지 않는다. |
+| `access_token` | 현재 회사 계정의 액세스 토큰을 `Authorization` 헤더에 보낸다. 갱신은 앱의 기존 로그인 기능에서 처리한다. |
+| `client_id` | 같은 로그인에 사용한 단말 ID를 `Client-Id` 헤더에 보낸다. 서버가 회사 계정과 단말의 일치 여부를 확인한다. |
+| `controller_token` | 첫 QR 미리보기에서 발급받는 제어 자격이다. PC 목록·구독에는 필요 없다. 명령 제출과 제품 조회의 단건 상세에는 필수다. |
 
-```ts
-import { createLinkClient } from '@uneekor/link-client'
-import { getAuthCredentials, getAuthGeneration, getClientId } from '@/utils/auth-utils'
+**기존 017 휴대폰의 첫 연결** · 저장한 제어 자격이 있으면 원래 로그인 단말에서 [휴대폰 목록](#휴대폰-관리와-이메일-otp)에 `Link-Controller-Token`을 함께 보낸다. 이전된 자격을 처음 검증할 때 현재 `Client-Id`와 연결된다. `current_id`를 확인한 뒤 PC 목록을 다시 읽고 구독을 갱신한다. 이 확인 전에는 v6에서도 종료와 제품 조회가 숨겨질 수 있다. 기존 자격을 지우거나 다른 휴대폰으로 옮기지 않는다.
 
-export function forLinkSession(origin: string, accountUid: string) {
-    const generation = getAuthGeneration()
-    return createLinkClient(origin, async () => {
-        const clientId = await getClientId()
-        const { authData } = await getAuthCredentials()
-        if (generation !== getAuthGeneration() || !authData?.access_token || authData.account_uid !== accountUid) {
-            throw new Error('Link session changed')
-        }
-        return { access_token: authData.access_token, client_id: clientId }
-    })
+매 요청과 재접속 전에 최신 로그인 값을 읽는다. 401이면 세션을 확인하고 갱신에 실패하면 다시 로그인한다. 계정이 바뀌면 이전 요청의 응답과 화면 선택을 버린다. 갱신 토큰과 PC 설치 자격은 앱의 Link 요청에 넣지 않는다.
+
+## 실시간 구독
+
+`wss://54.180.163.150/shared/v1/app/events`에 목록에서 정한 `?version=7` 또는 `?version=6`을 붙인다. 연결한 뒤 **5초 안에** 다음 JSON을 첫 텍스트 메시지로 한 번 전송한다. `access_token`에는 토큰 원문만 넣는다.
+
+```json
+{"type":"subscribe","access_token":"<access_token>","client_id":"<client_id>"}
+```
+
+첫 응답부터 PC 목록 조회와 같은 형식이다. 수신할 때마다 세 배열을 통째로 교체한다. 끊기면 제어 버튼을 비활성화하고 새 연결에서 다시 구독한다. 첫 전체 목록을 받아야 제어를 재개한다. [재접속과 화면 복구](../api/websocket.md#상태-변경과-재접속)를 따른다.
+
+## QR 미리보기와 신청
+
+런처의 **설정 → Uneekor Link**에서 발급한 PC 등록 QR 전체를 `qr`에 넣는다. 유효 시간은 5분이다. 아래 QR과 제어 자격, UUID는 요청 형식을 보여 주는 가상 값이다.
+
+### 1. 신청할 PC 확인
+
+처음 등록하는 계정의 요청이다. 이미 제어 휴대폰이 연결된 계정은 저장된 `Link-Controller-Token: <controller_token>` 헤더도 보낸다.
+
+```http
+POST /shared/v1/access/preview HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+
+{"qr":"uneekor-link:register:v2:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+```
+
+미등록 PC의 **200 OK** 예시다.
+
+```json
+{
+  "name": "연습실 PC",
+  "intent": "claim",
+  "device_id": null,
+  "owner_hint": null,
+  "controller_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 }
 ```
 
-로그인 세션마다 `const link = forLinkSession(origin, accountUid)`로 클라이언트를 만든다. 요청·재접속 때마다 위 함수가 최신 자격을 읽는다. Link 클라이언트가 HTTP Bearer와 `Client-Id`, [앱 소켓 첫 프레임 인증](../api/websocket.md#모바일-앱-구독)을 처리한다. 앱의 기존 Axios 토큰 갱신은 Link의 `fetch`에 자동 적용되지 않는다. 갱신·재로그인은 앱 인증 흐름에서 처리한다.
-
-## 첫 PC 등록
-
-이 절의 `previewFirstPc`와 `confirmFirstPc`는 기존 `first-pc` 서버 전용이다. 공유 모드는 [PC 공유 개발 기준](#pc-공유-개발-기준)을 따른다.
-
-| 시점 | 호출과 화면 동작 |
+| `intent` | 앱의 다음 동작 |
 | --- | --- |
-| 진입·앱 재시작 | 저장한 자격이 있으면 `link.controllerStatus(token)`의 `device_id`를 확인한다. 등록 PC가 보이더라도 이 휴대폰의 승인을 확인하기 전에는 제어를 막는다. 추가 휴대폰 승인은 후속 기능이다. |
-| 스캔 | `link.previewFirstPc(qr)`를 한 번만 호출한다. `name`과 “이 휴대폰으로 이 계정의 모든 등록 PC를 제어할 수 있습니다”를 보여 준다. 취소하면 미리보기를 버린다. 다시 스캔하면 마지막 미리보기만 유효하다. |
-| 사용자가 **등록** 선택 | 반환받은 `controller_token`을 보안 저장소에 먼저 저장한다. 저장 실패 시 중단한다. `link.confirmFirstPc(qr, token)`이 반환한 `default_device_id`로 PC를 선택한다. |
-| 확정 응답 유실 | 같은 토큰으로 `link.controllerStatus(token)`을 조회한다. `device_id`가 오면 등록을 복원한다. `null`이면 아직 처리 중일 수 있어 자격을 유지하고 다시 확인한다. |
+| `claim` | PC 이름을 보여 주고 첫 Owner 등록 여부를 묻는다. |
+| `request` | PC 이름과 마스킹된 Owner를 보여 주고 Member 신청 여부를 묻는다. |
+| `pending` | 이미 제출한 신청의 승인 대기를 표시한다. |
+| `owner`, `member` | 이미 승인된 PC를 목록에서 선택한다. |
 
-등록 QR은 발급 후 5분간 유효하다. 미리보기와 확정 사이 앱 로그인 토큰이 바뀌면 기존 미리보기가 거절될 수 있다. 확정 여부를 먼저 조회한 뒤 필요할 때 다시 스캔한다. `first-pc`에서는 코드 승인용 `approvePairing`과 `revokeDevice`를 사용하지 않는다.
+### 2. 사용자가 확인한 뒤 신청
 
-## 구독과 명령
+`claim` 또는 `request`일 때만 신청한다. 응답의 `controller_token`이 `null`이면 이 계정에 저장한 값을 사용한다. 응답이 유실돼도 같은 휴대폰으로 제어할 수 있도록 **전송 전에** 서버와 계정별 보안 저장소에 제어 자격을 저장한다. 저장에 실패했거나 값이 없으면 신청을 중단한다.
 
-1. 화면에 포커스가 있고 앱이 활성 상태일 때 `const stop = link.subscribe(onSnapshot, onState)`로 시작한다. 첫 수신과 재접속 모두 전체 목록을 전달한다. 한 번만 조회하려면 `await link.devices()`를 쓴다. 늦게 도착한 HTTP 목록으로 최신 구독 값을 덮지 않는다.
-2. `onState`는 앱과 Link 사이의 `connecting / live / disconnected`다. 연결이 끊기면 마지막 결과는 이력으로 두고 현재 PC·장비 상태는 확인 중으로 표시한다. 화면 이탈·백그라운드·로그아웃 때 `stop()`을 호출한다. 계정 변경 시 이전 화면 값을 비우고 늦게 온 응답을 무시한다.
-3. 현재 스냅샷에서 선택한 `device.id`, `mode === 'launcher'`, `online`과 `supported_actions`를 확인한다. 명령 버튼은 승인된 휴대폰에서 해당 동작을 지원할 때 활성화한다. 사용자 동작 한 건마다 `expo-crypto`의 `randomUUID()`로 요청 키를 만들고 전송 전에 대상·동작과 함께 보관한다.
+미리보기와 같은 QR, 로그인 토큰, 단말 ID를 사용한다. 로그인 토큰이 바뀌면 미리보기부터 다시 진행한다. 이 요청에서는 제어 자격을 **JSON 본문**에 넣는다.
 
-| 사용자 동작 | 호출 |
+```http
+POST /shared/v1/access/request HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+
+{
+  "qr": "uneekor-link:register:v2:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "controller_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}
+```
+
+| 202 응답 | 승인 위치와 완료 조건 |
 | --- | --- |
-| 런처 열기 | `await link.openLauncher(deviceId, requestKey, token)` |
-| 장비 수동 새로고침 | `await link.sendCommand(deviceId, 'device.status', requestKey, token)` |
-| 접수한 명령 다시 확인 | `await link.command(id)` |
+| `{"state":"awaiting_pc"}` | 런처에서 신청자를 대조하고 승인한다. 앱의 `devices`에 `role: owner`가 표시된다. |
+| `{"state":"pending"}` | Owner 앱에서 승인한다. 신청자 앱의 `devices`에 `role: member`가 표시된다. |
 
-HTTP 202로 받은 `id`를 보관한다. 이미 도착한 스냅샷과 이후 `recent_commands`에서 같은 `id`를 찾는다. 최근 20건에 없으면 ID로 조회한다. HTTP 응답을 잃으면 같은 요청을 원래 키로 재전송한다. 명령 접수 시점에 성공 안내를 띄우지 않는다.
+응답을 받지 못하면 PC 화면과 앱 목록을 먼저 확인한다. 첫 등록 후에는 같은 로그인 단말과 제어 자격을 유지한다. 거절·회수 후에도 지우지 않는다. 자격을 잃어버린 경우에는 [문제 해결](README.md#문제-해결)을 확인한다.
+
+## Member 권한 관리
+
+Owner와 신청자가 같은 경로를 사용한다. 최신 전체 목록에서 **신청 ID**인 `access[].id`를 고른다. `device_id`는 PC를 찾는 값이다. 아래는 Owner가 승인하는 예시다. 다른 동작은 같은 헤더를 사용하고 표에서 해당하는 본문만 보낸다. 계정과 역할은 서버가 판정한다.
+
+```http
+POST /shared/v1/access/00000000-0000-4000-8000-000000000004 HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Controller-Token: <controller_token>
+Content-Type: application/json
+
+{"decision":"approve"}
+```
+
+| 화면과 동작 | `can_manage` | `approved` | JSON 본문 |
+| --- | --- | --- | --- |
+| Owner 승인 | `true` | `false` | `{"decision":"approve"}` |
+| Owner 거절 | `true` | `false` | `{"decision":"reject"}` |
+| Owner 권한 회수 | `true` | `true` | `{"decision":"revoke"}` |
+| 본인 신청 취소 · 018 1차 | `false` | `false` | `{"decision":"withdraw"}` |
+| 이 PC에서 나가기 · 018 1차 | `false` | `true` | `{"decision":"leave"}` |
+
+### 본인 신청 취소와 나가기
+
+- **PC 공유 관리 → 승인 대기 중**에서 본인 신청을 취소한다. 첫 Owner 등록 중인 `awaiting_pc`는 런처에서 취소한다.
+- **등록된 PC → 이 PC에서 나가기**는 `role: member`인 PC에만 표시한다. 승인된 본인 신청을 공유 관리 목록에서 숨겨도 원본 `access`에는 남겨 둔다. PC 카드에서 다음과 같이 신청을 찾는다.
+
+```ts
+const ownGrant = snapshot.access.find(row =>
+    row.device_id === pc.id && row.can_manage === false && row.approved === true
+)
+const leaveId = pc.role === 'member' ? ownGrant?.id : undefined
+```
+
+1. PC 이름과 `owner_hint`를 보여 주고 확인받는다. 나가기에는 “다시 연결하려면 새 QR로 신청하고 Owner의 승인을 받아야 합니다”라고 안내한다.
+2. 확인 직전에 최신 목록의 계정, PC ID, 신청 ID와 위 표의 조건을 다시 대조한다. 달라졌거나 해당 항목이 없으면 전송을 중단한다. 전송 중에는 같은 버튼을 잠근다.
+3. **204 No Content**는 본문을 파싱하지 않는다. 양쪽에서 [새 전체 목록](../api/websocket.md#상태-변경과-재접속)을 적용한다. Owner에게는 해당 신청이나 구성원만 사라진다. 신청자는 해당 대기 항목을 지운다. 나가거나 회수된 경우 해당 PC의 선택·상태·명령 이력·재시도 정보도 지운다. 이전 목록이나 명령 응답이 늦게 도착해도 복원하지 않는다. 다른 PC와 저장한 휴대폰 자격은 유지한다.
+4. **응답 유실 또는 404**이면 `GET /shared/v1/devices`를 다시 읽는다. 신청 ID가 사라지면 재전송하지 않는다. 취소 전에 승인이 먼저 됐다면 승인 상태를 표시하고 나가기에는 별도 확인을 받는다. 새 신청 ID로 재시도하거나 `withdraw`를 `leave`로 자동 전환하지 않는다. 401은 로그인과 `Client-Id`, 403은 해당 계정의 제어 자격을 확인한다.
+
+나간 뒤에는 해당 PC의 명령 단건 조회와 이전 요청 키 재전송도 404다. 시작 허가 전인 명령은 재승인해도 실행되지 않는다. 이미 허가된 명령은 실행될 수 있다. 같은 PC에 새 QR로 다시 승인받으면 기존 본인 명령 결과도 조회할 수 있다.
+
+## Owner의 PC 등록 해제
+
+**018 2차** · 등록된 PC 카드에서 `role: owner`일 때만 제공한다. 재등록 전에 Agent 0.18.0 이상을 준비한다. 오프라인에서도 가능하다. 이름이 같은 PC가 있으면 등록 ID 끝자리와 마지막 접속 시각을 함께 표시하고 선택한 `devices[].id`를 두 요청에 그대로 사용한다.
+
+### 1. 해제할 PC와 영향 확인
+
+```http
+POST /shared/v1/devices/00000000-0000-4000-8000-000000000002/unlink/preview HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Controller-Token: <controller_token>
+Content-Type: application/json
+
+{}
+```
+
+**200 OK** 예시다. `member_count`에는 Owner가 포함되지 않는다.
+
+```json
+{
+  "device_id": "00000000-0000-4000-8000-000000000002",
+  "name": "연습실 PC",
+  "member_count": 2,
+  "pending_count": 1,
+  "confirmation_id": "00000000-0000-4000-8000-000000000005",
+  "expires_in": 300
+}
+```
+
+> 연습실 PC의 등록을 해제할까요? 나와 구성원 2명의 제어 권한이 사라지고 대기 신청 1건이 취소됩니다. 다시 연결하려면 PC에서 새 QR을 만들어야 합니다.
+
+응답의 PC ID와 현재 선택, 계정, 단말, 역할을 대조하고 확인받는다. 이 PC에서 가장 최근에 발급한 확인 ID만 5분간 유효하다. 취소, 화면 이탈, 계정 전환, 대상 변경 시 확인 ID와 늦게 도착한 응답을 버린다. 확인 ID를 저장하거나 로그에 남기지 않는다.
+
+### 2. 사용자가 해제를 확정한 뒤 전송
+
+```http
+POST /shared/v1/devices/00000000-0000-4000-8000-000000000002/unlink HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Controller-Token: <controller_token>
+Content-Type: application/json
+
+{"confirmation_id":"00000000-0000-4000-8000-000000000005"}
+```
+
+| 결과 | 처리 |
+| --- | --- |
+| 204 | 본문이 없다. Owner·구성원·대기자 모두 [새 전체 목록](../api/websocket.md#상태-변경과-재접속)을 적용한다. 해당 PC의 선택·기본값·이력·재시도 정보를 지운다. 다른 PC와 휴대폰 자격은 유지한다. |
+| 409 `registration_changed` | 확인 ID가 만료·교체됐거나 신청·승인 상태가 바뀌었다. 인원수가 같아도 다시 미리보기를 요청하고 확인받는다. |
+| 응답 유실 또는 404 | `GET /shared/v1/devices`에서 기존 PC ID가 남아 있는지 확인한다. 사라졌으면 종료하고 여전히 Owner라면 처음부터 다시 확인받는다. 동명 PC나 새 ID로 자동 재시도하지 않는다. |
+| 401 또는 403 | 각각 로그인·단말 ID와 등록된 휴대폰 자격을 확인한다. |
+
+이미 시작이 허가된 동작은 실행될 수 있다. [같은 Windows 설치에서 재등록](launcher.md#등록-해제-후-재등록)할 때는 저장한 휴대폰 자격으로 새 QR을 스캔하고 첫 Owner 신청부터 진행한다. 새 PC ID에는 이전 구성원과 명령 이력이 없다.
+
+## 명령 제출과 결과 확인
+
+승인된 PC의 `online`이 `true`이고 `supported_actions`에 원하는 동작이 있는지 확인한다. 아래 요청은 `devices[].id`에 해당하는 런처를 연다. 게임 실행을 포함한 모든 명령은 `args`에 빈 객체를 보낸다.
+
+```http
+POST /shared/v1/commands HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Controller-Token: <controller_token>
+Content-Type: application/json
+
+{
+  "device_id": "00000000-0000-4000-8000-000000000002",
+  "action": "launcher.open",
+  "args": {},
+  "request_key": "00000000-0000-4000-8000-000000000003"
+}
+```
+
+사용자가 새 동작을 요청할 때마다 앱이 `request_key`로 쓸 UUID를 한 번 만든다. 전송 전에 키와 PC ID, 동작을 함께 저장한다. 응답 유실로 재전송할 때는 세 값을 모두 유지한다.
+
+**202 Accepted** 응답의 `id`가 결과 조회에 쓰는 명령 ID다. 같은 키로 재전송하면 이미 완료된 명령이 반환될 수도 있다.
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "device_id": "00000000-0000-4000-8000-000000000002",
+  "action": "launcher.open",
+  "state": "accepted",
+  "outcome": null,
+  "observed_at_ms": null,
+  "created_at_ms": 1800000000000,
+  "start_by_ms": 1800000030000,
+  "updated_at_ms": 1800000000000
+}
+```
+
+구독 결과가 HTTP 응답보다 먼저 도착할 수 있다. `id`를 받는 즉시 최신 `recent_commands`에서 해당 명령을 찾고, 늦게 온 접수 응답으로 완료 상태를 덮어쓰지 않는다. 최근 20건에 없거나 연결이 끊겼다면 같은 ID로 조회한다.
+
+```http
+GET /shared/v1/commands/00000000-0000-4000-8000-000000000001 HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+```
+
+| `state` | 화면 처리 |
+| --- | --- |
+| `accepted`, `delivered`, `running` | 진행 중으로 표시하고 중복 요청을 막는다. |
+| `succeeded` | `outcome`과 `observed_at_ms`로 실제 관찰 결과를 표시한다. 열기 성공은 `window_visible`이다. |
+| `failed`, `expired` | 실패 사유나 시작 기한 만료를 표시한다. |
+| `unknown` | 결과 확인 중으로 표시하고 같은 ID를 다시 조회한다. 새 키로 자동 실행하지 않는다. |
+
+[명령별 결과 코드](../api/websocket.md#결과-코드) · [HTTP 오류 대응](README.md#문제-해결)
+
+### 런처 종료와 다시 열기
+
+**019 1차 · v5 이상** · v5 앱은 목록 조회와 명령 제출·단건 조회에 `Link-Protocol: 5`를 추가하고 구독은 `/shared/v1/app/events?version=5`로 연다. [구독 첫 메시지](#실시간-구독)는 유지한다.
+
+1. 온라인인 PC의 `role=owner`, 보관한 제어 단말 자격, `supported_actions`의 `launcher.exit`와 최신 `launcher.control`을 모두 확인한다. 미지원·오프라인·이미 종료 상태에서는 종료 버튼을 숨긴다.
+2. **Turn off Launcher**에서 PC 이름을 보여 주고 확인받는다. `allow_launch=false`면 “종료 후에는 PC에서 직접 런처를 열어야 합니다”를 표시한다. `installed=false`면 설치 경로를 안내한다. 취소하면 요청하지 않는다. 확인 전에 PC나 설정이 바뀌면 다시 확인한다.
+3. 위 명령 제출과 같은 인증에 버전 헤더를 추가하고 `{"device_id":"00000000-0000-4000-8000-000000000002","action":"launcher.exit","args":{},"request_key":"00000000-0000-4000-8000-000000000009"}`를 보낸다. 403 `owner_required`면 역할을 확인한다. 409 `unsupported_action`이면 지원 목록을 갱신한다. 진행 중에는 같은 PC의 추가 조작을 막는다.
+4. `launcher_exited`는 프로세스 정상 종료, `launcher_already_stopped`는 요청 시 이미 종료된 경우다. `unknown`이면 같은 ID를 조회한다. 트레이·파이프 단절만으로 성공을 표시하지 않는다. 현재 상태는 새 관찰의 `launcher.state=stopped`와 `monitor=null`로 갱신하고 **PC Online**은 `online`을 따른다.
+5. 사용자가 **Show**를 누를 때만 `launcher.open`을 요청한다. 실행 중에는 기존 창을 복원한다. 종료 상태에서 `allow_launch`와 `installed`가 모두 참이면 실행 직전 안전 검사를 거쳐 시작한다.
+
+| 결과 | 사용자 안내 |
+| --- | --- |
+| `launch_disabled` | PC에서 직접 열거나 Agent 설치 화면에서 **런처가 종료된 경우 원격 열기로 실행 허용**을 선택한다. |
+| `launcher_not_installed` | PC에서 실행 파일과 선택한 설치 경로를 확인한다. |
+| `occupancy_unknown` | PC의 타석과 런처 연결 상태를 확인한다. |
+| `session_locked`, `simulator_busy`, `update_in_progress` | Windows 잠금을 해제하거나 게임·타석 사용·업데이트가 끝난 뒤 다시 시도한다. |
+| `launcher_exit_unconfirmed`, `interrupted` | 결과 미확인으로 표시하고 같은 명령의 결과를 조회한다. 자동 재실행하지 않는다. |
+
+### 이 PC의 소프트웨어
+
+**019 2차 · v6** · 등록된 Owner와 승인된 Member의 휴대폰에서 확인한다. v6 앱은 PC 목록·명령 제출·단건 조회에 `Link-Protocol: 6`을 보내고 구독은 `/shared/v1/app/events?version=6`으로 연다. v5의 종료 기능도 포함한다.
+
+1. 진입·복귀와 대상 선택, 수동 새로고침 때 선택한 PC의 `online`, `supported_actions`의 `software.status`, `launcher.control.software_revision`을 확인한다. 종료 상태라면 사용자가 먼저 런처를 열어야 한다. 여러 PC를 한꺼번에 조회하지 않는다.
+2. [명령 제출](#명령-제출과-결과-확인)처럼 로그인·Client-Id·제어 단말 자격을 사용한다. 본문은 `{"device_id":"<선택한 PC ID>","action":"software.status","args":{},"request_key":"<새 UUID>"}`다. 응답을 잃으면 같은 키로 재전송한다. 409이면 PC 상태와 진행 중인 명령을 확인한다.
+3. 접수 응답과 구독에서 같은 ID의 `succeeded / software_checked`를 확인한다. **조회 완료**를 뜻한다. 제품별 결과는 그 명령의 `GET /shared/v1/commands/{id}`에 **같은 Link-Controller-Token과 버전 헤더**를 보내 확인한다. 일반 명령의 단건 조회에는 제어 단말 헤더가 필요 없다. 403이면 현재 단말 등록을 확인하고 404이면 목록과 권한을 다시 확인한다.
+4. 상세의 `software`가 아래와 같다면 GameDay만 실행 조건을 충족했다. `ready`는 관찰값이다. 실행 버튼은 아직 지원하지 않는다. `observed_at_ms`로 확인 시각을 표시한다.
+
+```json
+{
+  "revision": "00000000-0000-4000-8000-000000000012",
+  "expires_at_ms": 1800000030000,
+  "products": [
+    {"product":"gameday","license":"valid","state":"ready","reason":null},
+    {"product":"view","license":"valid","state":"blocked","reason":"update_required"},
+    {"product":"refine_plus","license":"refine_only","state":"blocked","reason":"refine_only"},
+    {"product":"aimy","license":"unknown","state":"unknown","reason":"check_failed"}
+  ]
+}
+```
+
+| 확인한 값 | 표시와 조치 |
+| --- | --- |
+| `login_required`, `account_mismatch` | PC에서 휴대폰과 같은 계정으로 로그인한다. 다른 계정의 사용권은 표시하지 않는다. |
+| `license_required`, `refine_only` | 현재 PC와 선택 장비의 유효 사용권 없음, 또는 통합 설치에서 Refine만 이용 가능. 만료와 미보유를 추정으로 구분하지 않는다. |
+| `not_installed`, `update_required`, `update_in_progress` | 설치 필요, 필수 업데이트, 설치·업데이트 중을 구분한다. |
+| `device_not_configured`, `device_disconnected`, `registration_required`, `calibration_required` | 장비 선택·연결·등록·보정 중 필요한 조치를 안내한다. |
+| `dual_display_required`, `session_locked`, `simulator_busy` | GameDay의 듀얼 디스플레이, Windows 잠금, 타석 점유를 확인한다. |
+| `occupancy_unknown`, `check_failed` | 타석 상태 또는 판정 근거를 확인할 수 없다. 사용권 없음으로 표시하지 말고 새로고침을 제공한다. |
+| `state=running` 또는 `starting` | 실행 중 또는 준비 중이다. 다른 제품을 동시에 시작하지 않는다. |
+
+상세는 앱 메모리에서만 보관한다. 접수 후 30초인 `expires_at_ms`가 지났거나 `software`가 없으면 지운다. 최신 `software_revision`이 달라지거나 사라질 때, PC·계정·권한 변경, 연결 단절과 화면 이탈 때도 지운다. 나중에 도착한 이전 요청의 응답은 무시한다. 서버 재시작·재접속으로 기록이 복구되어도 새로 조회해야 한다.
+
+**게임 종료 후 자동 갱신** · 수정 WPF는 조회가 만료된 뒤에도 게임 창이 바뀌거나 마지막 창 종료 후 런처가 타석 점유를 해제하면 `launcher.control.software_revision`을 바꾼다. 다른 조건도 이 값을 바꿀 수 있으므로 신호만으로 종료나 실행 가능 여부를 확정하지 않는다.
+
+- 수정 앱은 PC 탭이 보이고 구독 연결과 제어 단말 자격이 유효할 때 선택한 PC만 다시 조회한다. 다른 명령이나 조회 진행 중에 값이 여러 번 바뀌면 끝난 뒤 최신 조건으로 한 번만 조회한다. 같은 값의 반복 수신과 30초 만료만으로는 요청하지 않는다.
+- 화면에 복귀하거나 재연결하면 최신 목록에서 다시 시작한다. 이전 실행 성공과 `observed_at_ms`는 이력으로 유지하고, **Running**과 시작 버튼은 새 제품 판정으로만 표시한다. 게임을 자동으로 시작하거나 종료하지 않는다.
+- 기존 앱은 버전 변경 시 이전 판정을 숨긴다. 같은 화면에서 새 판정을 보려면 **Check software**를 누른다. 자동 갱신에는 PC와 앱 양쪽 수정이 필요하며 기존 서울 v7과 Agent 0.19.2를 사용한다.
 
 ## 화면 개발용 예시
 
-가상의 전체 스냅샷이다. 이 화면에는 **PC 온라인 · 장비 응답 확인 · 런처 열기 성공**이 함께 표시된다. 장비 응답만으로는 실제 연결을 알 수 없다.
+일반 명령 단건 조회의 **200 OK** 본문은 아래 `recent_commands` 안의 명령 객체 한 개다. [제품 조회](#이-pc의-소프트웨어)의 상세는 요청 단말의 단건 응답에만 추가된다. 전체 목록에서 `launcher`와 `monitor`는 현재 상태를 나타낸다. `monitor.state`의 `reachable`은 장비가 네트워크에 응답했다는 의미다.
 
 ```json
 {
   "devices": [{
-    "id": "00000000-0000-4000-8000-000000000002", "name": "연습실 PC", "mode": "launcher", "online": true,
-    "last_seen_ms": 1800000001500,
-    "supported_actions": ["launcher.open", "launcher.minimize", "launcher.maximize", "device.status", "gameday.status", "gameday.start"],
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "연습실 PC", "role": "owner", "owner_hint": "jo****@example.com",
+    "mode": "launcher", "online": true, "last_seen_ms": 1800000001500,
+    "supported_actions": ["launcher.open", "launcher.minimize", "launcher.maximize", "launcher.status", "device.status"],
+    "launcher": { "state": "normal", "observed_at_ms": 1800000001000 },
     "monitor": { "state": "reachable", "observed_at_ms": 1800000001500 }
   }],
+  "access": [],
   "recent_commands": [{
     "id": "00000000-0000-4000-8000-000000000001",
     "device_id": "00000000-0000-4000-8000-000000000002", "action": "launcher.open",
@@ -104,18 +344,181 @@ HTTP 202로 받은 `id`를 보관한다. 이미 도착한 스냅샷과 이후 `r
 }
 ```
 
-- **명령 결과**는 `accepted / delivered / running`이면 진행 중이다. 실제 창 표시는 `succeeded / window_visible`과 PC 관찰 시각 `observed_at_ms`로 확인한다. `updated_at_ms`는 서버 기록 시각이다. `failed`는 [거절 사유](../work/004-launcher-direct.md#결과와-앱-표시)를, `expired`는 기한 만료를 표시한다. `unknown`은 결과 확인 불가로 표시하고 같은 ID의 후속 결과를 반영한다. 자동으로 다시 실행하지 않는다.
-- **현재 장비**는 `devices[].monitor`를 사용한다. `null`이면 유효한 관찰이 없어 이전 연결 표시를 지운다. 수동 조회 결과는 명령 이력에만 반영한다. [상태별 문구와 구독 코드](../../README.md#앱에서-장비-상태-받기)를 참고한다.
+## 휴대폰 관리와 이메일 OTP
 
-## 오류가 나면
+**018 3차 · 서울은 이메일 인증 비활성** · 목록의 `limit: 3`은 휴대폰과 태블릿의 합산 한도다. 서울에서는 첫 QR로 등록한 단말과 기존 자격을 사용한다. 이메일 OTP가 필요한 추가·재등록·교체·해제는 메뉴를 숨긴다. 아래 2단계 이후는 격리 환경 전용이다.
 
-| `LinkHttpError` | 화면 처리 |
+### 1. 내 기기 확인
+
+로그인만으로 휴대폰 목록을 읽을 수 있다. 로그인이나 목록 조회만으로 인증번호가 발송되지는 않는다. 기존 자격이 있으면 `Link-Controller-Token: <controller_token>`도 보내서 현재 등록을 확인한다. PC 목록과 구독은 단말의 제어 권한을 증명하지 않는다.
+
+```http
+GET /shared/v1/controllers HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+```
+
+새 휴대폰에서 이전 등록을 조회한 **200 OK** 예시다.
+
+```json
+{
+  "controllers": [
+    {"id":"00000000-0000-4000-8000-000000000007","name":"기존 휴대폰","last_used_ms":null}
+  ],
+  "current_id":null,
+  "registered_before":true,
+  "otp_available":false,
+  "limit":3
+}
+```
+
+- `current_id`가 있으면 기존 등록을 재사용한다. 같은 로그인 단말 ID와 제어 자격이 남아 있는 재설치도 같다. `last_used_ms`는 서버에서 자격을 확인한 시각이다. 이전한 등록에서 `null`이면 사용 시각을 모른다고 표시한다.
+- `registered_before=false`이면 첫 PC의 QR 신청으로 시작한다. 첫 Owner 승인이나 첫 Member 신청이 저장될 때 함께 등록된다. 3차 서버에서는 QR 미리보기에 선택 필드 `controller_name`으로 표시 이름을 보낼 수 있다.
+- 등록 이력이 있고 `current_id=null`이면 제어를 중단하고 인증을 안내한다. 목록이 비어도 다시 QR로 등록하지 않는다. 이전 자격을 잃은 경우 같은 이름의 기기를 임의로 지우지 않는다.
+- 017의 404나 `otp_available=false`에서는 인증 메뉴를 숨긴다. 발송 대상 이메일을 사용자 입력으로 받지 않는다.
+
+### 2. 작업 선택과 발송
+
+**격리 시험 전용** · `otp_available=true`일 때만 아래 절차를 진행한다. 서울에서 발급과 확정은 비활성이다. 발송기가 없으면 유효한 로그인과 올바른 본문에도 503 `otp_unavailable`이 반환된다. 기존 등록과 자격은 유지한다.
+
+이름, ID 끝자리와 마지막 사용 시각을 대조하고 사용자에게 대상과 동작을 확인받는다. 대상은 `controllers[].id`로만 지정한다. 표시 이름은 앞뒤 공백과 제어 문자를 제외한 1~64자다.
+
+| 동작 | 발급 본문 |
 | --- | --- |
-| 401, 403 `controller_required` | 401은 앱 로그인 상태를, 제어 자격 거절은 현재 계정의 저장 자격과 승인 상태를 확인한다. |
-| 등록 403 `same_client`, 404 | PC와 앱의 클라이언트 ID가 달라야 한다. 404는 계정 일치, QR 만료·취소·사용 여부와 재스캔을 확인한다. |
-| 409 `already_registered`, `launcher_session_changed` | 등록된 PC를 다시 조회하거나 런처 오너의 로그인 상태를 확인한다. |
-| 409 `device_offline`, `unsupported_action`, `command_in_progress` | 최신 PC 상태와 지원 동작을 반영한다. 다른 명령이 진행 중이면 결과를 기다린다. 오프라인 명령을 예약하지 않는다. |
-| 409 `request_key_conflict`, 422 | 기존 키의 대상·동작과 요청 형식을 확인한다. 새 키로 자동 재시도하지 않는다. |
-| 429, 503 | `retryAfterSeconds`가 있으면 해당 시간 이후 재시도한다. 같은 요청의 키는 유지한다. |
+| 빈자리에 추가 또는 마지막 해제 후 재등록 | `{"purpose":"register","name":"새 휴대폰"}` |
+| 분실·교체 또는 자격 유실 후 교체 | `{"purpose":"replace","target_id":"00000000-0000-4000-8000-000000000007","name":"새 휴대폰"}` |
+| 선택한 휴대폰만 해제 | `{"purpose":"unlink","target_id":"00000000-0000-4000-8000-000000000007"}` |
 
-앱 없이도 [등록과 창 열기 예제](../../scripts/wpf-first-pc/controller.mjs)와 [모의 등록·구독 시험](../../scripts/account-qr/first-pc.mjs)으로 호출 순서를 볼 수 있다. 실제 앱에서는 기존 로그인 QR 회귀, 등록 취소, 확정 직후 앱 종료·복귀, 연속 탭과 계정 전환을 [공동 검수표](README.md#공동-검수표)와 함께 확인한다.
+```http
+POST /shared/v1/controllers/challenges HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+
+{"purpose":"replace","target_id":"00000000-0000-4000-8000-000000000007","name":"새 휴대폰"}
+```
+
+교체 요청의 **200 OK** 예시다.
+
+```json
+{
+  "challenge_id":"00000000-0000-4000-8000-000000000008",
+  "email_hint":"in****@example.org",
+  "controller_token":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "expires_in":300,
+  "resend_after":60
+}
+```
+
+마스킹한 수신처만 표시한다. 6자리 코드는 발급부터 5분간 유효하다. 60초 후 같은 경로에 다시 요청하면 계정 전체에서 직전 요청이 폐기된다. 목적이나 대상이 바뀌면 기존 요청을 취소하고 새로 발급받는다. 3대가 모두 등록됐다면 교체 대상을 먼저 선택한다.
+
+### 3. 보안 저장과 확정
+
+서버·계정·단말별로 요청 ID와 새 자격을 **기존 자격과 분리해 임시 저장**한 뒤 확정한다. 저장 실패 시 확정하지 않는다. 해제 시 응답의 자격은 `null`이고 확정 본문은 `{"code":"012345"}`만 보낸다. 앞자리 0을 유지한다. 인증번호는 보관하지 않는다. 원문 이메일, 인증번호, 자격은 로그·분석 이벤트·화면 캡처에 남기지 않는다.
+
+```http
+POST /shared/v1/controllers/challenges/00000000-0000-4000-8000-000000000008/confirm HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+
+{"code":"012345","controller_token":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}
+```
+
+**204 No Content**이면 추가·교체한 자격을 활성화하고 기기 목록을 다시 읽는다. 해제한 기기가 현재 단말이면 해당 자격과 제어 버튼을 지운다. 다른 단말, PC 소유권과 Member 권한은 유지한다. 시작 허가가 이미 나간 동작은 결과가 도착할 수 있다. 등록·교체 알림을 받으면 기기 관리 화면으로 연결한다.
+
+### 4. 응답 유실과 취소
+
+확정 응답을 잃거나 앱이 중단되면 같은 계정과 같은 `Client-Id`로 요청 결과부터 확인한다. 서버는 새 자격을 다시 보내지 않는다.
+
+```http
+GET /shared/v1/controllers/challenges/00000000-0000-4000-8000-000000000008 HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+```
+
+- `{"confirmed":true,"controller_id":"00000000-0000-4000-8000-000000000009"}`이면 임시 자격으로 목록을 조회해 `current_id`와 일치할 때만 활성화한다. 해제 완료는 `confirmed=true`와 `controller_id=null`이다. 확정 결과는 24시간 조회할 수 있다.
+- `confirmed=false`이면 미확정이다. 같은 요청이 유효할 때만 사용자에게 코드 입력을 다시 받는다. 취소는 아래 요청으로 처리하고 204 뒤 임시 값만 삭제한다. 404라면 확정과 경합했을 수 있어 결과와 현재 등록을 다시 확인한다.
+
+```http
+DELETE /shared/v1/controllers/challenges/00000000-0000-4000-8000-000000000008 HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+```
+
+| 응답 | 앱 처리 |
+| --- | --- |
+| 401 또는 403 `verified_email_required` | 로그인 세션과 단말을 확인한다. 인증 이메일이 없을 때는 계정에서 인증을 완료해야 한다. |
+| 404 | 만료·취소·재발급·처리 완료·다른 계정 또는 단말일 수 있다. 임시 자격과 기존 자격으로 각각 등록 여부를 확인한다. 자동으로 새 요청을 만들지 않는다. |
+| 409 | `first_controller_required`는 최초 QR, `controller_exists`는 등록 확인 또는 분실 교체, `controller_limit`은 교체나 해제를 안내한다. |
+| 422 `invalid_code` | 코드를 다시 입력한다. 재발송과 취소로 누적 실패 횟수가 초기화되지 않는다. |
+| 429 | `otp_resend_wait`는 발송 대기다. `otp_locked`이면 다섯 번째 실패부터 15분간 발급과 검증이 제한된다. `Retry-After` 초만큼 기다린 뒤 새로 발급받는다. |
+| 500 또는 503 | `otp_unavailable`이면 발송이 중단됐다. 확정 결과가 불명확하면 먼저 조회한다. 정상 확인 전까지 기존 자격을 덮어쓰지 않는다. |
+
+## 게임 실행 v7 API
+
+**서울 019 v7 · 등록된 Owner 단말 전용** · [첫 목록의 응답](#로그인과-첫-요청)으로 v7 지원을 확인한다. Agent 0.19.2와 실행 지원 WPF가 연결돼야 한다. v4~v6 앱과 Member에게는 실행 버튼을 표시하지 않는다. 승인된 Member는 런처와 같은 계정으로 제품을 조회할 수 있다.
+
+| 선택한 제품 | `action` | 새 실행 확인 | 이미 실행 중 확인 |
+| --- | --- | --- | --- |
+| GameDay | `gameday.start` | `gameday_running` | `gameday_already_running` |
+| VIEW | `view.start` | `view_running` | `view_already_running` |
+| Refine+ | `refine_plus.start` | `refine_plus_running` | `refine_plus_already_running` |
+| AIMY | `aimy.start` | `aimy_running` | `aimy_already_running` |
+
+### 요청과 접수 예시
+
+사용자가 선택한 온라인 PC의 `supported_actions`와 [제품 조회](#이-pc의-소프트웨어) 결과를 함께 확인한다. 같은 단말·PC에서 만료 전이며 `revision`이 일치하고 선택 제품이 `license=valid` 및 `state=ready`일 때만 명시적으로 시작을 요청한다. 런처가 꺼져 있으면 Show 후 다시 조회한다. 로그인·연결 복구·목록 갱신만으로 실행하지 않는다.
+
+```http
+POST /shared/v1/commands HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Controller-Token: <controller_token>
+Link-Protocol: 7
+Content-Type: application/json
+
+{"device_id":"00000000-0000-4000-8000-000000000002","action":"gameday.start","args":{},"request_key":"00000000-0000-4000-8000-000000000013"}
+```
+
+나머지 제품도 위 표에서 `action`을 선택하고 새 사용자 요청마다 UUID를 한 번 생성한다. `args`는 빈 객체만 허용한다. 계정·장비 ID, 경로, 실행 인자, 라이선스나 동반 실행 옵션을 받지 않는다. **202 Accepted** 예시는 다음과 같다.
+
+```json
+{"id":"00000000-0000-4000-8000-000000000014","device_id":"00000000-0000-4000-8000-000000000002","action":"gameday.start","state":"accepted","outcome":null,"observed_at_ms":null,"created_at_ms":1800000000000,"start_by_ms":1800000030000,"updated_at_ms":1800000000000}
+```
+
+### 실행 전 재검사와 중복 방지
+
+1. 서버는 접수와 시작 허가 직전에 로그인, 등록 단말, 현재 PC의 소유권, Agent 세션, 런처 인스턴스와 판정 버전을 대조한다. 같은 단말의 최근 판정이 없거나 조건이 달라졌으면 새 실행을 허가하지 않는다. 새 명령은 조회 결과를 한 번만 사용한다. 조회 후 30초와 명령 접수 후 30초 중 먼저 오는 시각 전에 시작해야 한다. 401은 로그인, 403은 단말 또는 Owner 권한, 404는 대상 권한 상실, 409는 `device_offline`, `unsupported_action`, `launcher_session_changed` 또는 `conditions_changed`를 확인한다.
+2. 계정별 동일 키와 같은 PC·동작이면 기존 명령을 돌려준다. 키를 다른 PC·제품에 쓰면 409 `request_key_conflict`다. 같은 계정의 같은 PC·동작이 진행 중이면 새 키도 기존 ID로 연결한다. 다른 동작·계정과의 경합은 409 `command_in_progress`다. 새 명령을 대기열에 넣지 않는다.
+3. Agent와 WPF는 PC의 수동 시작, 다른 제품 시작, 런처 종료와 겹치지 않게 한 번에 한 건만 처리한다. 실행 직전에 같은 로그인 계정·선택 장비로 사용권을 다시 검증한다. 설치·버전, 장비 등록·연결·보정, 잠금·타석·업데이트와 제품별 조건을 재확인한다. Refine 전용 권한은 Refine+에 쓸 수 없다. 판정 불가나 대상 변경 시 중단한다.
+4. 같은 세션의 대상 제품이 이미 준비됐으면 창을 바꾸거나 다시 실행하지 않고 표의 `already_running` 결과를 반환한다. 시작 중이면 해당 인스턴스만 관찰한다. 다른 게임이 점유하면 `simulator_busy`다. 선택 제품의 독립 실행만 허용한다.
+
+### 진행 상태와 결과 복구
+
+`accepted`는 접수, `delivered`는 Agent 수신, `running`은 실행 확인 중이다. `GET /shared/v1/commands/00000000-0000-4000-8000-000000000014`에 위 인증·버전 헤더를 보내 확인한다. 성공한 **200 OK** 예시다.
+
+```json
+{"id":"00000000-0000-4000-8000-000000000014","device_id":"00000000-0000-4000-8000-000000000002","action":"gameday.start","state":"succeeded","outcome":"gameday_running","observed_at_ms":1800000008000,"created_at_ms":1800000000000,"start_by_ms":1800000030000,"updated_at_ms":1800000008020}
+```
+
+같은 요청에서 실행 직전 사용권이 만료된 경우의 **대체 응답**이다.
+
+```json
+{"id":"00000000-0000-4000-8000-000000000014","device_id":"00000000-0000-4000-8000-000000000002","action":"gameday.start","state":"failed","outcome":"license_required","observed_at_ms":null,"created_at_ms":1800000000000,"start_by_ms":1800000030000,"updated_at_ms":1800000002020}
+```
+
+| 결과 | 판정과 후속 동작 |
+| --- | --- |
+| `succeeded` | 같은 사용자 세션의 제품 창 또는 제품별 준비 신호와 관찰 시각이 필요하다. 프로세스 생성만으로 완료 처리하지 않는다. |
+| `failed` | [제품 조회 사유](#이-pc의-소프트웨어), `conditions_changed`, 실행 거절이 확실한 `start_failed` 또는 허가 전 단절 `disconnected_before_start`를 표시한다. 인증·조회 장애는 `check_failed`로 구분한다. |
+| `expired / start_deadline_elapsed` | 접수 후 30초 내 시작하지 못했다. 이전 허가로 실행하지 않는다. |
+| `unknown / interrupted` 또는 `start_unconfirmed` | 허가 후 단절 또는 90초 관찰 기한 내 준비 미확인이다. 기존 명령을 조회하고 새 프로세스를 띄우지 않는다. |
+
+접수 응답 유실 시 원래 계정·단말·PC·동작·키를 그대로 재전송한다. ID를 받았다면 [재구독](../api/websocket.md#게임-실행-v7-프레임) 후 전체 목록과 같은 ID의 단건 결과만 확인한다. 최신 `updated_at_ms`를 적용하고 `unknown` 뒤에 도착한 같은 ID의 관찰 결과를 반영한다. 권한 상실 시 화면과 재시도 정보를 지운다. 실패 원인을 해소한 다음 새 조회와 사용자의 명시적 선택이 있어야 새 키를 만든다.

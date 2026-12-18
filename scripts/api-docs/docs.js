@@ -34,7 +34,15 @@ filter.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing) sidebar.querySelector('a:not([hidden])')?.click();
 });
 function highlight() {
-    const url = location.pathname.split('/').at(-1) + location.search + decodeURI(location.hash);
+    const page = location.pathname.split('/').at(-1) || 'index.html';
+    const url = page + location.search + decodeURI(location.hash);
+    const guides = Array.from(sidebar.querySelectorAll('.guide'));
+    const current = guides.find(a => a.getAttribute('href') === url) ??
+        guides.find(a => a.getAttribute('href') === page);
+    for (const a of guides) {
+        if (a === current) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+    }
     for (const a of sidebar.querySelectorAll('.route')) a.classList.toggle('selected', a.getAttribute('href') === url);
 }
 highlight();

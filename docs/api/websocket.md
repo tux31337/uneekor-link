@@ -1,89 +1,128 @@
-# WebSocket 메시지
+# WebSocket
 
-모바일은 계정별 스냅샷을 구독한다. PC에서는 공유 모드의 Windows Agent 또는 기존 모드의 런처가 명령 결과를 보고한다. 두 소켓은 인증 시점과 메시지 방향이 다르다. 명령 요청은 [HTTP API](openapi.yaml)로만 보낸다.
+앱은 로그인 계정의 전체 목록을 구독하고 Windows Agent는 등록된 PC의 상태와 명령 결과를 보고한다. 명령 접수는 [HTTP API](openapi.yaml)를 사용한다.
 
-| 연결 주체 | 경로 | 인증 |
+| 주체 | 서울 서버 경로 | 인증 시점 |
 | --- | --- | --- |
-| 모바일 앱 | `WSS /v1/app/events` | 연결 직후 첫 `subscribe` 프레임에 로그인 정보 |
-| PC Agent 또는 런처 | `WSS /v1/agent` | PC 전용 Bearer. first-pc에서만 런처 오너 정보 추가 |
+| 모바일 앱 | `WSS /shared/v1/app/events` | 연결 후 첫 `subscribe` 메시지에서 로그인 검증 |
+| Windows Agent | `WSS /shared/v1/agent` | 업그레이드 요청의 PC 전용 Bearer, 이후 `hello` |
 
-첫 프레임은 연결 후 5초 안에 UTF-8 JSON 텍스트로 보낸다. 클라이언트에서 서버로 보내는 메시지는 4 KiB 이하로 제한된다. 아래 주소와 토큰은 형식 예시다. 실제 시각은 Unix 밀리초를 사용한다.
-
-## PC 공유 모드
-
-- `shared-pc`의 Agent는 `Authorization: Bearer <agent_token>`만 사용하고 `hello`의 버전은 4, 모드는 `launcher`다. 로그인 계정을 교체해도 이 연결을 유지한다. PC가 온라인이어도 런처 창이 열렸다는 뜻은 아니다.
-- 앱의 스냅샷에는 PC별 `role`, `owner_hint`와 최상위 `access` 배열이 추가된다. 승인·회수 직후 새 목록으로 교체한다. 대기 요청은 제어 가능한 PC에 포함하지 않는다. 권한을 잃으면 해당 PC의 기존 명령도 조회할 수 없다.
-- 명령을 제안한 뒤 `received`를 받으면 앱 로그인과 단말, 대상 PC 권한을 다시 확인한 후 `start`를 보낸다. 런처에 로그인한 계정 정보는 이 과정에 사용하지 않는다.
+첫 메시지는 연결 후 5초 안에 UTF-8 JSON 텍스트로 보낸다. 클라이언트가 서버로 보내는 각 메시지는 4 KiB 이하다. 시각 필드는 Unix 밀리초다. 예시의 식별자와 자격은 가상 값이다.
 
 ## 모바일 앱 구독
 
-앱에서 `createLinkClient(origin, getLogin).subscribe(onSnapshot, onState)`를 호출하면 클라이언트가 접속과 첫 메시지를 처리한다. 직접 구현할 경우 `wss://link.example.invalid/v1/app/events`에 연결하고 아래 프레임을 보낸다. development에서는 앱용 시험 토큰만 넣고 `client_id`를 생략한다.
+**v7 · 게임 실행**은 첫 PC 목록의 응답에 `Link-Protocol: 7`이 있을 때 사용한다. 목록을 7로 다시 읽고 `/shared/v1/app/events?version=7`로 구독한다. [게임 실행 v7 프레임](#게임-실행-v7-프레임)과 PC별 지원 목록을 확인한다. v7에서도 v5·v6 기능을 사용할 수 있다.
+
+**v6 · 제품 조회**에서는 `/shared/v1/app/events?version=6`과 HTTP `Link-Protocol: 6`을 사용한다. 등록된 단말이 지원 PC의 `software.status`와 `launcher.control.software_revision`을 함께 받으면 [제품별 상태](../integration/mobile.md#이-pc의-소프트웨어)를 요청할 수 있다. 구독에는 명령 진행과 조회 완료만 표시한다. v5 이하는 이 명령과 임시 값을 받지 않는다.
+
+**v5 · 런처 종료**에서는 `/shared/v1/app/events?version=5`로 연결하고 아래 구독 본문을 유지한다. HTTP 목록·명령의 `Link-Protocol: 5`와 같은 버전이다. 버전을 생략한 v4 구독에는 기존 명령 5종만 사용한다. v4 응답에는 종료 명령 이력과 `launcher.control`이 없고 종료 상태는 `unknown`이다. 종료 상태 조회 결과는 `unknown / window_state_unconfirmed`, 원격 열기 비허용·파일 유실은 `failed / occupancy_unknown`으로 보인다.
+
+`wss://54.180.163.150/shared/v1/app/events`에 연결한다. 연결이 열리면 [첫 HTTP 요청](../integration/mobile.md#로그인과-첫-요청)과 같은 로그인의 토큰 원문과 단말 ID를 아래 메시지에 담아 한 번 보낸다. 토큰을 URL에 넣지 않는다. 구독에 제어 단말 자격은 필요 없다.
 
 ```json
-{"type":"subscribe","access_token":"<app-access-token>","client_id":"<app-client-id>"}
+{"type":"subscribe","access_token":"<access_token>","client_id":"<client_id>"}
 ```
 
-서버가 구독을 등록한 뒤 현재 계정의 전체 `Snapshot`을 보낸다. 응답 구조는 `GET /v1/devices`와 같다. `type`으로 감싸지 않는다. 변경될 때마다 목록을 교체한다. 다음은 첫 명령을 보내기 전의 예시다.
+서버는 현재 계정의 전체 목록을 보낸다. `GET /shared/v1/devices`와 같은 응답이며 별도의 `type`이나 성공 메시지가 없다. 구독 후 앱이 같은 소켓에 추가 JSON을 보내면 연결이 종료된다. [명령 요청](../integration/mobile.md#명령-제출과-결과-확인)은 HTTP로 보낸다. 다음은 Owner가 Member 신청을 받은 예다.
 
 ```json
 {
   "devices": [{
     "id": "00000000-0000-4000-8000-000000000002",
-    "name": "연습실 PC",
-    "online": true,
-    "mode": "launcher",
-    "last_seen_ms": 1800000000000,
+    "name": "연습실 PC", "role": "owner", "owner_hint": "jo****@example.com",
+    "online": true, "mode": "launcher", "last_seen_ms": 1800000000000,
     "supported_actions": ["launcher.open", "launcher.minimize", "launcher.maximize", "launcher.status", "device.status"],
     "launcher": {"state":"tray","observed_at_ms":1800000000000},
     "monitor": null
+  }],
+  "access": [{
+    "id": "00000000-0000-4000-8000-000000000004",
+    "device_id": "00000000-0000-4000-8000-000000000002",
+    "name": "연습실 PC", "applicant_hint": "mi****@example.com",
+    "owner_hint": "jo****@example.com", "approved": false, "can_manage": true
   }],
   "recent_commands": []
 }
 ```
 
-- 서버는 약 30초마다 로그인을 다시 확인하고 전체 목록을 보낸다. 인증이 만료되면 소켓이 종료된다. TypeScript 클라이언트는 40초간 수신이 없을 때도 재접속한다. 재시도 간격은 0.5초부터 최대 10초까지 늘어난다.
-- `POST /v1/commands`가 반환한 `id`로 `recent_commands`를 찾는다. 이미 결과가 와 있을 수 있다. 최근 20건에서 빠졌으면 `GET /v1/commands/{id}`로 조회한다. [모바일 예시](../integration/mobile.md#화면-개발용-예시)에서 창 표시 결과를 확인할 수 있다.
-- 소켓이 끊기면 현재 연결 표시를 지운다. 화면 이탈·백그라운드·로그아웃 시 구독 해제 함수를 호출한다. 복귀 후 새로 받은 첫 스냅샷을 사용한다.
+## 상태 변경과 재접속
 
-## 런처 접속
+| 사건 | 앱의 처리 |
+| --- | --- |
+| 첫 수신 또는 재접속 | `devices`, `access`, `recent_commands`를 모두 교체한다. 항목별로 이전 배열에 덧붙이지 않는다. |
+| 신청·승인 | 신청자에게는 자기 신청이 `can_manage: false`로 보인다. 승인 후 `approved`가 참이 되고 `devices`에 `role: member`가 추가된다. |
+| 거절·본인 신청 취소 | Owner와 신청자 모두 `access`에서 해당 ID가 사라진다. 승인이 먼저 되면 같은 ID가 `approved: true`로 남는다. |
+| 권한 회수·Member 나가기 | 양쪽 `access`에서 해당 ID가 사라진다. Member 쪽 `devices`와 `recent_commands`에서 해당 PC와 이력이 빠진다. 해당 PC의 선택·상태·재시도 정보도 지운다. Owner와 다른 구성원의 제어권은 유지된다. |
+| [Owner의 PC 등록 해제](../integration/mobile.md#owner의-pc-등록-해제) · 018 2차 | Owner·구성원·대기자에게서 해당 등록 ID의 PC, 신청과 명령 이력이 빠진다. 선택·기본값·재시도 정보를 지우고 다른 PC와 휴대폰 자격은 유지한다. 재등록 시 새 ID로 처리한다. |
+| [휴대폰 추가·교체·해제](../integration/mobile.md#휴대폰-관리와-이메일-otp) · 018 3차 | 로그인한 계정의 PC 목록과 구독은 유지된다. 확정 후 해당 계정에 전체 목록을 다시 보내며 기기 자격은 포함하지 않는다. 기기 관리 화면 진입·복귀, 알림 수신과 403 시 기존 자격으로 휴대폰 목록을 확인한다. |
+| 명령 상태 변경 | [모바일 예시](../integration/mobile.md#화면-개발용-예시)처럼 접수 ID로 최신 결과를 찾는다. 중간 상태가 모두 수신된다는 보장은 없다. 최근 20건 밖이면 단건 조회한다. |
+| 연결 끊김 | 앱 연결과 PC의 `online`을 구분한다. 제어를 잠시 막고 새 전체 목록을 받을 때까지 현재 상태를 확인 중으로 표시한다. |
 
-`wss://link.example.invalid/v1/agent`에 연결한다. first-pc에서는 업그레이드 시 아래 세 헤더가 필요하다. account는 PC의 Bearer만, development는 실행기 전용 시험 Bearer만 사용한다.
+[본인 신청 취소와 나가기](../integration/mobile.md#본인-신청-취소와-나가기)와 PC 등록 해제는 018 HTTP 동작이다. 새 소켓 메시지는 없다. 구독이 204보다 먼저 갱신될 수 있다. 이전 PC 선택이나 이미 사라진 신청을 늦은 HTTP 응답으로 복원하지 않는다. 404 또는 응답 유실 시 목록을 다시 조회한다. 이메일 OTP를 통한 휴대폰 변경 이벤트는 격리 시험 전용이다.
+
+서버는 약 30초마다 로그인을 다시 검증하고 변경이 없어도 전체 목록을 보낸다. 잘못된 첫 프레임, 인증 실패 또는 만료 시 소켓이 종료될 수 있다. 종료 코드만으로 원인을 판단하지 않는다. HTTPS 목록과 회사 로그인 상태를 함께 확인한다.
+
+### 앱의 재접속 예시
+
+1. 연결이 종료되거나 40초 동안 목록이 오지 않으면 기존 소켓을 닫는다. 이전 연결의 늦은 응답은 무시한다.
+2. 재시도 타이머는 하나만 둔다. 0.5초부터 1초, 2초, 4초, 8초, 최대 10초까지 대기한다. 이 간격은 앱 구현 예시다.
+3. 같은 계정의 유효한 로그인 값을 다시 읽는다. 갱신이 필요하면 앱에서 처리한 뒤 새 연결에 `subscribe`를 보낸다. 첫 전체 목록을 받으면 재시도 간격을 초기화한다.
+4. 현재 권한이 유지된 PC의 미확인 명령만 같은 ID로 조회한다. 화면 이탈·백그라운드 전환·로그아웃 시 소켓과 재시도 타이머를 함께 정리한다.
+
+## Agent 접속
+
+PC 승인 후 `device_id`를 받은 Agent가 `wss://54.180.163.150/shared/v1/agent` 업그레이드 요청에 아래 헤더를 넣는다. 앱 로그인과 런처 로그인은 이 연결에 사용하지 않는다.
 
 ```http
 Authorization: Bearer <agent_token>
-Client-Id: <launcher-client-id>
-Link-Account-Token: <launcher-access-token>
+Link-Device-Id: 00000000-0000-4000-8000-000000000002
 ```
 
-기기 자격과 오너를 확인한 뒤 PC마다 한 연결만 유지한다. 첫 프레임은 `hello`다. 별도 성공 프레임은 없다. 등록 때와 다른 mode, 미지원 버전, 중복 연결 또는 잘못된 프레임이면 서버가 소켓을 닫는다.
+Agent 0.18.0은 연결과 재접속 전에 `GET /shared/v1/pc`를 확인하고 현재 등록 ID를 `Link-Device-Id`로 보낸다. 018 2차 서버에서 해제 이력이 있는 설치는 이 헤더가 필수다. ID 불일치 또는 미등록은 401이다. 서버는 업그레이드와 첫 메시지 사이에 등록이 바뀌어도 연결을 종료한다. 등록 ID가 달라지면 이전 저널을 닫고 새 ID에서 이전 결과를 재전송하지 않는다. 미등록 상태에서는 명령 연결을 열지 않는다.
 
 ```json
 {"type":"hello","version":4,"mode":"launcher"}
 ```
 
-| 버전 | mode | 지원 내용 |
-| --- | --- | --- |
-| 1 | launcher, simulator | `launcher.open` |
-| 2 | launcher | 열기, 최소화, 최대화, 장비 조회, GameDay 상태 및 시작 |
-| 3 | launcher | 버전 2 명령과 `monitor_status` 자동 전달 |
-| 4 | launcher | `launcher.open`, `launcher.minimize`, `launcher.maximize`, `launcher.status`, `device.status`와 창·장비 상태 자동 전달. GameDay 제외 |
+PC당 활성 연결은 한 개다. 위 예시는 기본 v4다. 019 공유 서버는 `mode: launcher`에 v4~v7을 지원한다. 별도 성공 메시지는 없다. 중복 접속, 잘못된 버전·모드·프레임은 거절된다.
 
-서울 시험 서버에서는 HTTPS와 WSS 경로 앞에 `/pilot`을 붙인다. 버전 1과 4를 허용한다. 버전 4의 창 상태 프레임은 `{"type":"launcher_status","state":"tray","observed_at_ms":1800000000000}` 형식이다. 창 상태는 `normal`, `minimized`, `maximized`, `tray`, `unknown` 중 하나다. 변화 시와 10초마다 전달한다. 구독과 HTTP의 `devices[].launcher`와 `devices[].monitor`는 각각 30초 동안 갱신되지 않거나 연결이 종료되면 `null`이 된다. `launcher.status`는 창을 변경하지 않고 현재 상태를 다시 읽는다.
+Agent 0.19.0이 종료를 허용한 019 공유 서버에 연결하면 업그레이드 **응답**에 `Link-Protocol: 5`가 있다. 이 경우에만 `{"type":"hello","version":5,"mode":"launcher"}`로 시작한다. 해당 헤더가 없으면 v4로 연결하며 기존 Agent도 v4를 유지한다. v5에서는 아래 창 관찰에 `control`을 추가한다. 구버전 WPF는 실행 중에도 `instance`가 없어 종료 명령을 제공하지 않는다.
 
-런처는 20초마다 `{"type":"heartbeat"}`를 보내고 `{"type":"heartbeat_ack"}`를 받는다. first-pc에서는 하트비트 때 오너 로그인을 재검증한다. 소켓 종료를 확인하거나 유효한 활동이 60초간 없으면 PC가 오프라인이 된다. 장비 상태 전송만으로는 연결이 유지되지 않는다.
+Agent 0.19.1은 매 연결의 업그레이드 요청에 `Link-Protocol: 6`을 보낸다. 지원 서버가 같은 값으로 응답하면 `hello`의 버전은 6이다. 응답이 5이면 v5로, 헤더가 없으면 v4로 연결한다. v6의 창 관찰에는 지원 WPF가 만든 임시 UUID `control.software_revision`을 추가한다. WPF 인스턴스가 없을 때는 생략한다. 계정·장비·점유·설치 조건이 바뀌면 교체한다. 앱에는 런처 식별자 `instance`를 전달하지 않는다.
+
+Agent는 20초마다 `{"type":"heartbeat"}`를 보내고 `{"type":"heartbeat_ack"}`를 받는다. 소켓이 종료되거나 유효한 활동 없이 60초가 지나면 PC가 오프라인이 된다. 상태 관찰만으로는 연결을 유지할 수 없다. Agent는 일반 단절 시 1초부터 최대 20초까지 간격을 늘려 재접속한다.
+
+## 창과 장비 상태 전달
+
+Agent가 연결 직후와 상태 변경 시, 동일한 상태에서도 약 10초마다 관찰을 전송한다. 다음 두 메시지는 명령 ID나 확인 응답이 없다.
+
+```jsonl
+{"type":"launcher_status","state":"tray","observed_at_ms":1800000000000}
+{"type":"monitor_status","state":"reachable","observed_at_ms":1800000001500}
+```
+
+| 현재 값 | 의미 |
+| --- | --- |
+| `launcher.state` | `normal`, `minimized`, `maximized`, `tray`, `unknown` 또는 v5의 `stopped`. 종료를 확인해도 Agent 연결은 유지한다. |
+| `monitor.state` | `connected`와 `disconnected`는 연결·해제 확인, `reachable`과 `unreachable`은 네트워크 응답·무응답, `not_configured`는 미선택, `unknown`은 판정 불가다. |
+| `launcher` 또는 `monitor`가 `null` | 최초 관찰 전, 오프라인 또는 해당 관찰 후 30초 경과다. 이전 표시를 지운다. |
+
+서버는 같은 세션에서 과거·중복 관찰, 30초 이상 지난 값, 5초 넘게 미래인 값을 무시한다. 늦게 온 명령 결과로 현재 상태를 바꾸지 않는다.
+
+v5 관찰 예시는 `{"type":"launcher_status","state":"tray","observed_at_ms":1800000000000,"control":{"allow_launch":true,"installed":true,"instance":"00000000-0000-4000-8000-000000000011"}}`이다. `instance`는 현재 WPF가 만든 일시적인 UUID다. Agent와 서버 사이에서만 사용한다. 종료 시 `state:"stopped"`와 `instance:null`을 사용하며 두 설정 값은 계속 보낸다. 미확인·종료·인스턴스 변경 시 이전 장비 표시를 지운다. v5 앱은 `launcher.control`에서 `allow_launch`와 `installed`만 받는다.
 
 ## 명령 한 건의 왕복
 
-예시는 `launcher.open` 한 건이다. 각 줄은 독립된 프레임이다. 런처는 같은 연결에서 수신한 제안과 시작 허가의 ID가 일치할 때만 실행한다.
+`launcher.open` 한 건을 예로 든다. 아래 여섯 줄은 각각 독립된 프레임이다.
 
-| 순서 | 보낸 쪽 | 받는 쪽의 처리 |
+| 순서 | 보낸 쪽 | 처리 |
 | --- | --- | --- |
-| `offer` | Link | 런처가 명령 ID와 동작, 제안 수신 시점을 기억한다. |
-| `received` | 런처 | Link가 시작 기한과 권한을 확인한다. first-pc에서는 양쪽 로그인과 등록을 다시 대조한다. |
-| `start` | Link | 런처가 실행 전 ID를 저널에 기록한다. 조작 직전 절대 기한과 제안 후 경과 시간을 모두 확인한다. |
-| `started` | 런처 | 서버가 시작 사실을 기록한다. |
-| `finished` | 런처 | 실제 관찰을 로컬에 저장한 후 전송한다. 서버는 허용된 결과를 저장한다. |
-| `result_ack` | Link | 런처가 재전송 대기만 해제한다. 중복 실행 방지 기록은 유지한다. |
+| `offer` | 서버 | Agent가 현재 연결에서 받은 명령 ID와 동작을 기억한다. |
+| `received` | Agent | 서버가 앱 로그인, 제어 단말, 대상 PC 권한과 기한을 재확인한다. |
+| `start` | 서버 | 허가를 저장한 뒤 전송한다. Agent가 같은 제안의 ID를 로컬 저널에 기록하고 절대 기한과 남은 시간을 확인한다. |
+| `started` | Agent | 서버가 실행 시작 사실을 기록한다. |
+| `finished` | Agent | Agent가 관찰 결과를 저장한 뒤 보낸다. 서버는 허용된 결과만 반영한다. |
+| `result_ack` | 서버 | 저장 완료를 알린다. Agent는 재전송 대기만 해제하고 중복 방지 기록은 유지한다. |
 
 ```jsonl
 {"type":"offer","command_id":"00000000-0000-4000-8000-000000000001","action":"launcher.open"}
@@ -94,35 +133,43 @@ Link-Account-Token: <launcher-access-token>
 {"type":"result_ack","command_id":"00000000-0000-4000-8000-000000000001"}
 ```
 
-시작 기한은 접수 후 30초다. 허가 전 단절은 `failed / disconnected_before_start`, 기한 경과는 `expired / start_deadline_elapsed`다. 허가 후 단절되거나 90초간 결과가 없으면 `unknown / interrupted`가 된다. 재접속하면 `hello` 이후 미확인 결과를 같은 ID로 재전송한다. 실행하지 않았다는 보장이 없으므로 같은 ID를 다시 실행하지 않는다.
+허가 전 나가기·회수 후에 다시 승인되더라도 이전 신청 ID의 `offer`에는 `start`를 보내지 않는다. 이미 허가된 명령의 결과는 계속 기록한다.
 
-## 장비 상태 전달
+v5에서 실행 중인 런처를 종료할 때만 `offer`에 `"action":"launcher.exit","exit_instance":"00000000-0000-4000-8000-000000000011"`이 포함된다. 시작 허가 전 Owner와 단말 자격을 다시 검증하고 대상이 바뀌면 허가하지 않는다. 이미 꺼진 PC에 대한 종료 요청은 `exit_instance` 없이 부재만 확인한다. WPF 수락은 성공 결과가 아니다. Agent는 같은 세션·실행 경로의 파이프 상대 프로세스가 정상 종료한 뒤 관찰 시각을 보낸다.
 
-v3 런처는 접속 직후, 선택이나 상태가 변경될 때, 그리고 같은 상태도 약 10초 간격으로 새로 관찰해 전송한다. 장비 일련번호·모델·IP는 넣지 않는다. 명령 ID나 수신 확인이 없는 독립 메시지다.
+시작 기한은 접수 후 30초다. 허가 전 단절은 `failed / disconnected_before_start`, 기한 경과는 `expired / start_deadline_elapsed`다. 허가 후 단절되거나 90초간 결과가 없으면 `unknown / interrupted`가 된다. 동일 등록으로 재접속하면 `hello` 이후 미확인 결과를 같은 ID로 재전송한다. 실행하지 않았다는 보장이 없으므로 같은 ID를 다시 실행하지 않는다. PC 등록 해제로 끊긴 명령은 새 등록에서 재전송하거나 조회할 수 없다.
 
-```json
-{"type":"monitor_status","state":"reachable","observed_at_ms":1800000001500}
-```
+### 제품 조회와 개인정보
 
-| `monitor.state` | 앱 표시 |
-| --- | --- |
-| `connected` / `disconnected` | 선택한 장비의 연결 / 해제 확인 |
-| `reachable` / `unreachable` | 네트워크 응답 / 무응답. 연결과 샷 준비 여부는 미확인 |
-| `not_configured` / `unknown` | 장비 미선택 / 판정 불가 |
+수정 WPF는 제품 조회 유효기간이 끝난 뒤에도 게임 창과 런처 점유 해제를 관찰한다. 변경은 기존 `launcher_status`의 `control.software_revision`을 통해 앱 목록에 전달한다. 값은 여러 조건이 공유하는 임시 식별자다. 앱은 이 값으로 게임 이름이나 종료 여부를 추측하지 않고 [선택 PC를 다시 조회](../integration/mobile.md#이-pc의-소프트웨어)한다. 구독에 별도 종료 프레임이나 제품 상세를 추가하지 않는다.
 
-서버는 같은 세션의 중복·과거 관찰, 30초 이상 지난 값과 서버보다 5초 넘게 미래인 값을 무시한다. 세션이 종료되거나 관찰 후 30초가 지나면 `monitor` 전체가 `null`이 된다. 수동 새로고침은 `device.status` 명령이다. 이전 명령의 `finished`가 늦게 와도 최신 장비 표시는 `devices[].monitor`만 따른다.
+v6 이상의 `software.status`와 v7의 게임 실행 제안에는 `software` 객체를 넣는다. `revision`은 창 관찰의 `software_revision`이다. `requester_tag`는 명령 UUID의 소문자 표기, 줄바꿈 한 글자(LF), 서버가 인증한 `account:` 접두사와 계정 UID를 순서대로 이어 UTF-8로 인코딩한 SHA-256의 소문자 16진수 값이다. 원본 계정이나 토큰을 앱에서 인자로 받지 않는다. 허가 전에 단말·멤버 권한·판정 조건을 재확인한다. WPF에서도 허가받은 명령과 로컬 런처 오너로 계산한 값이 일치해야 라이선스를 조회한다.
+
+Agent의 `finished.result`는 `kind: "software_checked"`, `observed_at_ms`와 [제품 4행](../integration/mobile.md#이-pc의-소프트웨어)의 `products`를 보낸다. 제품은 GameDay, VIEW, Refine+, AIMY 순서다. 상세는 현재 연결의 메모리에서 접수 후 최대 30초만 유지한다. 계정·장비 등 조건 변경이나 연결 단절 시 폐기한다. 저널과 서버 DB에는 완료와 시각만 남긴다. 재접속 시 같은 ID로 완료를 복구할 때는 `products`를 보내지 않는다. 앱은 명령 단건 조회에서 상세가 빠지면 이전 결과를 지운다.
 
 ## 결과 코드
 
-`finished.result.kind`가 앱의 `outcome`이 된다. 관찰 결과에는 양의 정수 `observed_at_ms`를 포함한다. 관찰 시각이 없는 거절·불명 결과는 런처가 `kind`만 보내고 앱의 관찰 시각은 `null`이다.
+`finished.result.kind`는 앱의 `outcome`에 반영된다. 관찰 결과에는 양의 정수 `observed_at_ms`가 붙는다. 관찰하지 못한 결과는 `kind`만 전송하고 앱의 관찰 시각은 `null`이다. `updated_at_ms`는 서버가 기록한 시각이다.
 
-| 명령 | 관찰 시각이 있는 결과 | 시각이 없는 결과 |
+| 지원 명령 | `succeeded`의 관찰 결과 | 그 외 결과 |
 | --- | --- | --- |
-| `launcher.open` | `window_visible`, 모의 PC의 `simulated_window_visible` | `window_not_visible` |
-| `launcher.minimize`, `launcher.maximize` | 각각 `window_minimized`, `window_maximized` | `window_state_unconfirmed` |
-| `launcher.status` | `window_normal`, `window_minimized`, `window_maximized`, `window_tray` | `window_state_unconfirmed` |
-| `device.status` | `device_connected`, `device_disconnected`, `device_reachable`, `device_unreachable`, `device_not_configured` | `device_status_unknown` |
-| `gameday.status` | `gameday_running`, `gameday_stopped`, `gameday_not_installed` | `gameday_unconfirmed` |
-| `gameday.start` | `gameday_running`, `gameday_not_installed`, `device_unreachable`, `device_not_configured` | `gameday_license_unverified`, `gameday_update_required`, `gameday_start_failed`, `device_status_unknown`, `gameday_unconfirmed` |
+| `launcher.open` | `window_visible` | `failed / window_not_visible`, v5의 `launch_disabled`, `launcher_not_installed` |
+| `launcher.minimize` | `window_minimized` | `unknown / window_state_unconfirmed` |
+| `launcher.maximize` | `window_maximized` | `unknown / window_state_unconfirmed` |
+| `launcher.status` | `window_normal`, `window_minimized`, `window_maximized`, `window_tray`, v5의 `launcher_stopped` | `unknown / window_state_unconfirmed` |
+| `launcher.exit` · v5 Owner | `launcher_exited`, `launcher_already_stopped` | `failed`와 `session_locked`, `simulator_busy`, `update_in_progress`, `occupancy_unknown` 또는 `unknown / launcher_exit_unconfirmed` |
+| `software.status` · v6 | `software_checked` · 본인 단말로 제품별 결과 조회 | 조회 중 조건 변경·단절 시 `unknown / interrupted` 또는 상세 없음 |
+| [게임 실행 4종](../integration/mobile.md#게임-실행-v7-api) · v7 Owner | 제품별 `_running` 또는 `_already_running` | [거절 사유와 미확인 처리](../integration/mobile.md#진행-상태와-결과-복구) |
+| `device.status` | `device_connected`, `device_disconnected`, `device_reachable`, `device_unreachable`, `device_not_configured` | `failed / device_status_unknown` |
 
-조회는 장비 미선택·무응답이나 게임 미설치도 관찰에 성공하면 `succeeded`다. 같은 결과가 게임 시작을 막으면 `failed`다. `window_state_unconfirmed`와 `gameday_unconfirmed`는 `unknown`이다. 런처 공통 거절은 `session_locked`, `simulator_busy`, `occupancy_unknown`으로 기록한다. 기한을 넘겨 시작하지 못하면 `start_deadline_elapsed`, 확실한 실행 결과가 없으면 `interrupted`를 보낸다.
+장비 미선택이나 무응답을 확인한 경우에도 조회 자체는 성공한다. `device_reachable`만으로 실제 센서 연결을 표시하지 않는다. `session_locked`는 잠금 해제 후, `simulator_busy`는 기존 사용이 끝난 뒤 다시 시도한다. v5의 [종료와 다시 열기](../integration/mobile.md#런처-종료와-다시-열기)는 점유 확인 실패와 원격 실행 설정, 설치 파일 문제를 구별한다.
+
+## 게임 실행 v7 프레임
+
+**서울 019 v7** · [네 제품의 명령과 결과](../integration/mobile.md#게임-실행-v7-api)는 등록된 Owner 단말에서 사용한다. 앱은 v7 지원 응답을 확인한 뒤 `?version=7` 구독과 같은 버전의 HTTP를 사용한다. v4~v6에는 새 명령·이력·결과를 보내지 않는다.
+
+Agent 0.19.2는 업그레이드 요청에 `Link-Protocol: 6`과 `Link-Game-Start: 7`을 함께 보낸다. 서버가 `Link-Protocol: 7`로 응답할 때만 v7로 접속한다. 지원 WPF가 실행 중이면 Agent는 창 관찰의 `control`에 `game_start: true`, `instance`, `software_revision`을 보낸다. 앱에는 실행 기능과 인스턴스의 내부 필드를 숨기고 사용 가능한 명령만 전달한다.
+
+실행에는 기존 여섯 프레임을 사용한다. 서버는 같은 단말의 유효한 판정을 한 번 사용하고 `offer`에 명령 ID와 제품별 고정 동작, `software`의 `instance`, `revision` 및 명령별 `requester_tag`를 넣는다. 서버는 `received` 후 권한·단말·세션·기한을 재검사한다. 허가를 저장한 뒤에만 `start`를 보낸다. Agent는 현재 연결의 제안과 두 기한을 확인하고 실행 기록으로 중복을 막는다. 실행 허가의 기한은 조회 결과 만료 시각을 넘지 않는다. WPF가 거절하면 `{"kind":"start_blocked","reason":"license_required"}`처럼 제한된 사유를 반환한다. 앱은 해당 사유를 `outcome`으로 받는다.
+
+`started`는 진행 중이다. `finished`는 예를 들어 `{"type":"finished","command_id":"00000000-0000-4000-8000-000000000014","result":{"kind":"gameday_running","observed_at_ms":1800000008000}}`이다. 앱 구독에는 실행 인자, 계정 대조값, 상세 라이선스가 없다. 단절 시 같은 등록의 미확인 결과만 `result_ack`까지 다시 보낸다. 실행 기록만 있고 결과가 불분명하면 `unknown`으로 남기며 게임을 다시 시작하지 않는다.

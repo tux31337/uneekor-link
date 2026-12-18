@@ -1,6 +1,6 @@
 # 개발 문서 AWS 배포
 
-[인계 현황](../../docs/handoff.md) · [현재 확인 결과와 미결정 사항](../../docs/work/013-aws-docs.md) · [웹 문서 원본](../../docs/api/README.md)
+[인계 현황](../../docs/handoff.md) · [019 v7 게시 결과](../../docs/work/019-launcher-software.md#서울-v7-배포-결과) · [016 재배포 결과](../../docs/work/016-developer-release.md) · [013 최초 구축](../../docs/work/013-aws-docs.md) · [웹 문서 원본](../../docs/api/README.md)
 
 문서만 별도 `https://…cloudfront.net/` 주소에서 제공한다. [사이트 설정](site.yaml)은 `us-east-1`에 전용 비공개 S3와 CloudFront, WAF를 만든다. 서울 Lightsail, 런처, 모바일, 시험 API와 DNS는 변경하지 않는다. 아래 명령은 저장소 루트의 Windows PowerShell에서 실행한다.
 

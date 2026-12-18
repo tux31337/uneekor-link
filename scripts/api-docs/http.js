@@ -22,14 +22,17 @@ if (current) {
     const security = current.op.security ?? spec.security;
     const auth = document.createElement('p');
     auth.className = 'tip';
-    const controller = { previewAccess: '기존 단말', decideAccess: '필수', sendCommand: 'shared-pc와 first-pc 필수' }[current.op.operationId];
+    const controller = security.some(rule => rule.ControllerToken)
+        ? (security.every(rule => rule.ControllerToken) ? '필수'
+            : current.op.operationId === 'command' ? '제품 조회 시 필수' : '기존 단말') : null;
     auth.textContent = security.length === 0 ? '로그인 헤더가 필요 없는 경로입니다.'
+        : security.some(rule => rule.Setup) ? '신규 PC 승인 전  Authorization: LinkSetup <pc_key>  ·  기존 PC  Authorization: Bearer <agent_token>'
         : security.some(rule => rule.Agent) ? 'Authorization: Bearer <agent_token>'
         : 'Authorization: Bearer <access_token>  ·  Client-Id: <client_id>' +
             (controller ? '  ·  ' + controller + '  Link-Controller-Token: <controller_token>' : '');
     document.querySelector('#swagger-ui').before(auth);
     spec.info = { ...spec.info, description: '' };
-} else if (group === 'Pairing' || group === 'Health') {
+} else if (group === 'Health') {
     spec.info = { ...spec.info, description: '' };
 }
 

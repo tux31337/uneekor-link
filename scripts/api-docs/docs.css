@@ -46,6 +46,11 @@ main { width: 100%; min-width: 0; padding: 44px clamp(28px, 4.5vw, 80px) 100px; 
 article { flex: 1 }
 main aside { flex: 0 0 158px; position: sticky; top: calc(var(--bar) + 40px); font-size: .9rem; padding-left: 16px; border-left: 1px solid var(--line) }
 main aside a { display: block; margin: 8px 0; color: var(--muted); text-decoration: none; line-height: 1.5 }
+main aside { max-height: calc(100dvh - var(--bar) - 75px); overflow: auto }
+.home article { margin: 0 }
+.home article > h2:first-child { margin-top: 2rem }
+.flows > h2 { padding-top: .5rem }
+.flows > pre:not(.microlight) { padding: 44px 20px 20px }
 .home aside { display: none }
 main a { color: var(--accent); text-underline-offset: 4px }
 main a:hover { text-decoration: underline }
@@ -99,10 +104,10 @@ p { margin: .7rem 0 1.1rem; color: #31445a }
 .walk { display: grid; grid-template-columns: 1fr 1.13fr; gap: 26px; margin: 22px 0 }
 .walk ol { display: grid; padding: 0; list-style: none }
 .walk li + li { border-top: 1px solid var(--line) }
-.walk a { display: flex; height: 100%; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; padding: 10px 4px }
+.walk a { display: grid; grid-template-columns: auto minmax(0, 1fr); height: 100%; align-items: center; column-gap: 12px; color: var(--ink); text-decoration: none; padding: 8px 4px }
 .walk a:hover { color: var(--accent); background: #f5faf9 }
 .role { border-radius: 4px; font-weight: 700; font-size: .77rem; text-align: center; width: 42px; background: #ecf1f6; color: var(--muted); flex: none }
-.walk a code { color: var(--accent); margin-left: auto; font-size: .85rem }
+.walk a code { grid-column: 2; color: var(--accent); font-size: .85rem; overflow-wrap: anywhere }
 .example, main pre:not(.microlight) { background: #14243b; color: #e5ecff; border-radius: 12px; min-width: 0; position: relative }
 .caption { padding: 13px 20px; border-bottom: 1px solid #34445c; color: #71e7d3; font: .9rem var(--mono) }
 main pre:not(.microlight) { padding: 20px; margin: 16px 0; font: 1rem/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all }
@@ -135,7 +140,6 @@ article td code { word-break: break-all }
 @media (max-width: 1220px) {
     main aside { display: none }
     .walk { grid-template-columns: 1fr 1fr; gap: 18px }
-    .walk a code { display: none }
 }
 @media (max-width: 1030px) {
     nav { display: none; position: fixed; z-index: 18; max-width: 95vw; box-shadow: 12px 14px 24px #182b4820 }
@@ -152,7 +156,6 @@ article td code { word-break: break-all }
     .paths, .walk { grid-template-columns: minmax(0, 1fr); gap: 12px }
     .paths a { padding: 14px }
     .paths span { font-size: .85rem }
-    .walk a code { display: inline }
     .section-title h2, h2 { font-size: 1.25rem }
     .section-title { align-items: center }
     article td, article th { padding: 10px }

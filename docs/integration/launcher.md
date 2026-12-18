@@ -1,100 +1,113 @@
-# launcher-web과 launcher-native 연동 가이드
+# Windows 연동
 
-[연동 범위와 공동 검수표](README.md) · [첫 등록 API](../work/008-device-registration.md#첫-등록-시험-api) · [공유 메시지 타입](../../crates/protocol/src/lib.rs)
+Windows x64용 **UneekorLinkAgent.exe 0.19.2**에는 .NET 8 데스크톱 런타임과 서울 개발 서버 주소 `https://54.180.163.150/shared/`가 들어 있다. 신규 PC와 기존 등록 PC를 모두 지원한다. [버전별 지원 범위](README.md#개발-환경-준비)를 먼저 확인한다.
 
-이 문서에서 **launcher-web**은 `uneekor-launcher-web`, **launcher-native**는 Windows 프로젝트 `uneekor-launcher`다. [런처 설정 시험](../../README.md#런처-설정에서-첫-pc-등록)에는 두 저장소의 변경분이 모두 필요하다. [C# 콘솔 예제](../../examples/launcher/LinkClient.cs)는 v1 통신 참고용이다.
-
-## PC 공유 개발 기준
-
-`shared-pc`에서는 Windows 사용자별 Agent가 서버를 담당한다. 런처는 같은 사용자 세션의 전용 Named Pipe로 연결한다. Agent의 PC 자격과 런처 로그인 토큰을 서로 전달하지 않는다. 설정의 현재 화면과 앱의 제어 권한을 구분한다.
-
-| 런처 설정 상태 | 화면과 동작 |
+| PC 구성 | 가능한 동작 |
 | --- | --- |
-| 확인 중·오류 | Agent 응답을 기다리거나 재시도한다. 조회 실패로 첫 등록 화면을 열지 않는다. |
-| 미등록 | PC 이름과 최초 등록자가 Owner가 된다는 안내, 등록 QR 만들기 |
-| Owner 신청 중 | 신청자의 마스킹된 식별 정보를 확인하고 PC에서 수락 또는 취소 |
-| 등록됨 | PC 이름, 연결 상태, 마스킹된 Owner를 먼저 보여 준다. 등록 QR을 만들면 옆에 같은 Owner와 승인 안내를 유지한다. |
-| QR 대기 | 생성한 화면에서만 이미지와 남은 시간을 표시한다. 화면 이탈·계정 변경·취소·만료 시 제거한다. |
+| 기존 Link 연동 WPF와 Agent 교체 | 기존 등록 유지, 해제 후 새 QR 재등록, 기본 창·장비 제어 5종. 실행 중인 구형 WPF에 종료·제품 조회 기능은 추가되지 않는다. |
+| 종료 지원 WPF와 v5 이상 | 현재 런처 인스턴스 확인과 정상 종료가 가능하다. |
+| 조회 지원 WPF와 v6 이상 | 제품별 사용권과 실행 조건을 확인한다. |
+| 원격 실행 지원 WPF와 Agent 0.19.2 · v7 | 등록된 Owner 단말에서 [게임 실행 4종](mobile.md#게임-실행-v7-api)을 요청한다. 이전 WPF를 쓰는 PC는 런처도 갱신한다. |
 
-- 런처의 **Settings → Uneekor Link**에서만 QR을 발급·표시한다. 별도 트레이 창과 Agent 자체 UI를 제공하지 않는다. WebView에서는 현재 화면과 출처를 확인한다.
-- 이미 등록된 PC의 신청은 Owner 앱에서 처리한다. 런처에서 현재 사용자가 Member에 대한 승인 버튼을 볼 수 없어야 한다.
-- PC 이름, 창·장비 상태, 관찰 시각만 필요한 범위로 공유한다. Agent 연결은 런처의 로그인·로그아웃 수명과 분리한다. 서버와 WPF의 직접 연결은 동시에 열지 않는다.
-- 열기·최소화·최대화는 실제 창 관찰 및 잠금·점유 검사를 유지한다. Agent가 실행 파일을 시작해도 창 표시 확인 전에는 성공으로 기록하지 않는다.
+## 런처 정상 종료
 
-웹은 종전 `advanced / linkSettings`와 화면별 `viewId`를 사용한다. `shared: true`일 때 `ownerHint`는 현재 PC의 Link Owner다. `registered`에서 `create`에 기존 PC 이름을 보낸 뒤 `pending`에서 표시한다. 첫 등록의 `claim`에서는 QR을 지우고 `applicantHint`와 **Owner로 등록** 버튼을 표시한다. 확인은 `confirm`, 취소는 `cancel`이다. `ownerUid`는 WebView 화면을 연 로그인 세션 확인용이다. 서버의 Owner를 지정하는 입력으로 사용하지 않는다.
+[Owner가 종료를 확인](mobile.md#런처-종료와-다시-열기)하면 Agent 0.19.0부터 같은 Windows 세션과 설정 경로의 런처만 대상으로 삼는다. WPF는 게임 준비·실행, Live Range 연결, 설치·업데이트, Windows 잠금이나 점유 확인 실패 시 종료를 거절한다. 트레이 숨김은 실행 중이다. 실제 종료를 확인해도 Agent와 PC 등록은 유지된다.
 
-## 배포된 Windows 시험 빌드
+실행 파일이 없어도 기존 Agent는 온라인 상태로 경로 문제를 알린다. PC에서 경로를 수정하고 원격 시작이 필요하면 [설치 설정](#최초-설정과-실행)을 확인한다. 원격 시작을 허용하지 않아도 이미 실행 중인 창은 복원할 수 있다.
 
-이하의 트레이 QR, 런처 직접 연결과 로그인 일치 조건은 기존 `first-pc` 경로에만 해당한다.
+## 제품 조회
 
-[실행 안내](pilot.md)에 따라 개발 서버와 일반 Debug F5 또는 프론트 개발자용 ZIP을 실행한다. 서울 시험은 원점 지문과 Windows 인증서 검증을 사용한다. PC 전용 시험 세션을 최초 오너에 연결하며, Link 요청에는 별도 시험 자격만 보낸다. WSS와 HTTPS 모두 `/pilot`을 사용한다. 아래 로컬 CA 시험은 별도 모드다.
+Agent 0.19.1 이상과 조회를 지원하는 WPF에서 [이 PC의 소프트웨어](mobile.md#이-pc의-소프트웨어)를 확인한다. 런처 오너와 요청 계정이 일치할 때만 현재 PC와 선택한 장비의 사용권을 한 번 조회한다. 앱의 Owner와 Member 모두 같은 기준이다. 다른 계정으로 전환하거나 선택 장비·설치·타석 상태가 바뀌면 기존 결과가 사라지는지 확인한다.
 
-버전 4는 창 열기·최소화·최대화, `launcher.status`와 `device.status`를 제공한다. 창은 실제 WPF와 Windows 상태를 대조한다. 장비 자동 조회와 별도로 창 상태를 1초 간격으로 확인해 변경 시와 10초마다 전달한다. GameDay 명령은 비활성화했다.
+GameDay, VIEW, Refine+, AIMY의 사용권과 실행 조건을 각각 대조한다. 통합 설치에서 Refine만 이용할 수 있다면 Refine+ 실행 가능으로 표시하지 않는다. Windows 잠금, 장비나 보정 상태 미확인, 필수 업데이트도 실행을 막는다. 조회 도중 트레이·창 상태와 센서 연결, 진행 중인 샷 수신이 유지돼야 한다.
+
+v7용 WPF는 PC에서 스캔한 활성 장비와 오너의 등록 목록을 대조한다. **Licensed**가 표시돼도 장비 확인이 필요할 수 있다. 대기 중 같은 장비임을 계속 확인할 수 없으면 스캔 결과는 60초 후 만료된다. YT와 EYE XO Pro Max는 인증된 연결과 보정 완료가 모두 필요하다. 이전 v6 전달 ZIP에는 이 수정이 없다.
+
+[PC 탭 갱신 수정본](../work/019-launcher-software.md#pc-탭-실행-결과와-장비-상태)에서는 같은 장비의 센서 표본이 3초보다 오래되면 연결과 해제 모두 다시 확인한다. 고정 IP 장비는 선택한 타석만 재시도한다. 만료·단절 후에는 같은 오너와 활성 장비에서 새 센서 식별 정보와 타석의 어댑터·물리 주소를 대조한다. EYE MINI는 일련번호 방송을 대조한다. 네트워크 응답만으로 실행을 허용하지 않는다. 계정·장비 교체나 확인 불가 상태에서는 PC 런처에서 장비를 새로고침한 뒤 휴대폰에서 다시 조회한다.
+
+게임을 PC에서 닫으면 기존 창 관찰 경로에서 제품 판정 버전이 바뀐다. 게임 창이 먼저 사라지고 런처의 점유가 나중에 풀리면 두 변화가 따로 전달될 수 있다. [모바일 자동 갱신](mobile.md#이-pc의-소프트웨어)은 이 신호로 제품을 다시 조회한다. 기존 앱에서는 직접 새로고침한다.
+
+## 제품 시작 검증
+
+기존 런처에서 해당 제품을 단독으로 시작할 수 있는지 먼저 확인한다. PC에서 로그인한 계정과 요청 계정, 선택 장비, 인증·설치·업데이트, 잠금·점유를 시작 직전에 다시 검사한다. 런처가 꺼지면 먼저 Show로 열고 다시 조회한다.
+
+같은 Windows 세션과 설치 폴더의 프로세스가 만든 주 창을 대조한다. GameDay는 G3_Main 또는 Gameday_G, VIEW는 VIEW, Refine+는 REFINE+, AIMY는 AIMY 창을 확인한다. 동반 실행된 SubVIEW와 Refine 전용 모드는 제외한다. 확인 도중에는 수동 시작·업데이트와 원격 종료를 막는다. 결과가 미확인이면 기존 명령을 확인하고 PC에서 상태를 대조한다.
+
+화면 전환을 지원하는 WPF에서는 Link가 새로 시작한 제품의 주 창을 확인하면 로그인된 런처 웹에 기존 `commercialNotification`을 보낸다. 웹은 `turnOn`과 `ok`를 받아 해당 제품의 실행 중 화면으로 이동하고, 종료 시 `softwareStatusNotification`의 `exit`를 받아 홈으로 돌아간다. 이미 실행 중인 제품을 확인하거나 실행이 거절된 경우에는 시작 알림을 보내지 않는다. 트레이와 최소화 상태는 실행 시 그대로 유지한다.
+
+## 실행 전 준비
+
+1. **설정 → Uneekor Link**를 지원하는 Windows 런처와 웹 UI를 준비한다. 일반 Debug ZIP을 사용하는 PC에는 런처용 .NET 8 Desktop Runtime x64, 보조 프로그램용 .NET 8 Runtime x86, WebView2와 런처가 시작할 때 검사하는 장비 라이브러리가 필요하다. Agent에 포함된 런타임은 Agent 전용이다.
+2. 일반 Debug에서 웹을 개발 모드로 사용할 때는 같은 PC에서 Link 화면이 포함된 웹 개발 서버를 먼저 실행한다. `http://localhost:3004/settings/link/`가 열리는지 확인하고 런처를 사용하는 동안 서버를 켜 둔다. PC 등록과 승인은 런처 안에서 진행한다.
+3. 실제 사용할 Windows 사용자로 설치한다. 기존 설치라면 같은 사용자로 실행한다.
+
+## 최초 설정과 실행
+
+1. 배포받은 파일을 실행한다. **기존 설정, 실행 중인 런처, Windows 등록 정보, 기본 설치 위치**에서 찾은 폴더가 버전과 함께 표시된다. 목록에 없으면 **다른 폴더 선택**에서 `UneekorLauncher.exe`가 있는 폴더를 고른다. 지원 여부가 미확인이면 런처의 Link 메뉴를 확인한다.
+2. 사용할 폴더를 확인하고 **설치**를 누른다. 종료된 런처를 원격으로 시작해야 한다면 **런처가 종료된 경우 원격 열기로 실행 허용**을 선택한다. 기본값은 꺼짐이다.
+3. 설치 후 Agent가 바로 실행된다. Windows에 다시 로그인하면 `%LOCALAPPDATA%\Uneekor\LinkAgent\app\UneekorLinkAgent.exe`를 실행한다. Windows 자동 시작은 설정하지 않는다.
+4. 선택한 폴더의 런처를 열고 로그인한다. 이미 실행 중이면 트레이에서도 종료한 뒤 다시 연다. 게스트 모드나 소프트웨어 실행 중에는 Link 메뉴가 숨겨진다. **설정 → Uneekor Link**에서 PC 이름을 확인하고 **QR 코드 만들기**를 누른다. 휴대폰에서 첫 Owner를 신청하고 런처에서 신청자를 대조한 뒤 승인한다.
+
+설치 프로그램은 사용자에게 인증값을 묻지 않는다. `%LOCALAPPDATA%\Uneekor\LinkAgent`에 경로와 서버 설정을 담은 `agent.json`과 Windows 사용자 및 서버에 묶인 암호화 키 `pc.pending.dpapi`가 생성된다. 서버에서 첫 승인을 확인하면 같은 키가 `pc.dpapi`로 전환된다. 설정과 인증 파일은 다른 PC로 복사하지 않는다.
+
+## 재설치 및 폴더 변경
+
+- 배포받은 설치 파일을 다시 실행하거나 설치된 실행 파일을 `--setup`으로 연다. 사용할 런처를 고르고 **다시 설치**를 누른다. 기존 인증과 Owner·Member 권한은 유지된다. 이미 등록한 PC는 QR을 다시 스캔하지 않는다.
+- Agent는 설정을 저장할 때 같은 프로필만 재시작한다. 이전 버전이 실행 중이라 재시작할 수 없으면 해당 Agent를 종료하고 다시 시도한다. 다른 서버의 설정을 발견하면 사용자가 전환에 동의한 경우에만 기존 파일을 `previous-*` 폴더에 보관하고 서울용 설치를 준비한다. 다른 서버의 권한은 이전되지 않는다.
+- 기존 인증이 없거나 복호화할 수 없으면 재발급하지 않는다. 기존 파일을 보존하고 원래 사용자와 서버를 확인한다. 서버 연결이 끊기면 설치 상태를 유지하고 연결을 다시 시도한다.
+
+## 등록 해제 후 재등록
+
+**018 2차** · [Owner가 휴대폰에서 PC 등록을 해제](mobile.md#owner의-pc-등록-해제)하기 전에 Agent 0.18.0 이상과 해제 지원 서버를 준비한다. 런처 로그인 계정은 PC 등록을 해제할 수 없다.
+
+1. 기존 QR과 명령 연결이 종료된다. 오프라인 PC는 다시 연결한 뒤 상태를 확인한다. 서버가 정상 응답으로 미등록을 확인하면 설정 화면에 PC 이름과 등록 버튼이 다시 나타난다. 인증·통신 오류가 나면 설치 자격을 유지하고 연결을 점검한다.
+2. 기존 Windows 설치에서 새 QR을 만든다. 새 Owner가 사용할 휴대폰으로 신청하고 런처에서 신청자를 대조한 뒤 승인한다. 설치 파일이나 키를 지울 필요가 없다.
+3. 같은 이름을 써도 새 PC ID가 발급된다. 기존 구성원은 새로 신청한다. [명령 소켓](../api/websocket.md#agent-접속)은 새 ID의 실행 기록만 사용한다. 일반 재설치는 현재 PC ID와 권한을 유지한다.
+
+## 연결 점검
+
+설정한 EXE가 있는 폴더에서 아래 PowerShell을 실행한다. 실행 중에도 사용할 수 있는 읽기 전용 진단이다. 명령 연결을 추가하거나 설치 자격을 발급하지 않는다.
+
+```powershell
+$check = Start-Process -FilePath .\UneekorLinkAgent.exe -ArgumentList '--check' -WindowStyle Hidden -PassThru -Wait
+$check.ExitCode
+```
+
+| 종료 코드 | 확인할 항목 |
+| --- | --- |
+| 0 | 서버에서 인증된 PC 상태를 받았다. 실제 등록과 온라인 여부는 런처와 앱에서 확인한다. |
+| 1 | 설정 파일을 읽을 수 없거나 자격 복호화, TLS, 서버 응답에 문제가 있다. 최초 설정 여부와 같은 Windows 사용자인지 확인한다. |
+| 2 | EXE 위치·이름, 런처 경로, 서울 주소 또는 인자를 확인한다. |
+| 3 | 설치 자격이 없다. 기존 설치는 원본 보존 후 관리자에게 복구를 요청한다. |
+
+- 설정 창을 다시 열려면 배포받은 설치 파일을 실행한다. 비활성화한 프로필은 다시 설치할 때 같은 인증으로 활성화된다.
+- 설정이 끝난 뒤 작업 관리자에서 Agent 한 개를 확인한다. 같은 설정으로 두 번째 실행은 차단된다. 서버가 `device_id`를 반환하기 전에는 PC 상태만 조회하며 명령용 WSS는 열지 않는다.
+- 런처를 종료해도 등록된 Agent는 온라인일 수 있다. 원격 시작은 허용한 경로에서만 실행한다. Windows 잠금, 다른 프로그램의 타석 사용, 점유 확인 실패 시 [결과 코드](../api/websocket.md#결과-코드)를 확인한다.
 
 ## 설정 화면과 네이티브 연동
 
-| 담당 | 동작 |
+PC의 등록 QR 발급과 첫 Owner 승인은 런처 화면에서 진행한다. Agent가 PC 설치 자격으로 서버와 통신한다. 휴대폰에서 [QR을 스캔하고 PC 이름을 확인해 신청](mobile.md#qr-미리보기와-신청)한다. 그다음 런처에 표시된 신청자가 맞는지 확인하고 승인한다.
+
+| 상태 | 화면과 처리 |
 | --- | --- |
-| launcher-web | `/settings/link/`에서 PC 이름을 입력받고 QR 이미지, 남은 시간, 등록 및 연결 상태를 표시한다. `src/queries/settings/native/link-settings.ts`에서 WebView2 브리지를 호출한다. |
-| launcher-native | `ViewModels/MainWebViewModel.cs`에서 런처 웹 출처와 현재 오너를 확인한다. `Link/FirstPcSession.cs`가 웹과 트레이의 발급 요청을 한 번에 하나씩 처리한다. Link 서버 통신과 기기 자격 저장을 담당한다. |
+| `checking`, 오류 | 상태를 다시 확인한다. 정상 응답에서 `device_id`가 `null`일 때만 미등록으로 판정한다. |
+| `ready`, `preparing` | PC 이름과 첫 Owner 안내를 보여 주고 `create`로 발급을 요청한다. |
+| `pending`, `busy` | 발급한 화면에서만 QR 이미지와 남은 시간을 표시한다. 다른 화면은 대기한다. 취소·이탈·계정 변경 시 `cancel`로 폐기한다. |
+| `claim` | QR을 지운다. `applicantHint`와 PC 이름을 대조하고 본인이 맞을 때 **Owner로 등록**으로 `confirm`을 보낸다. |
+| `registered` | PC 이름, 마스킹된 `ownerHint`, Agent 연결 상태를 표시한다. 새 QR은 기존 PC 이름으로 발급한다. Member 신청은 Owner 앱에서 결정한다. |
 
-오너 설정에서 `getLauncherInfo`의 `linkSettingsEnabled`가 참이면 기기 다음에 **Uneekor Link**를 표시한다. 개발 서버는 미지원 환경에서도 메뉴와 안내를 보여 준다. 게스트 및 소프트웨어 실행 중에는 숨긴다.
-
-웹은 `advanced / linkSettings`에 `ownerUid`, 화면마다 새로 만든 `viewId`, `operation`을 보낸다. 로그인 토큰, PC 자격, 등록 문자열을 이 메시지에 넣지 않는다.
-
-1. `create`에 `name`을 함께 보낸다. 성공은 발급 요청 접수를 의미한다. 네이티브가 Link 서버에서 받은 문자열로 PNG를 만든다.
-2. `status`는 네이티브의 메모리를 조회한다. 준비 및 승인 대기 중에는 1초마다 조회한다. `pending`인 동안 발급한 화면에만 `qrPng`(Base64)와 `expiresAtMs`를 보낸다. 다른 화면에는 `busy`를 반환한다. QR 이미지는 로그·스크린샷에 남기지 않는다.
-3. 휴대폰이 Link 서버에 직접 미리보기와 확정을 요청한다. 네이티브는 3초마다 서버에 등록 여부를 확인한다. 웹은 `registered`일 때 QR을 지우고 PC 이름과 `online`을 표시한다. 등록 후 웹의 연결 상태 조회 간격은 5초다.
-4. 웹에서 취소하거나 화면을 나가면 `cancel`을 보낸다. 다른 화면에서 발급한 QR이나 이미 확정된 등록에는 영향을 주지 않는다. 기존 트레이 메뉴와 `openLinkSettings`는 별도 등록 창을 열 때 사용한다.
-
-## WPF 통합 순서
-
-경로는 `uneekor-launcher/UneekorLauncher/` 기준이다. 아래 표는 시험 구현을 제품에 반영할 때 확인할 항목이다.
-
-| 순서와 코드 | 런처에서 보장할 동작 |
-| --- | --- |
-| 1. `ViewModels/MainWebViewModel.cs`, `Network/WebApiNew.cs`, `Link/LinkSession.cs` | 오너 로그인 성공 후 연결을 하나만 시작한다. 토큰 갱신과 오너 전환 시 앞선 세션을 정리한다. 트레이에서는 연결을 유지한다. `ViewModels/MainViewModel.cs`와 `App.xaml.cs`에서 로그아웃·종료 시 예약한 UI 처리, 재접속과 장비 관찰을 중단한다. |
-| 2. `Link/FirstPc.cs`, `Link/FirstPcSession.cs`, `Link/FirstPcWindow.cs` | 저장 자격으로 등록을 먼저 조회한다. 미등록 사용자가 발급을 선택하면 `POST /v1/first-pc`로 QR과 `agent_token`을 받는다. PC 자격을 Windows 사용자 DPAPI로 서버·오너별로 보관한 뒤 QR만 표시한다. |
-| 3. `Link/LinkClient.cs` | `/v1/first-pc/status`에서 PC ID를 확인한 뒤 런처가 `WSS /v1/agent`로 접속한다. 업그레이드 시 `Authorization: Bearer <agent_token>`, `Client-Id`, `Link-Account-Token`에 각각 PC 자격, 런처 클라이언트 ID, 오너 로그인 토큰을 사용한다. |
-| 4. `Link/Journal.cs`, `Views/MainWindow.Link.cs` | 현재 세션에서 허가받은 ID에 한해 창을 조작한다. UI 처리 후 실제 창 상태를 관찰하고 결과를 보관한다. |
-| 5. `Link/MonitorSource.cs`, `Views/MainWindow.Link.cs` | 지원 빌드에서 선택 장비의 상태와 관찰 시각을 보낸다. 모델별 신호가 실제 연결·해제를 뜻하는지 실기로 확인한다. |
-
-등록 QR은 5분간 유효하다. 창 닫기·오너 변경 시 발급한 로그인으로 `/v1/first-pc/cancel`을 시도한다. 취소 요청이 실패하면 만료 전까지 유효할 수 있다. 닫는 사이 확정됐을 수 있어 보관한 자격으로 다시 조회한다. 인증 오류가 발생하면 재접속을 멈추고 재로그인을 안내한다. 첫 등록 모드에서는 저장 자격을 유지한다.
+런처 로그인 계정과 Link Owner는 별개다. 런처의 로그인 계정이 바뀌어도 PC의 소유권은 유지된다.
 
 ## 창 제어와 결과
 
-1. [명령 프레임 순서](../api/websocket.md#명령-한-건의-왕복)를 따른다. `offer`에는 `received`로 응답하고 동일한 `command_id`의 `start`를 기다린다. 실행 전에 ID를 저널에 기록한다. UI 조작 직전에 취소 여부, 오너, `start_by_ms`와 `remaining_ms`를 다시 확인한다.
-2. Windows 잠금은 `session_locked`다. 창을 바꿔야 할 때 Live Range 등 사용 중이면 `simulator_busy`, 점유를 알 수 없으면 `occupancy_unknown`으로 조작을 막는다. 이미 목표 상태면 포커스를 옮기지 않는다.
-3. `launcher.open`은 실제 창이 노출되고 최소화가 해제돼야 `window_visible`이다. 최소화와 최대화는 프로세스를 유지하고 각각 `window_minimized`, `window_maximized`를 관찰한다. [동작별 허용 결과](../work/010-launcher-controls.md#명령과-결과)를 확인한다.
-4. 결과를 저장한 뒤 `finished`를 보낸다. `result_ack` 전 단절되면 재접속 후 저장한 결과만 재전송한다. 같은 ID는 다시 실행하지 않는다.
-
-예를 들어 아래 프레임을 받으면 Link는 앱에 같은 ID의 `succeeded / window_visible`과 PC 관찰 시각을 전달한다. 시각은 Unix 밀리초다.
+Agent는 [시작 허가](../api/websocket.md#명령-한-건의-왕복)를 받은 뒤 명령 ID를 로컬 저널에 기록한다. 런처의 실제 창 상태를 관찰한 후 결과를 저장한다. 새 프로세스를 시작했다는 사실만으로 성공 처리하지 않는다.
 
 ```json
 {"type":"finished","command_id":"00000000-0000-4000-8000-000000000001","result":{"kind":"window_visible","observed_at_ms":1800000001000}}
 ```
 
-## 장비 상태 확장
-
-현재 개발 코드에서 `hello`의 `mode`는 `launcher`다. v1은 열기, v2는 창 제어·장비 수동 조회·GameDay 명령, v3는 v2에 장비 상태 자동 전달을 추가한다. 로컬 Debug에서 `UNEEKOR_LINK_CONTROLS=1`이고 `MonitorSource`를 제공하면 v3로 접속한다. 지원하지 않는 서버에 v3를 보내면 연결이 종료된다.
+다음 장비 관찰은 위 명령과 독립적이다. `reachable`은 네트워크 응답까지만 확인한 상태다.
 
 ```json
 {"type":"monitor_status","state":"reachable","observed_at_ms":1800000001500}
 ```
-
-접속 직후와 변경 시 상태를 보내고 같은 상태도 주기적으로 갱신한다. 서버는 관찰 후 30초가 지나거나 세션이 끝나면 해당 값을 비운다. `monitor_status`는 명령 결과나 하트비트를 대신하지 않는다. 수동 `device.status`도 같은 관찰 경로를 사용하며 명령 ID에 대한 결과는 따로 보낸다.
-
-| 시험 코드의 근거 | 런처 개발자가 확인할 질문 |
-| --- | --- |
-| EYE XO PRO MAX·YT의 `WebViewModule/Module/AppInterfaceClient.cs` | 오너·모델·선택 장비가 일치하는 연결 완료와 해제 신호를 구분할 수 있는가? |
-| `Interface/ThirdPartyConnector/CreatorLaunchMonitor.cs`의 기존 센서 관찰 | 선택 모델과 식별자가 일치하고 연결 관찰이 최신인가? 장비를 교체하거나 센서가 중단됐을 때 옛 값이 사라지는가? |
-| EYE MINI 브로드캐스트, 기타 모델의 좌우 타석 응답 | 실제 연결을 확인할 근거가 부족할 때 `reachable / unreachable` 또는 `unknown`으로 남기는가? |
-
-선택 장비의 일련번호와 IP는 PC 안에서만 다룬다. 조회 때문에 장비 선택·연결이나 네트워크 설정을 바꾸지 않는다. [앱 표시 기준](mobile.md#화면-개발용-예시)에 맞춰 장비 응답, 연결, 게임 실행 가능 여부를 구분한다.
-
-## 시험 빌드와 인계
-
-1. [빌드 주의사항](../work/006-wpf-integration.md#새-대화에서-시작할-곳)을 먼저 확인한다. 기존 런처 빌드 이벤트가 출력 폴더와 실행 프로세스에 영향을 줄 수 있다. [WPF 자동 시험](../../README.md#wpf-첫-등록-자동-시험)은 WPF의 Link 소스와 모의 콜백을 사용한다.
-2. [실계정 로컬 시험](../../README.md#wpf-실계정-첫-등록-시험)에서 TypeScript 시험 클라이언트가 런처 설정의 등록 QR을 읽는다. 트레이 등록 창이 열려 있으면 해당 창만 검사한다. 현재 첫 등록은 Debug에서만 동작한다. 로컬 HTTPS 주소와 전용 CA는 시험 프로세스에만 설정한다.
-3. 프론트는 같은 PC의 `uneekor-launcher-web`에서 `pnpm dev`로 실행한다. `http://localhost:3004`가 준비되면 Debug 런처를 열고 오너로 로그인해 Settings → Uneekor Link로 이동한다. [외부 시험](../work/011-internal-handoff.md#런처-빌드와-모바일-연동-전-인계)에서는 런처와 앱이 공인 인증서를 검증하고 고정 HTTPS 주소로 Link API에 접속해야 한다. 개발 서버는 PC에서만 사용한다.
-4. Link 담당자는 **시험 빌드·지원 버전·설정 진입 방법·검증한 장비 모델·미검증 항목**을 공유한다. 모바일 담당자와 [공동 검수표](README.md#공동-검수표)를 대조한다. 잠금·Live Range 실기와 실제 GameDay 실행은 별도로 기록한다.

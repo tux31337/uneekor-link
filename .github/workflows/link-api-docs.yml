@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/link-api-docs.yml'
       - 'deploy/docs/**'
+      - 'deploy/shared/routes.caddy'
       - 'docs/api/**'
       - 'docs/integration/**'
       - 'scripts/api-docs/**'
@@ -12,6 +13,9 @@ on:
       - 'crates/server/src/**'
       - 'crates/protocol/src/**'
       - 'packages/mobile-client/src/**'
+      - 'packages/mobile-client/package.json'
+      - 'windows/Agent/SeoulSetup.cs'
+      - 'windows/Agent/UneekorLinkAgent.csproj'
   workflow_dispatch:
 
 permissions:
