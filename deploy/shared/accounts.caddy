@@ -1,0 +1,30 @@
+(shared_login) {
+    @{args[0]} {
+        header Access-Token {args[1]}
+        header Client-Id {args[2]}
+    }
+    handle @{args[0]} {
+        header Content-Type application/json
+        respond `{"result":"ok","data":{"account_uid":"shared-{args[0]}","client_id":"{args[2]}","email":"{args[0]}@example.com"}}`
+    }
+}
+
+https://localhost:9445 {
+    bind 127.0.0.1
+    tls internal
+    @sharedCheck {
+        method POST
+        path /accounts/info
+        header Api-Key {$SHARED_KEY}
+    }
+    handle @sharedCheck {
+        import shared_login owner {$SHARED_OWNER_TOKEN} {$SHARED_OWNER_ID}
+        import shared_login member {$SHARED_MEMBER_TOKEN} {$SHARED_MEMBER_ID}
+        import shared_login one {$SHARED_ONE_TOKEN} {$SHARED_ONE_ID}
+        import shared_login two {$SHARED_TWO_TOKEN} {$SHARED_TWO_ID}
+        import shared_login three {$SHARED_THREE_TOKEN} {$SHARED_THREE_ID}
+        import shared_login phone {$SHARED_PHONE_TOKEN} {$SHARED_PHONE_ID}
+        respond 401
+    }
+    respond 401
+}
