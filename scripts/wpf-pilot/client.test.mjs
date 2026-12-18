@@ -38,10 +38,11 @@ test('pilot REST and WSS share the prefix and session, normal clients keep the r
         assert.equal(request.redirect, 'error');
         assert.equal(request.headers.Authorization, 'Bearer ' + token);
         assert.equal(request.headers['Client-Id'], prefix ? session.pilot_client_id : undefined);
+        assert.equal(request.headers['Link-Protocol'], prefix ? undefined : '6');
         const stop = client.subscribe(() => {});
         try {
             await new Promise(resolve => setImmediate(resolve));
-            assert.equal(socket.url, 'wss://link.example.invalid' + prefix + '/v1/app/events');
+            assert.equal(socket.url, 'wss://link.example.invalid' + prefix + '/v1/app/events' + (prefix ? '' : '?version=6'));
             socket.onopen();
             assert.equal(socket.frame.type, 'subscribe');
             assert.equal(socket.frame.access_token, token);

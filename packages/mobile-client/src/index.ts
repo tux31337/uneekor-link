@@ -1,11 +1,16 @@
+export type StartAction = `${Product}.start`;
 export type Action = 'launcher.open' | 'launcher.minimize' | 'launcher.maximize' | 'launcher.status' | 'device.status'
-    | 'gameday.status' | 'gameday.start';
+    | 'launcher.exit' | 'software.status' | 'gameday.status' | StartAction;
 export type CommandState = 'accepted' | 'delivered' | 'running' | 'succeeded' | 'failed' | 'expired' | 'unknown';
 export type Outcome = 'simulated_window_visible' | 'window_visible' | 'session_locked' | 'simulator_busy'
     | 'window_normal' | 'window_tray' | 'window_minimized' | 'window_maximized' | 'window_state_unconfirmed'
+    | 'launcher_exited' | 'launcher_stopped' | 'launcher_already_stopped' | 'launcher_exit_unconfirmed'
+    | 'launch_disabled' | 'launcher_not_installed' | 'update_in_progress' | 'software_checked'
     | 'device_connected' | 'device_disconnected'
     | 'device_reachable' | 'device_unreachable' | 'device_not_configured' | 'device_status_unknown'
-    | 'gameday_running' | 'gameday_stopped' | 'gameday_not_installed' | 'gameday_license_unverified'
+    | `${Product}_running` | `${Product}_already_running` | SoftwareReason
+    | 'conditions_changed' | 'start_failed' | 'start_unconfirmed'
+    | 'gameday_stopped' | 'gameday_not_installed' | 'gameday_license_unverified'
     | 'gameday_update_required' | 'gameday_start_failed' | 'gameday_unconfirmed'
     | 'occupancy_unknown' | 'window_not_visible' | 'start_deadline_elapsed' | 'disconnected_before_start' | 'interrupted';
 
@@ -17,10 +22,11 @@ export interface MonitorStatus {
     observed_at_ms: number;
 }
 
-const launcherStates = ['normal', 'minimized', 'maximized', 'tray', 'unknown'] as const;
+const launcherStates = ['normal', 'minimized', 'maximized', 'tray', 'stopped', 'unknown'] as const;
 export interface LauncherStatus {
     state: typeof launcherStates[number];
     observed_at_ms: number;
+    control?: { allow_launch: boolean; installed: boolean; software_revision?: string };
 }
 
 export interface Device {
@@ -49,11 +55,60 @@ export interface Command {
     updated_at_ms: number;
 }
 
+const products = ['gameday', 'view', 'refine_plus', 'aimy'] as const;
+export type Product = typeof products[number];
+
+export function startAction(product: Product): StartAction {
+    if (!products.includes(product)) throw new Error('Invalid Link product');
+    return `${product}.start`;
+}
+export type SoftwareReason = 'login_required' | 'account_mismatch' | 'license_required' | 'refine_only'
+    | 'not_installed' | 'update_required' | 'update_in_progress' | 'device_not_configured' | 'device_disconnected'
+    | 'registration_required' | 'calibration_required' | 'dual_display_required' | 'session_locked'
+    | 'simulator_busy' | 'occupancy_unknown' | 'check_failed';
+export interface SoftwareProduct {
+    product: Product;
+    license: 'valid' | 'missing' | 'refine_only' | 'unknown';
+    state: 'ready' | 'blocked' | 'running' | 'starting' | 'unknown';
+    reason: SoftwareReason | null;
+}
+
+export interface SoftwareReport {
+    revision: string;
+    expires_at_ms: number;
+    products: SoftwareProduct[];
+}
+
+/** Only available on a fresh, authenticated single-command GET. Never cache on a device or history row. */
+export interface CommandDetail extends Command {
+    software?: SoftwareReport;
+}
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function readDetail(cmd: CommandDetail): CommandDetail {
+    const report = cmd.software;
+    if (report === undefined) return cmd;
+    if (cmd.action !== 'software.status' || cmd.state !== 'succeeded' || cmd.outcome !== 'software_checked'
+        || !report || !uuid.test(report.revision) || !Number.isSafeInteger(report.expires_at_ms)
+        || !Array.isArray(report.products) || report.products.length !== products.length
+        || !products.every((product, i) => {
+            const row = report.products[i];
+            return row?.product === product && ['valid', 'missing', 'refine_only', 'unknown'].includes(row.license)
+                && (['ready', 'running', 'starting'].includes(row.state)
+                    ? row.license === 'valid' && row.reason === null
+                    : ['blocked', 'unknown'].includes(row.state) && typeof row.reason === 'string');
+        })) throw new Error('Invalid Link software result');
+    return cmd;
+}
+
 export interface Snapshot {
     devices: Device[];
     recent_commands: Command[];
     access?: AccessRequest[];
 }
+
+export type AccessDecision = 'approve' | 'reject' | 'revoke' | 'withdraw' | 'leave';
 
 export interface AccessRequest {
     id: string;
@@ -74,6 +129,48 @@ export interface AccessPreview {
     controller_token: string | null;
 }
 
+export interface UnlinkPreview {
+    device_id: string;
+    name: string;
+    member_count: number;
+    pending_count: number;
+    confirmation_id: string;
+    expires_in: number;
+}
+
+export interface Controller {
+    id: string;
+    name: string;
+    last_used_ms: number | null;
+}
+
+export interface ControllerList {
+    controllers: Controller[];
+    current_id: string | null;
+    registered_before: boolean;
+    otp_available: boolean;
+    limit: number;
+}
+
+export type ControllerOperation =
+    | { purpose: 'register'; name: string }
+    | { purpose: 'replace'; target_id: string; name: string }
+    | { purpose: 'unlink'; target_id: string };
+
+export interface ControllerChallenge {
+    challenge_id: string;
+    email_hint: string;
+    /** Keep separate from the active credential until confirmation. Null for unlink. */
+    controller_token: string | null;
+    expires_in: number;
+    resend_after: number;
+}
+
+export interface ControllerChallengeStatus {
+    confirmed: boolean;
+    controller_id: string | null;
+}
+
 function registrationQr(qr: string): string {
     if (!/^uneekor-link:register:v2:[0-9a-f]{64}$/.test(qr)) throw new Error('Invalid PC sharing QR');
     return qr;
@@ -90,6 +187,15 @@ function readSnapshot(value: Snapshot): Snapshot {
         pc.launcher = pc.online && pc.mode === 'launcher' && window && launcherStates.includes(window.state)
             && Number.isSafeInteger(window.observed_at_ms) && window.observed_at_ms > 0
             ? { state: window.state, observed_at_ms: window.observed_at_ms } : null;
+        const control = window?.control;
+        if (pc.launcher && typeof control?.allow_launch === 'boolean' && typeof control.installed === 'boolean') {
+            pc.launcher.control = { allow_launch: control.allow_launch, installed: control.installed };
+            if (pc.launcher.state !== 'stopped' && control.software_revision && uuid.test(control.software_revision)
+                && pc.supported_actions.includes('software.status')) {
+                pc.launcher.control.software_revision = control.software_revision;
+            }
+        }
+        if (pc.launcher?.state === 'stopped') pc.monitor = null;
     }
     return value;
 }
@@ -121,6 +227,26 @@ export function createLinkClient(baseUrl: string, accessToken: () => Credentials
     return clientFor(baseUrl, accessToken, '');
 }
 
+function sharedOrigin(baseUrl: string) {
+    const url = new URL(baseUrl);
+    if (url.protocol !== 'https:' || url.port || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+        || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+        throw new Error('Expected the configured public HTTPS origin');
+    }
+    return url.origin;
+}
+
+/** Only use with a /shared deployment configured for the existing accounts/info API. */
+export function createSharedAccountClient(trustedOrigin: string, login: () => Promise<{ access_token: string; client_id: string }>) {
+    return clientFor(sharedOrigin(trustedOrigin), async () => {
+        const { access_token, client_id } = await login();
+        if (!client_id || !access_token || /^[a-f0-9]{64}$/i.test(access_token)) {
+            throw new Error('Expected an app login for shared PC access');
+        }
+        return { access_token, client_id };
+    }, '/shared');
+}
+
 export interface PilotAppSession {
     origin: string;
     role: 'app';
@@ -136,7 +262,24 @@ export function createPilotClient(session: PilotAppSession) {
     return clientFor(origin, () => ({ client_id: pilot_client_id, access_token: pilot_token }), '/pilot');
 }
 
-function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Credentials>, prefix: '' | '/pilot') {
+/** Issued separately from the SDK. Never use the launcher's login or the app's account token. */
+export interface SharedTestSession {
+    role: 'shared-test';
+    test_client_id: string;
+    test_token: string;
+}
+
+/** Supply the trusted HTTPS origin from the build. No URL is read from the session or registration QR. */
+export function createSharedTestClient(trustedOrigin: string, session: SharedTestSession) {
+    const { test_client_id, test_token } = session;
+    if (session.role !== 'shared-test' || typeof test_client_id !== 'string' || !/^[a-f0-9]{32}$/.test(test_client_id)
+        || typeof test_token !== 'string' || !/^[a-f0-9]{64}$/.test(test_token)) {
+        throw new Error('Expected a public HTTPS origin and a separate shared test session');
+    }
+    return clientFor(sharedOrigin(trustedOrigin), () => ({ client_id: test_client_id, access_token: test_token }), '/shared');
+}
+
+function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Credentials>, prefix: '' | '/pilot' | '/shared') {
     const origin = new URL(baseUrl);
     const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname);
     if (origin.protocol !== 'https:' && !(loopback && origin.protocol === 'http:')) {
@@ -146,6 +289,7 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         throw new Error('Expected a server origin');
     }
     const eventsUrl = new URL(prefix + '/v1/app/events', origin);
+    let version = '6';
     eventsUrl.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
 
     async function credentials() {
@@ -159,6 +303,7 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         controllerToken?: string): Promise<T> {
         const token = await credentials();
         const headers: Record<string, string> = { Authorization: 'Bearer ' + token.access_token };
+        if (prefix !== '/pilot' && (path === '/v1/devices' || path.startsWith('/v1/commands'))) headers['Link-Protocol'] = version;
         if (token.client_id) headers['Client-Id'] = token.client_id;
         if (controllerToken) headers['Link-Controller-Token'] = controllerToken;
         if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -175,6 +320,10 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
                 retry && /^\d+$/.test(retry) ? Number(retry) : undefined);
         }
         if (response.status === 204) return undefined as T;
+        // Old servers interpret an unknown version as v4. Discover v7 via the normal first GET.
+        if (prefix !== '/pilot' && path === '/v1/devices') {
+            version = response.headers.get('Link-Protocol') === '7' ? '7' : '6';
+        }
         return response.json() as Promise<T>;
     }
 
@@ -197,6 +346,7 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
             try {
                 const token = await credentials();
                 if (stopped) return;
+                if (prefix !== '/pilot') eventsUrl.search = '?version=' + version;
                 const ws = new WebSocket(eventsUrl.toString());
                 socket = ws;
                 // The server sends a full snapshot at least every 30s, even with no commands.
@@ -255,14 +405,36 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
     }
 
     return {
-        devices: () => request<Snapshot>('/v1/devices').then(readSnapshot),
-        previewAccess: async (qr: string, controllerToken?: string) =>
-            request<AccessPreview>('/v1/access/preview', { qr: registrationQr(qr) }, 'POST', controllerToken),
+        devices: async () => {
+            const previous = version;
+            const snapshot = await request<Snapshot>('/v1/devices');
+            return readSnapshot(previous === version ? snapshot : await request<Snapshot>('/v1/devices'));
+        },
+        previewAccess: async (qr: string, controllerToken?: string, controllerName?: string) =>
+            request<AccessPreview>('/v1/access/preview', { qr: registrationQr(qr), controller_name: controllerName },
+                'POST', controllerToken),
+        controllers: (controllerToken?: string) =>
+            request<ControllerList>('/v1/controllers', undefined, 'GET', controllerToken),
+        requestControllerChallenge: (operation: ControllerOperation) =>
+            request<ControllerChallenge>('/v1/controllers/challenges', operation),
+        confirmControllerChallenge: (id: string, code: string, controllerToken: string | null) =>
+            request<void>('/v1/controllers/challenges/' + encodeURIComponent(id) + '/confirm',
+                { code, controller_token: controllerToken ?? undefined }),
+        controllerChallenge: (id: string) =>
+            request<ControllerChallengeStatus>('/v1/controllers/challenges/' + encodeURIComponent(id)),
+        cancelControllerChallenge: (id: string) =>
+            request<void>('/v1/controllers/challenges/' + encodeURIComponent(id), undefined, 'DELETE'),
         requestAccess: async (qr: string, controllerToken: string) =>
             request<{ state: 'awaiting_pc' | 'pending' }>('/v1/access/request',
                 { qr: registrationQr(qr), controller_token: controllerToken }),
-        decideAccess: (id: string, decision: 'approve' | 'reject' | 'revoke', controllerToken: string) =>
+        decideAccess: (id: string, decision: AccessDecision, controllerToken: string) =>
             request<void>('/v1/access/' + encodeURIComponent(id), { decision }, 'POST', controllerToken),
+        previewUnlink: (deviceId: string, controllerToken: string) =>
+            request<UnlinkPreview>('/v1/devices/' + encodeURIComponent(deviceId) + '/unlink/preview',
+                {}, 'POST', controllerToken),
+        unlinkDevice: (deviceId: string, confirmationId: string, controllerToken: string) =>
+            request<void>('/v1/devices/' + encodeURIComponent(deviceId) + '/unlink',
+                { confirmation_id: confirmationId }, 'POST', controllerToken),
         previewFirstPc: async (qr: string) => {
             if (!/^uneekor-link:register:v1:[0-9a-f]{64}$/.test(qr)) throw new Error('Invalid Link registration QR');
             return request<FirstPcPreview>('/v1/first-pc/preview', { qr });
@@ -273,10 +445,20 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
             request<{ device_id: string | null }>('/v1/first-pc/status', { controller_token: controllerToken }),
         approvePairing: (name: string, code: string) => request<{ approved: true }>('/v1/pairings/approve', { name, code }),
         revokeDevice: (deviceId: string) => request<{ revoked: true }>('/v1/devices/' + encodeURIComponent(deviceId), undefined, 'DELETE'),
-        command: (id: string) => request<Command>('/v1/commands/' + encodeURIComponent(id)),
+        command: (id: string, controllerToken?: string) =>
+            request<CommandDetail>('/v1/commands/' + encodeURIComponent(id), undefined, 'GET', controllerToken).then(readDetail),
+        softwareStatus: (deviceId: string, requestKey: string, controllerToken: string) =>
+            sendCommand(deviceId, 'software.status', requestKey, controllerToken),
+        startSoftware: (deviceId: string, product: Product, requestKey: string, controllerToken: string) => {
+            if (version !== '7') throw new LinkHttpError(409, 'unsupported_action');
+            return sendCommand(deviceId, startAction(product), requestKey, controllerToken);
+        },
         sendCommand,
         openLauncher: (deviceId: string, requestKey: string, controllerToken?: string) =>
             sendCommand(deviceId, 'launcher.open', requestKey, controllerToken),
+        /** Call only after the Owner confirms the PC name and remote launch policy. */
+        exitLauncher: (deviceId: string, requestKey: string, controllerToken: string) =>
+            sendCommand(deviceId, 'launcher.exit', requestKey, controllerToken),
         subscribe,
     };
 }
