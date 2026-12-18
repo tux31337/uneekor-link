@@ -18,10 +18,81 @@ using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(55));
 var token = stop.Token;
 var session = new LinkSession();
 var view = Guid.NewGuid();
-var owner = args[0] == "owner";
+var reclaim = args[0] == "reclaim";
+var owner = args[0] == "owner" || reclaim;
+var ownerHint = reclaim ? "tw****@example.com" : "on****@example.com";
 var pipe = AgentPipe.Load();
-_ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>((request, _) =>
+var folder = Path.GetDirectoryName(AgentPipe.Config)!;
+if (args is ["--pending"])
 {
+    var origin = new Uri(Required("LINK_TEST_ORIGIN") + "/");
+    Check(origin.IsLoopback && Required("UNEEKOR_LINK_AGENT_CONFIG") == AgentPipe.Config, "isolated local setup");
+    PcCredential.CreatePending(folder, origin);
+    return;
+}
+var instance = Guid.NewGuid();
+var revision = Guid.NewGuid();
+var changedRevision = Guid.NewGuid();
+var exitTest = Path.Combine(folder, "test-exit");
+_ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, cancellation) =>
+{
+    if (File.Exists(Path.Combine(folder, "test-games")))
+    {
+        if (request.Sample && request.Action == LinkAction.LauncherStatus)
+            return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance, revision, game_start: true);
+        if (request.Action == LinkAction.SoftwareStatus)
+        {
+            Check(request.Software?.Revision == revision && request.Software.Matches("one"), "owner check");
+            return new("software_checked", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), products:
+                new[] { "gameday", "view", "refine_plus", "aimy" }
+                    .Select(name => new SoftwareProduct(name, "valid", "ready", null)).ToArray());
+        }
+        if (request.Action.Product() is { } product)
+        {
+            Check(!request.Sample && request.Instance == instance && request.Software?.Revision == revision
+                && request.Software.Matches("one") && request.ObserveBy > request.Deadline, "game binding");
+            await File.AppendAllTextAsync(Path.Combine(folder, "starts"), product + "\n", cancellation);
+            return new(product + "_running", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+    }
+    if (File.Exists(Path.Combine(folder, "test-software")))
+    {
+        var current = File.Exists(Path.Combine(folder, "changed-software")) ? changedRevision : revision;
+        if (request.Sample && request.Action == LinkAction.LauncherStatus)
+            return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance,
+                request.WatchSoftware ? current : null);
+        if (request.Action == LinkAction.SoftwareStatus)
+        {
+            Check(!request.Sample && request.Software?.Revision == current, "software revision");
+            Check(request.Software!.Matches("two") && !request.Software.Matches("one"), "verified caller");
+            return new("software_checked", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), products: [
+                new("gameday", "valid", "ready", null),
+                new("view", "valid", "blocked", "update_required"),
+                new("refine_plus", "refine_only", "blocked", "refine_only"),
+                new("aimy", "unknown", "unknown", "check_failed")
+            ]);
+        }
+    }
+    if (File.Exists(exitTest))
+    {
+        if (request.Sample && request.Action == LinkAction.LauncherStatus)
+            return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance);
+        if (request.Action == LinkAction.Exit)
+        {
+            Check(!request.Sample && request.Instance == instance, "exit target");
+            var scenario = await File.ReadAllTextAsync(exitTest, cancellation);
+            if (scenario == "locked") return new("session_locked");
+            if (scenario == "lost") throw new IOException("drop reply");
+            if (scenario == "tray") return new("window_tray", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if (scenario == "abnormal") return new("exit_accepted");
+        }
+    }
+    if (request.Sample && request.Action == LinkAction.DeviceStatus && File.Exists(Path.Combine(folder, "hold-sample")))
+    {
+        // Keep the single WPF listener busy for longer than the Agent's 400 ms connect timeout.
+        File.Move(Path.Combine(folder, "hold-sample"), Path.Combine(folder, "sampling"));
+        await Task.Delay(1800, cancellation);
+    }
     var kind = request.Action switch
     {
         LinkAction.Open => "window_visible",
@@ -32,8 +103,14 @@ _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>((request, _) =>
         _ => throw new InvalidOperationException()
     };
     Check(request.Deadline > Environment.TickCount64, "deadline");
-    return Task.FromResult(new WindowResult(kind, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-}, token));
+    return new WindowResult(kind, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+}, token, async (_, reply, cancellation) =>
+{
+    // The test host accepted Exit, then failed during cleanup. The Agent must check its exit code.
+    if (reply.kind != "exit_accepted") return;
+    await Task.Delay(200, cancellation);
+    Environment.Exit(7);
+}));
 async Task<LinkSettings> Wait(string state)
 {
     while (true)
@@ -46,6 +123,7 @@ async Task<LinkSettings> Wait(string state)
 }
 var first = await Wait(owner ? "ready" : "registered");
 Check(first.shared && (owner ? first.ownerHint == null : first.ownerHint == "on****@example.com"), "masked owner");
+if (owner) Check(!first.online && first.qrPng == null, "ready has no old connection or QR");
 string name = owner ? "Demo PC" : first.pcName;
 Check(await session.SharedSettingsAsync(view, "create", name) != null, "create");
 var qr = await Wait("pending");
@@ -79,18 +157,21 @@ async Task<JsonElement> Post(string route, object body)
     response.EnsureSuccessStatusCode();
     return await response.Content.ReadFromJsonAsync<JsonElement>(token);
 }
+if (reclaim) http.DefaultRequestHeaders.Add("Link-Controller-Token", Required("LINK_TEST_CONTROLLER"));
 var preview = await Post("v1/access/preview", new { qr = value });
 Check(preview.GetProperty("intent").GetString() == (owner ? "claim" : "request"), "intent");
-var controller = preview.GetProperty("controller_token").GetString()!;
+var issued = preview.GetProperty("controller_token").GetString();
+Check(reclaim == (issued == null), "controller preserved");
+var controller = issued ?? Required("LINK_TEST_CONTROLLER");
 await Post("v1/access/request", new { qr = value, controller_token = controller });
 if (owner)
 {
     var claim = await Wait("claim");
-    Check(claim.applicantHint == "on****@example.com" && claim.qrPng == null, "claim");
+    Check(claim.applicantHint == ownerHint && claim.qrPng == null, "claim");
     Check(await session.SharedSettingsAsync(view, "confirm") != null, "pc approval");
 }
 var registered = await Wait("registered");
-Check(registered.pcName == name && registered.ownerHint == "on****@example.com", "registered");
+Check(registered.pcName == name && registered.ownerHint == ownerHint, "registered");
 // The parent harness owns this ephemeral directory. No credentials or QR on stdout.
 File.WriteAllText(Path.Combine(Path.GetDirectoryName(AgentPipe.Config)!, args[0] + ".test"), controller);
 await Task.Delay(Timeout.Infinite, token);

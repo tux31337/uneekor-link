@@ -8,7 +8,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LinkSource>../../../uneekor-launcher/UneekorLauncher/Link</LinkSource>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(SeoulRelease)' == 'true'">
+    <Version>0.19.2</Version>
+    <DefineConstants>$(DefineConstants);SEOUL_RELEASE</DefineConstants>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="VerifySetup" />
     <Compile Include="$(LinkSource)/AgentPipe.cs;$(LinkSource)/Journal.cs;$(LinkSource)/LinkClient.cs;$(LinkSource)/MonitorSource.cs;$(LinkSource)/WindowsSession.cs" />
     <Compile Include="$(LinkSource)/FirstPc.cs;$(LinkSource)/Registration.cs;$(LinkSource)/LinkPilot.cs" />
     <PackageReference Include="Serilog" Version="4.4.0" />

@@ -2,9 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -15,21 +13,69 @@ internal static class Program
     private sealed record Configuration(Uri Origin, string? Ca, bool AllowLaunch);
     private sealed record Enrollment(string agent_token);
 
-    private static async Task<int> Main(string[] args)
+    [STAThread]
+    private static int Main(string[] args)
+    {
+#if SEOUL_RELEASE
+        if (args is not ([] or ["--check"] or ["--setup"] or ["--run"])) return 2;
+        if (args is ["--setup"] || (args.Length == 0 && !SeoulSetup.IsInstalledAgent()))
+        {
+            try
+            {
+                return SeoulSetup.Configure() ? 0 : 3;
+            }
+            catch (Exception)
+            {
+                System.Windows.MessageBox.Show("다른 설치 창이 열려 있는지, 설정 폴더에 쓸 수 있는지 확인하세요.", "Uneekor Link");
+                return 2;
+            }
+        }
+#endif
+        return Run(args).GetAwaiter().GetResult();
+    }
+
+    internal static Task<int> CheckInstallation() => Run(["--check"]);
+
+    private static async Task<int> Run(string[] args)
     {
         try
         {
+            var folder = Path.GetDirectoryName(AgentPipe.Config)!;
+            bool check = args is ["--check"];
+            using var lease = check ? null : File.Open(Path.Combine(folder, "agent.lock"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
             var pipe = AgentPipe.Load();
-            if (!string.Equals(Environment.ProcessPath, pipe.Agent, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetFileName(pipe.Launcher), "UneekorLauncher.exe", StringComparison.OrdinalIgnoreCase))
-                return 2;
+            var sameAgent = string.Equals(Environment.ProcessPath, pipe.Agent, StringComparison.OrdinalIgnoreCase);
+#if SEOUL_RELEASE
+            if (check && string.Equals(pipe.Agent, SeoulSetup.InstalledPath, StringComparison.OrdinalIgnoreCase))
+                sameAgent = File.Exists(pipe.Agent);
+#endif
+#if VERIFY_WPF && !SEOUL_RELEASE
+            const string launcherName = "VerifyWpf.exe";
+#else
+            const string launcherName = "UneekorLauncher.exe";
+#endif
+            if (!sameAgent || !string.Equals(Path.GetFileName(pipe.Launcher), launcherName, StringComparison.OrdinalIgnoreCase)) return 2;
             var config = JsonSerializer.Deserialize<Configuration>(File.ReadAllBytes(AgentPipe.Config))!;
             Uri origin = config.Origin;
-            if (origin.Scheme != "https" || origin.UserInfo != "" || origin.PathAndQuery != "/" ||
+#if SEOUL_RELEASE
+            if (origin.AbsoluteUri != SeoulSetup.Origin || config.Ca != null ||
+                !LauncherDiscovery.LocalExe(pipe.Launcher, LauncherDiscovery.FileName, requireFile: check)) return 2;
+#endif
+            var shared = origin.PathAndQuery == "/shared/" && !origin.IsLoopback && origin.IsDefaultPort;
+            if (origin.Scheme != "https" || origin.UserInfo != "" || (!shared && origin.PathAndQuery != "/") ||
                 origin.Fragment != "" || (config.Ca != null && !origin.IsLoopback)) return 2;
-            var folder = Path.GetDirectoryName(AgentPipe.Config)!;
-            using var lease = File.Open(Path.Combine(folder, "agent.lock"), FileMode.OpenOrCreate,
-                FileAccess.ReadWrite, FileShare.None);
+            var path = Path.Combine(folder, PcCredential.Active);
+            var pending = File.Exists(Path.Combine(folder, PcCredential.Pending));
+            if (pending && File.Exists(path)) return 2;
+            if (pending) path = Path.Combine(folder, PcCredential.Pending);
+            var initialize = !shared && !pending && args is ["--initialize"];
+            if (!File.Exists(path) && !initialize) return 3;
+            using var lifetime = new CancellationTokenSource();
+#if SEOUL_RELEASE
+            using var restart = check ? null : new AgentRestart(lifetime);
+#endif
+            var stop = lifetime.Token;
             using var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false };
             if (config.Ca != null)
                 handler.SslOptions.CertificateChainPolicy = new X509ChainPolicy {
@@ -37,84 +83,130 @@ internal static class Program
                     CustomTrustStore = { X509Certificate2.CreateFromPem(File.ReadAllText(config.Ca)) },
                     RevocationMode = X509RevocationMode.NoCheck
                 };
-            using var http = new HttpClient(handler, false) {
+            using var authorization = new SetupAuthorization(handler, folder, pending);
+            using var http = new HttpClient(authorization, false) {
                 BaseAddress = origin, Timeout = TimeSpan.FromSeconds(3), MaxResponseContentBufferSize = 4096
             };
             using var socket = new HttpMessageInvoker(handler, false);
             var target = new LauncherTarget(pipe, config.AllowLaunch);
             var client = target.Client();
-            var registration = new RegistrationPanel(http, client);
-            var path = Path.Combine(folder, "pc.dpapi");
-            if (!File.Exists(path) && args is not ["--initialize"]) return 3;
-            var scope = SHA256.HashData(Encoding.UTF8.GetBytes("shared-pc\n" + origin.AbsoluteUri));
+            var registration = new RegistrationPanel(http, client, check ? null : authorization);
+            var scope = PcCredential.Scope(origin);
             string deviceToken;
             while (true)
             {
                 try
                 {
-                    deviceToken = await Credential(http, path, scope);
+                    deviceToken = await Credential(http, path, scope, initialize);
                     break;
                 }
                 catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
                 {
-                    await Task.Delay(5000);
+                    await Task.Delay(5000, stop);
                 }
             }
             http.DefaultRequestHeaders.Authorization = new("Bearer", deviceToken);
-            var settings = pipe.Listen<SettingsRequest, SettingsReply>(registration.Handle, CancellationToken.None);
-            while (!settings.IsCompleted)
+            if (check)
             {
-                try
-                {
-                    var state = await registration.Read(CancellationToken.None);
-                    if (state.device_id is Guid device)
-                        await client.RunAsync(origin, socket, deviceToken, Path.Combine(folder, device.ToString("D")), CancellationToken.None);
-                }
-                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException)
-                {
-                    // Server downtime or invalid credentials never authorize a fresh installation.
-                }
-                await Task.Delay(3000);
+                await registration.Read(CancellationToken.None);
+                return 0;
             }
-            await settings;
+            var settings = pipe.Listen<SettingsRequest, SettingsReply>(registration.Handle, stop);
+            try
+            {
+                while (!settings.IsCompleted)
+                {
+                    try
+                    {
+                        var state = await registration.Read(stop);
+                        if (state.device_id is Guid device)
+                            await registration.RunCommands(origin, socket, deviceToken, folder, device, stop);
+                    }
+                    catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
+                    {
+                        // Server downtime or invalid credentials never authorize a fresh installation.
+                    }
+                    await Task.Delay(3000, stop);
+                }
+                await settings;
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                try { await settings; }
+                catch (OperationCanceledException) { }
+            }
             return 0;
         }
         catch (Exception) { return 1; }
     }
 
-    private static async Task<string> Credential(HttpClient http, string path, byte[] scope)
+    private static async Task<string> Credential(HttpClient http, string path, byte[] scope, bool initialize)
     {
-        if (File.Exists(path))
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), scope, DataProtectionScope.CurrentUser));
+        if (File.Exists(path)) return PcCredential.Read(path, scope);
+        // The public shared endpoint never issues installation credentials.
+        if (!initialize) throw new InvalidDataException();
         using var response = await http.PostAsJsonAsync("v1/pc/enroll", new { });
         response.EnsureSuccessStatusCode();
         var token = (await response.Content.ReadFromJsonAsync<Enrollment>())?.agent_token;
         if (token == null || token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new InvalidDataException();
-        var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(token), scope, DataProtectionScope.CurrentUser);
-        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        file.Write(encrypted);
-        file.Flush(true);
+        PcCredential.Save(path, scope, token);
         return token;
     }
 }
 
-internal sealed class RegistrationPanel(HttpClient http, LinkClient connection)
+internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, SetupAuthorization? authorization)
 {
     internal sealed record Status(
-        [property: JsonRequired] Guid? device_id, string? name, string? owner_hint,
-        [property: JsonRequired] bool qr_active, Guid? claim_id, string? applicant_hint);
+        [property: JsonRequired] Guid? device_id, [property: JsonRequired] string? name,
+        [property: JsonRequired] string? owner_hint, [property: JsonRequired] bool qr_active,
+        [property: JsonRequired] Guid? claim_id, [property: JsonRequired] string? applicant_hint, bool setup_complete = false);
     private sealed record Issue(string qr, int expires_in);
-    private sealed record Active(Guid View, string Qr, long Expires, Guid? Claim = null);
+    private sealed record Active(Guid View, Guid? Device, string Qr, long Expires, Guid? Claim = null);
     private Active? active;
+    private (Guid View, Guid? Device)? displayed;
+    private volatile string? commandDevice;
 
     internal async Task<Status> Read(CancellationToken stop)
     {
         using var result = await http.GetAsync("v1/pc", stop);
         result.EnsureSuccessStatusCode();
         var status = await result.Content.ReadFromJsonAsync<Status>(stop) ?? throw new InvalidDataException();
-        if (status.device_id != null && (string.IsNullOrWhiteSpace(status.owner_hint) || string.IsNullOrWhiteSpace(status.name)))
+        if (status.device_id == Guid.Empty || (status.device_id == null && status.owner_hint != null) ||
+            (status.device_id != null && (string.IsNullOrWhiteSpace(status.owner_hint) || string.IsNullOrWhiteSpace(status.name))))
             throw new InvalidDataException();
+        if (status.device_id != null || status.setup_complete) authorization?.Confirm();
         return status;
+    }
+
+    internal async Task RunCommands(Uri origin, HttpMessageInvoker socket, string token, string folder,
+        Guid device, CancellationToken stop)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        using var bound = new HttpMessageInvoker(new RegistrationSocket(socket, this, device, lifetime));
+        var id = device.ToString("D");
+        commandDevice = id;
+        try { await connection.RunAsync(origin, bound, token, Path.Combine(folder, id), lifetime.Token); }
+        finally { commandDevice = null; }
+    }
+
+    // LinkClient retries inside the lifetime of one open journal. A new registration
+    // must leave that loop before any old pending reports can reach the new socket.
+    private sealed class RegistrationSocket(HttpMessageInvoker socket, RegistrationPanel panel, Guid device,
+        CancellationTokenSource lifetime) : HttpMessageHandler
+    {
+        private bool attempted;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+        {
+            if (attempted && (await panel.Read(stop)).device_id != device)
+            {
+                lifetime.Cancel();
+                throw new OperationCanceledException(lifetime.Token);
+            }
+            attempted = true;
+            request.Headers.Add("Link-Device-Id", device.ToString("D"));
+            return await socket.SendAsync(request, stop);
+        }
     }
 
     // AgentPipe processes one settings request at a time. Never expose a QR or claim to another view.
@@ -126,6 +218,7 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection)
         if (active?.Expires <= now) active = null;
         if (request.Operation == "cancel")
         {
+            if (displayed?.View == view) displayed = null;
             if (active?.View == view)
             {
                 var qr = active.Qr;
@@ -137,18 +230,21 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection)
         }
         var state = await Read(stop);
         var name = state.name ?? Environment.MachineName;
-        if (!state.qr_active && state.claim_id == null) active = null;
-        if (active != null && active.View != view) return new("busy", name, connection.IsConnected, state.owner_hint);
+        var online = state.device_id is Guid id && commandDevice == id.ToString("D") && connection.IsConnected;
+        if (active?.Device != state.device_id || (!state.qr_active && state.claim_id == null)) active = null;
+        if (active != null && active.View != view) return new("busy", name, online, state.owner_hint);
         switch (request.Operation)
         {
             case "create" when active == null:
+                // A late share click from a retired PC must not create an Owner QR.
+                if (displayed != (view, state.device_id)) return new("checking", name, false);
                 if (state.device_id != null && request.Name != name) throw new InvalidDataException();
                 using (var response = await http.PostAsJsonAsync("v1/pc/qr", new { name = request.Name, state.device_id }, stop))
                 {
                     response.EnsureSuccessStatusCode();
                     var qr = await response.Content.ReadFromJsonAsync<Issue>(stop) ?? throw new InvalidDataException();
-                    active = new(view, qr.qr, now + qr.expires_in * 1000L);
-                    return new("preparing", name, connection.IsConnected, state.owner_hint);
+                    active = new(view, state.device_id, qr.qr, now + qr.expires_in * 1000L);
+                    return new("preparing", name, online, state.owner_hint);
                 }
             case "confirm" when active?.Claim != null && active.Claim == state.claim_id:
                 using (var response = await http.PostAsJsonAsync("v1/pc/confirm", new { state.claim_id }, stop))
@@ -158,6 +254,7 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection)
                     return new("checking", name, false);
                 }
             case "status":
+                displayed = (view, state.device_id);
                 if (active != null)
                 {
                     if (state.claim_id != null && state.applicant_hint != null)
@@ -166,9 +263,9 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection)
                         return new("claim", name, false, Applicant: state.applicant_hint);
                     }
                     if (state.qr_active)
-                        return new("pending", name, connection.IsConnected, state.owner_hint, Qr: active.Qr, Expires: active.Expires);
+                        return new("pending", name, online, state.owner_hint, Qr: active.Qr, Expires: active.Expires);
                 }
-                return new(state.device_id == null ? "ready" : "registered", name, connection.IsConnected, state.owner_hint);
+                return new(state.device_id == null ? "ready" : "registered", name, online, state.owner_hint);
             default: throw new InvalidDataException();
         }
     }

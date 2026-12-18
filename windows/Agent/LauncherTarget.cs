@@ -5,62 +5,150 @@ namespace UneekorLauncher.Link;
 
 internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
 {
+    // WPF serves one window request at a time. A sensor sample can take longer
+    // than the pipe's connect timeout, even when the launcher is healthy.
+    private readonly SemaphoreSlim windowPipe = new(1, 1);
+
+    // A missing pipe can mean the launcher is starting or draining its connections.
+    // An inaccessible process must never count as a confirmed absence.
+    private bool? Running()
+    {
+        try
+        {
+            using var current = Process.GetCurrentProcess();
+            var candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(pipe.Launcher));
+            try
+            {
+                foreach (var process in candidates)
+                {
+                    if (process.SessionId != current.SessionId || process.HasExited) continue;
+                    var path = process.MainModule?.FileName;
+                    if (path == null) return null;
+                    if (string.Equals(path, pipe.Launcher, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                return false;
+            }
+            finally { foreach (var process in candidates) process.Dispose(); }
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static WindowResult Observed(string kind) => new(kind, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    private static async Task<WindowResult> ObserveExit(Process peer, WindowResult reply, CancellationToken stop)
+    {
+        if (reply.kind != "exit_accepted")
+            return reply.kind is "session_locked" or "simulator_busy" or "occupancy_unknown" or "update_in_progress" or "start_deadline_elapsed"
+                ? new(reply.kind) : new("launcher_exit_unconfirmed");
+        await peer.WaitForExitAsync(stop);
+        return peer.ExitCode == 0 ? Observed("launcher_exited") : new("launcher_exit_unconfirmed");
+    }
+
+    private async Task<WindowResult> CallWindow(WindowRequest request, CancellationToken stop)
+    {
+        await windowPipe.WaitAsync(stop);
+        try
+        {
+            if (Environment.TickCount64 >= request.Deadline) return new("start_deadline_elapsed");
+            if (request.Action == LinkAction.Exit)
+            {
+                if (Running() == false) return Observed("launcher_already_stopped");
+                if (request.Instance == null) return new("launcher_exit_unconfirmed");
+                return await pipe.Call<WindowRequest, WindowResult>(request, stop, ObserveExit);
+            }
+            return await pipe.Call<WindowRequest, WindowResult>(request, stop);
+        }
+        finally { windowPipe.Release(); }
+    }
+
     internal LinkClient Client()
     {
         var monitor = new MonitorSource(async (_, stop) =>
         {
             var result = await Sample(LinkAction.DeviceStatus, stop);
             return new MonitorEvidence(0, null, result.kind);
-        }, (_, _, _) => Task.FromResult<bool?>(null));
-        return new LinkClient((action, _, stop) => Sample(action, stop), monitor) { Forward = Execute };
+        }, (_, _, _, _) => Task.FromResult<bool?>(null));
+        return new LinkClient((action, _, stop) => Sample(action, stop), monitor) {
+            Forward = Execute,
+            SoftwareSample = stop => Sample(LinkAction.LauncherStatus, stop, true),
+            Control = instance => new(allowLaunch, File.Exists(pipe.Launcher), instance)
+        };
     }
 
-    private async Task<WindowResult> Sample(LinkAction action, CancellationToken stop)
+    private async Task<WindowResult> Sample(LinkAction action, CancellationToken stop, bool watchSoftware = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        timeout.CancelAfter(4000);
+        // Allow a pending license read (8 s) to release the single WPF pipe first.
+        int budget = watchSoftware || action == LinkAction.DeviceStatus ? 12000 : 4000;
+        timeout.CancelAfter(budget);
         try
         {
-            return await pipe.Call<WindowRequest, WindowResult>(new(action, Environment.TickCount64 + 4000, true), timeout.Token);
+            return await CallWindow(new(action, Environment.TickCount64 + budget, true, WatchSoftware: watchSoftware), timeout.Token);
         }
         catch (Exception) when (!stop.IsCancellationRequested)
         {
+            if (action == LinkAction.LauncherStatus && Running() == false) return Observed("launcher_stopped");
             return new(action == LinkAction.DeviceStatus ? "device_status_unknown" : "window_state_unconfirmed");
         }
     }
 
-    private static bool Running(string name)
-    {
-        using var current = Process.GetCurrentProcess();
-        var processes = Process.GetProcessesByName(name);
-        try { return processes.Any(p => p.SessionId == current.SessionId && !p.HasExited); }
-        finally { foreach (var p in processes) p.Dispose(); }
-    }
-
-    private static readonly string[] Games = {
-        "G3_Main", "G3_Main-Win64-Shipping", "Gameday_G", "Gameday_G-Win64-Shipping", "Uneekor_Range",
-        "VIEW", "REFINE_Run", "REFINE+_Run", "QED_Ignite", "QED_Ignite_SO", "GSPro", "E6Connect"
-    };
-
-    private async Task<WindowResult> Execute(LinkAction action, long deadline, CancellationToken stop)
+    private async Task<WindowResult> Execute(LinkAction action, Guid? instance, SoftwareRequest? software, long deadline, CancellationToken stop)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        timeout.CancelAfter(TimeSpan.FromSeconds(42));
+        var product = action.Product();
+        timeout.CancelAfter(TimeSpan.FromSeconds(product == null ? 42 : 88));
         var token = timeout.Token;
-        var request = new WindowRequest(action, deadline, false);
+        var request = new WindowRequest(action, deadline, false, instance, software);
         try
         {
-            try { return await pipe.Call<WindowRequest, WindowResult>(request, token); }
-            catch (TimeoutException)
+            if (product != null)
             {
-                // Connect timeout precedes the write. Never resend after an ambiguous pipe failure.
-                if (action != LinkAction.Open)
-                    return new(action == LinkAction.DeviceStatus ? "device_status_unknown" : "window_state_unconfirmed");
+                // A missing or ambiguous WPF reply must never trigger a second start or cold launch.
+                if (software == null || !instance.HasValue) return new("conditions_changed");
+                var reply = await CallWindow(request with { ObserveBy = Environment.TickCount64 + 85_000 }, token);
+                if (reply.kind == product + "_running" || reply.kind == product + "_already_running")
+                    return reply.observed_at_ms is > 0 ? new(reply.kind, reply.observed_at_ms) : new("start_unconfirmed");
+                return reply.kind switch
+                {
+                    "start_blocked" when reply.reason != null => new("start_blocked", reason: reply.reason),
+                    "start_deadline_elapsed" or "conditions_changed" or "start_failed" or "session_locked"
+                        or "simulator_busy" or "occupancy_unknown" or "interrupted" => new(reply.kind),
+                    _ => new("start_unconfirmed")
+                };
             }
-            if (!allowLaunch || !File.Exists(pipe.Launcher)) return new("occupancy_unknown");
-            if (!Running("UneekorLauncher"))
+            // A read must never enter the launch/retry path, even if the PC has allowLaunch set.
+            if (action == LinkAction.SoftwareStatus)
             {
-                if (Games.Any(Running)) return new("simulator_busy");
+                if (software == null) return new("interrupted");
+                var reply = await CallWindow(request, token);
+                return reply is { kind: "software_checked", observed_at_ms: > 0, products.Length: 4 }
+                    ? new(reply.kind, reply.observed_at_ms, products: reply.products)
+                    : new(reply.kind == "start_deadline_elapsed" ? reply.kind : "interrupted");
+            }
+            var started = false;
+            while (Environment.TickCount64 < deadline)
+            {
+                try { return await CallWindow(request, token); }
+                catch (TimeoutException)
+                {
+                    // Connect timeout precedes the write. Never resend after an ambiguous pipe failure.
+                    if (action == LinkAction.Exit) return new("launcher_exit_unconfirmed");
+                    if (action == LinkAction.LauncherStatus && Running() == false) return Observed("launcher_stopped");
+                    if (action != LinkAction.Open)
+                        return new(action == LinkAction.DeviceStatus ? "device_status_unknown" : "window_state_unconfirmed");
+                }
+                if (started)
+                {
+                    await Task.Delay(150, token);
+                    continue;
+                }
+                if (Running() != false) return new("occupancy_unknown");
+                if (!allowLaunch) return new("launch_disabled");
+                if (!File.Exists(pipe.Launcher)) return new("launcher_not_installed");
+                // A second installation can forward startup to the singleton in a different directory.
+                if (WindowsSession.Running(Path.GetFileNameWithoutExtension(pipe.Launcher))) return new("occupancy_unknown");
+                var busy = WindowsSession.SimulatorRunning();
+                if (busy != false) return new(busy == true ? "simulator_busy" : "occupancy_unknown");
                 var locked = WindowsSession.Locked();
                 if (locked != false) return new(locked == true ? "session_locked" : "occupancy_unknown");
                 token.ThrowIfCancellationRequested();
@@ -70,14 +158,16 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
                     WorkingDirectory = Path.GetDirectoryName(pipe.Launcher)!, UseShellExecute = false
                 });
                 if (process == null) return new("interrupted");
+                started = true;
             }
-            while (Environment.TickCount64 < deadline)
-            {
-                try { return await pipe.Call<WindowRequest, WindowResult>(request, token); }
-                catch (TimeoutException) { await Task.Delay(150, token); }
-            }
+            return new(started ? "interrupted" : "start_deadline_elapsed");
+        }
+        catch (Exception) when (!stop.IsCancellationRequested)
+        {
+            if (product != null) return new("start_unconfirmed");
+            if (action == LinkAction.Exit) return new("launcher_exit_unconfirmed");
+            if (action == LinkAction.Open && !File.Exists(pipe.Launcher)) return new("launcher_not_installed");
             return new("interrupted");
         }
-        catch (Exception) when (!stop.IsCancellationRequested) { return new("interrupted"); }
     }
 }
