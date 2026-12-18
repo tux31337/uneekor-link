@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>Uneekor Link QA</title>
+<style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #19191e; color: #f7f7fa; font: 16px/1.55 "Segoe UI", "Malgun Gothic", sans-serif }
+    main { max-width: 900px; margin: auto; padding: 26px 32px }
+    h1, h2, h3, p { margin: 0 0 10px }
+    p { color: #c7c7d0 }
+    main > section > div:has(img), main > section > div:has(button) { margin: 16px 0; padding: 22px; border-radius: 14px; background: #282830 }
+    div:has(> img[src^="data:image/png"]) { display: flex; align-items: center; justify-content: space-between; gap: 22px }
+    img[src^="data:image/png"] { order: 1; width: min(42vw, 360px, 52vh); height: auto; padding: 10px; background: white; image-rendering: pixelated }
+    button, input { padding: 12px 20px; margin: 12px 12px 0 0; border: 0; border-radius: 7px; font: inherit }
+    button { background: #ffda00; font-weight: 600; cursor: pointer }
+    button + button, [role="timer"] + button { background: #e2e2e8 }
+    button:disabled { opacity: .5 }
+    svg { width: 1.2em; height: 1.2em; margin-right: .5em; vertical-align: middle }
+    [role="timer"] { margin: 22px 0 }
+    strong { color: #ffda00; padding-left: .6em }
+    [role="alert"] { color: #ffa5a5 }
+    form { display: grid; justify-items: start }
+    form + * { display: none }
+</style>
+<main></main>
+<script type="module" src="app.js"></script>
+</html>

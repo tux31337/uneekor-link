@@ -8,6 +8,7 @@ import zipfile
 from frontend import NATIVE, TARGET, sanitized
 
 NAME = "uneekor-link-launcher-frontend-win-x64-v4.zip"
+SHARED_NAME = "uneekor-link-shared-pc-win-x64.zip"
 PROGRAMS = ("UneekorLauncher", "UneekorLauncherSettings", "UneekorLaunchMonitor")
 NATIVE_FILES = """
 avcodec-60.dll avdevice-60.dll avfilter-9.dll avformat-60.dll avutil-58.dll swresample-4.dll
@@ -18,11 +19,36 @@ zlib1.dll zlibd1.dll REFINE+.ico REFINE.ico Third-partyConnector.ico ThirdpartyC
 """.split()
 
 
-def windows_files(build):
+def shared_files():
+    scripts = TARGET.parent / "scripts"
+    shared = scripts / "shared-pc"
+    caddy = TARGET / "caddy-2.11.9"
+    if hashlib.sha256((caddy / "caddy.exe").read_bytes()).hexdigest() != (
+        "2622e239c79df700b0eb92cbd950d1edee365e155a7859f358f0e55f002df591"
+    ):
+        raise ValueError("Review the Caddy 2.11.9 Windows x64 binary")
+    files = {
+        "README.md": shared / "README.md", "Setup.ps1": shared / "Setup.ps1",
+        "server/caddy.exe": caddy / "caddy.exe", "server/LICENSE": caddy / "LICENSE",
+        "server/link-server.exe": TARGET / "shared-pc-kit/server-build/release/link-server.exe",
+        "agent/Set-LinkAgent.ps1": TARGET.parent / "windows/Set-LinkAgent.ps1",
+    }
+    for name in ("shared-pc/Caddyfile", "shared-pc/server.mjs", "launcher-api.mjs",
+                 "local-tls.mjs", "processes.mjs", "phone/usb.mjs"):
+        files["scripts/" + name] = scripts / name
+    for name in ("Serilog.dll", "UneekorLinkAgent.exe", "UneekorLinkAgent.dll",
+                 "UneekorLinkAgent.deps.json", "UneekorLinkAgent.runtimeconfig.json"):
+        files["agent/" + name] = TARGET / "shared-pc-kit/agent" / name
+    return files
+
+
+def windows_files(build, shared_pc=False):
     if build.parent.name != "Build" or build.name != "Debug" or build.parents[2] != TARGET:
         raise ValueError("Expected isolated target/<stage>/Build/Debug")
     required = set(NATIVE_FILES)
-    required.update(("Start-Pilot.ps1", "UneekorLauncher.dll.config",
+    if not shared_pc:
+        required.add("Start-Pilot.ps1")
+    required.update(("UneekorLauncher.dll.config",
                      "runtimes/win-x64/native/WebView2Loader.dll", "QRCoder.dll", "Microsoft.Web.WebView2.Wpf.dll"))
     for lang in ("de", "es", "fr", "ja", "ko", "zh"):
         required.add(f"{lang}/UneekorLauncher.resources.dll")
@@ -36,7 +62,7 @@ def windows_files(build):
                 required.update(item for item in lib.get("runtimeTargets", {})
                                 if item.startswith(("runtimes/win/", "runtimes/win-x64/")))
 
-    files = {"README.md": Path(__file__).with_name("frontend.md")}
+    files = shared_files() if shared_pc else {"README.md": Path(__file__).with_name("frontend.md")}
     for path in build.rglob("*"):
         rel = path.relative_to(build)
         if path.is_symlink() or not path.resolve().is_relative_to(build):
@@ -57,7 +83,7 @@ def windows_files(build):
         files["launcher/" + name] = path
     if required:
         raise ValueError(f"Missing files: {sorted(required)}")
-    if files["launcher/Start-Pilot.ps1"].read_bytes() != Path(__file__).with_name("Start-Pilot.ps1").read_bytes():
+    if not shared_pc and files["launcher/Start-Pilot.ps1"].read_bytes() != Path(__file__).with_name("Start-Pilot.ps1").read_bytes():
         raise ValueError("Stale startup script")
 
     _, excluded = sanitized(NATIVE)
@@ -65,6 +91,11 @@ def windows_files(build):
         data = path.read_bytes()
         if any(value in data for value in excluded):
             raise ValueError(f"Embedded credential in {entry}")
+        if entry in ("server/link-server.exe", "agent/UneekorLinkAgent.dll") and any(
+            str(folder).encode(codec) in data for codec in ("utf-8", "utf-16le")
+            for folder in (Path.home(), TARGET.parent, NATIVE.parent)
+        ):
+            raise ValueError(f"Embedded local build path in {entry}")
     for program in PROGRAMS:
         binary = files[f"launcher/{program}.dll"].read_bytes()
         if any(
@@ -72,15 +103,16 @@ def windows_files(build):
             for folder in (Path.home(), TARGET.parent, NATIVE.parent)
         ):
             raise ValueError(f"Embedded local build path in {program}")
-        if program == "UneekorLauncher" and not all(
-            key.encode("utf-16le") in binary for key in ("NEXT_PUBLIC_API_KEY", "UNEEKOR_LINK_PILOT_SESSION")
-        ):
-            raise ValueError("Build with -Frontend first")
+        if program == "UneekorLauncher":
+            markers = ("uneekor-launcher-web", "UNEEKOR_LINK_AGENT_CONFIG") if shared_pc else (
+                "NEXT_PUBLIC_API_KEY", "UNEEKOR_LINK_PILOT_SESSION")
+            if not all(key.encode("utf-16le") in binary for key in markers) or (b"SharedPcTest" in binary) != shared_pc:
+                raise ValueError("Build the matching -SharedPc or -Frontend launcher first")
     return files
 
 
-def bundle(files):
-    archive = TARGET / NAME
+def bundle(files, name=NAME):
+    archive = TARGET / name
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=5) as output:
         for entry, path in sorted(files.items()):
             output.write(path, entry)
@@ -92,4 +124,7 @@ def bundle(files):
 
 
 if __name__ == "__main__":
-    bundle(windows_files(Path(sys.argv[1]).resolve()))
+    shared = sys.argv[2:] == ["--shared-pc"]
+    if not shared and len(sys.argv) != 2:
+        raise SystemExit("package.py <isolated Debug directory> [--shared-pc]")
+    bundle(windows_files(Path(sys.argv[1]).resolve(), shared), SHARED_NAME if shared else NAME)

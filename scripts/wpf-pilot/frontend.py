@@ -76,7 +76,7 @@ def sanitized(source):
     return output, excluded
 
 
-def prepare(stage):
+def prepare(stage, shared_pc=False):
     if stage.parent != TARGET or not re.fullmatch(r"pilot-[0-9a-f]{8}", stage.name):
         raise ValueError("Expected an isolated build under target")
     # Source generators can embed ProjectDir even with portable symbols turned off.
@@ -112,6 +112,21 @@ def prepare(stage):
 
     source = stage / "UneekorLauncher"
     changes, _ = sanitized(source)
+    if shared_pc:
+        # Only the disposable shared-PC build runs from the Agent at sign-in, without Start-Pilot.
+        # It must not use a saved F5 pilot or require the static web update for the dev server.
+        def replace_once(name, before, after):
+            text = changes.get(name) or (source / name).read_text(encoding="utf-8-sig")
+            if text.count(before) != 1:
+                raise ValueError(f"Review shared-PC startup in {name}")
+            changes[name] = text.replace(before, after)
+
+        replace_once("Network/WebApiNew.cs", '(System.Environment.GetEnvironmentVariable("NEXT_PUBLIC_API_KEY") ?? "")',
+                     "SharedPcTest.WebKey()")
+        replace_once("App.xaml.cs", "SetAppUserModelId(App.AppUserModelID);",
+                     "if (!SharedPcTest.Ready()) { Shutdown(2); return; }\n            SetAppUserModelId(App.AppUserModelID);")
+        replace_once("Views/UpdateWindow.xaml.cs", "if (Link.LinkPilot.Current != null)", "if (Link.AgentPipe.Enabled)")
+        shutil.copyfile(Path(__file__).with_name("SharedPcTest.cs"), source / "SharedPcTest.cs")
     for name, text in changes.items():
         (source / name).write_text(text, encoding="utf-8-sig")
     # Only for the launcher's own local services. Never add a root to the Windows trust store.
@@ -133,4 +148,4 @@ internal static class FrontendCertificate
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]).resolve())
+    prepare(Path(sys.argv[1]).resolve(), "--shared-pc" in sys.argv[2:])

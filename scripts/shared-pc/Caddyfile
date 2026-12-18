@@ -1,0 +1,31 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	skip_install_trust
+	storage file_system {
+		root "{$LINK_STORAGE}"
+	}
+}
+
+https://localhost:18787 {
+	bind 127.0.0.1
+	tls internal
+	header Cache-Control no-store
+	@pc path /healthz /v1/pc /v1/pc/* /v1/agent
+	route {
+		reverse_proxy @pc {$LINK_UPSTREAM}
+		respond 404
+	}
+}
+
+# Only the mobile API is reachable over USB. PC enrollment stays on the HTTPS listener.
+http://127.0.0.1:18788 {
+	bind 127.0.0.1
+	header Cache-Control no-store
+	@app path /healthz /v1/devices /v1/commands /v1/commands/* /v1/access/* /v1/app/events
+	route {
+		reverse_proxy @app {$LINK_UPSTREAM}
+		respond 404
+	}
+}

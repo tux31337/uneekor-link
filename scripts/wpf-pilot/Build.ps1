@@ -1,8 +1,10 @@
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
-    [switch]$Frontend
+    [switch]$Frontend,
+    [switch]$SharedPc
 )
 $ErrorActionPreference = 'Stop'
+if ($SharedPc) { $Frontend = $true }
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $native = (Resolve-Path "$root\..\uneekor-launcher").Path
 $debug = "$native\Build\Debug"
@@ -28,7 +30,8 @@ $support = $debug
 if ($Frontend) {
     $support = "$stage\support"
     $xml.SelectSingleNode("//PackageReference[@Include='Sentry']").SetAttribute('ExcludeAssets','build;buildTransitive;analyzers')
-    python "$PSScriptRoot\frontend.py" $stage
+    $options = if ($SharedPc) { '--shared-pc' }
+    python "$PSScriptRoot\frontend.py" $stage $options
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the frontend launcher' }
     foreach ($name in 'UneekorLauncherSettings','UneekorLaunchMonitor') {
         $platform = if ($name -eq 'UneekorLaunchMonitor') { 'x86' } else { 'x64' }
@@ -56,7 +59,7 @@ foreach ($name in 'libcurl-d.dll','libcurl.dll','Valkyrie_LM.dll','zlib1.dll','z
     if ($Frontend -and $name -eq 'Valkyrie_LM.dll') { continue }
     Copy-Item -LiteralPath "$debug\$name" -Destination $out
 }
-if ($Frontend) { Copy-Item -LiteralPath "$PSScriptRoot\Start-Pilot.ps1" -Destination $out }
+if ($Frontend -and !$SharedPc) { Copy-Item -LiteralPath "$PSScriptRoot\Start-Pilot.ps1" -Destination $out }
 if (Test-Path -LiteralPath "$out\static") { throw 'Unexpected static web content' }
 Write-Output $out
 Get-FileHash -LiteralPath "$out\UneekorLauncher.dll"
