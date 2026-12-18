@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Uneekor Link | 휴대폰에서 PC까지</title>
+<style>
+:root {
+    --ink: #12253e; --sub: #415673; --line: #cfdce5; --paper: #f3f7fb;
+    --teal: #006d60; --mint: #e2f6ef; --blue: #2358af; --ice: #eaf2ff;
+    --amber: #8f4a0c; --sand: #fff4df; --mono: Consolas, "SFMono-Regular", monospace;
+    font: 16px/1.58 "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+    color: var(--ink); background: var(--paper); word-break: keep-all; overflow-wrap: anywhere;
+    scroll-padding-top: 74px;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, ul, ol, figure, dl, dd { margin: 0 }
+a { color: inherit; text-underline-offset: .2em }
+code { font: .94em/1.45 var(--mono); color: var(--blue); overflow-wrap: anywhere }
+h1, h2 { font-size: clamp(27px, 3.25vw, 38px); line-height: 1.3; letter-spacing: -.045em; text-wrap: balance }
+h3 { font-size: 1.15rem; letter-spacing: -.025em }
+p { color: var(--sub) }
+strong, th, dt { font-weight: 700; color: var(--ink) }
+header { background: var(--ink); color: white; position: sticky; top: 0; z-index: 2 }
+nav, main { width: min(1120px, 100%); margin: auto }
+nav, .brand, .contents, .chapter, footer { display: flex; align-items: center }
+nav { padding: 0 24px; justify-content: space-between; min-height: 62px; gap: 16px }
+nav a { text-decoration: none }
+.brand { font-size: 20px; font-weight: 700; letter-spacing: -.6px; gap: 9px }
+.contents { gap: clamp(12px, 2.1vw, 30px); font-size: 14px; color: #e2eafa }
+.contents a { padding: 12px 0 }
+nav a:hover, nav a:focus-visible { color: #67e3c9; text-decoration: underline }
+main { padding: 24px 12px }
+section { padding: clamp(24px, 4vw, 50px); background: white; margin-bottom: 22px; border-radius: 14px }
+.chapter, footer { justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px }
+.chapter { margin-bottom: 14px; font-weight: 700; color: var(--teal) }
+.chapter span { color: #5d7088; font-size: 12px; letter-spacing: .11em }
+.lead { font-size: 1.06rem; margin: 10px 0 26px; line-height: 1.7 }
+footer { color: var(--sub); border-top: 1px solid var(--line); padding-top: 13px; margin-top: 28px }
+.note { background: var(--mint); border-left: 4px solid var(--teal); padding: 14px 19px; line-height: 1.65; margin-top: 20px; color: #143f3a }
+.note strong { color: var(--teal); margin-right: .5em }
+.lead + .note { margin-top: 0 }
+.notice { color: #673d16; background: var(--sand); border-color: #d18a3a }
+.notice strong { color: var(--amber) }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 24px }
+.columns p { margin-top: 6px }
+.map { display: grid; grid-template-columns: 1fr .52fr 1fr .52fr 1fr; align-items: center; text-align: center }
+.journey { background: var(--paper); border-radius: 12px; padding: 26px 18px }
+.journey svg { display: block; width: min(100%, 210px); margin: 0 auto 12px }
+.journey h3 { margin-bottom: 4px }
+.journey p, .stack p { font-size: .93rem }
+.wire { display: grid; gap: 22px; font-size: .87rem; font-weight: 700; padding: 0 6px }
+.wire span, .msg { position: relative; color: var(--blue); border-bottom: 2px solid; padding-bottom: 6px }
+.wire span::after, .msg::after {
+    content: ""; position: absolute; width: 7px; height: 7px; bottom: -5.5px; right: 0;
+    border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
+.wire .return, .back .msg { color: var(--teal); border-bottom-style: dashed }
+.wire .return::after, .back .msg::after { right: auto; left: 0; transform: rotate(-135deg) }
+.journey .wire { margin-bottom: 76px }
+.system { grid-template-columns: 1fr .39fr 1.17fr .39fr 1fr }
+.stack { background: var(--paper); padding: 17px; border: 1px solid var(--line); border-radius: 10px }
+.stack h3 { font-size: 1rem; margin-bottom: 12px }
+.stack div { padding: 10px 6px; background: white; border: 1px solid var(--line); border-radius: 6px }
+.stack small { display: block; color: var(--sub); font-size: .86rem; padding: 5px 0 }
+.stack.central { background: #142b46; color: white; border-color: #142b46 }
+.central small { color: #bceee4 }
+.central div { color: var(--ink); background: var(--mint); border: none }
+.central p { color: #234e4a }
+.system .wire { font-family: var(--mono); font-size: .86rem; gap: 17px; padding: 0 9px }
+table { width: 100%; border-collapse: collapse; margin-top: 20px; text-align: left; font-size: .94rem }
+td, th { padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top }
+thead { background: var(--paper) }
+tbody td { color: var(--sub) }
+.matrix th:first-child { width: 36% }
+.matrix th:not(:first-child), .matrix td { text-align: center }
+.matrix td:last-child, .matrix th:last-child { width: 32%; text-align: left }
+.matrix .yes { color: var(--teal); font-weight: 700 }
+.lanes { --step: 15%; font-size: .93rem }
+.actors { display: grid; grid-template-columns: repeat(4, var(--step)) 1fr; align-items: center; text-align: center; font-weight: 700 }
+.actors b { padding: 7px 1px; background: var(--ink); color: white; border-right: 1px solid #59697d }
+.actors b:last-child { background: #e5edf7; color: var(--ink); text-align: left; padding-left: 20px; border: none }
+.timeline { list-style: none; padding: 0; position: relative }
+.timeline li { display: grid; grid-template-columns: repeat(3,var(--step)) 1fr; align-items: center; padding-left: 0; min-height: 39px; position: relative }
+.timeline li:nth-child(even) { background: #f6f9fb }
+.timeline li::before { content: ""; position: absolute; inset: 0 47.5% 0 7.5%; border-inline: 1px solid var(--line); background: linear-gradient(to right, transparent 33.1%, var(--line) 33.1% 33.4%, transparent 33.4% 66.6%, var(--line) 66.6% 66.9%, transparent 66.9%) }
+.timeline .msg { grid-row: 1; margin: 0 calc(-50% + 5px) 3px calc(50% + 5px); text-align: center; padding-bottom: 3px; font: 600 .89rem/1.3 var(--mono), "Noto Sans KR", sans-serif }
+.timeline .app { grid-column: 1 }
+.timeline .server { grid-column: 2 }
+.timeline .agent { grid-column: 3 }
+.timeline .explain { grid-area: 1/4; padding: 5px 0 5px calc(27.273% + 20px); color: var(--sub) }
+.direction { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+.paths { display: grid; gap: 12px }
+.path { display: grid; grid-template-columns: 1.12fr 1fr 1.22fr .96fr; gap: 28px; text-align: center; align-items: stretch }
+.path div { position: relative; background: var(--paper); padding: 14px 8px; border-radius: 8px }
+.path div::after { content: "→"; width: 28px; position: absolute; left: 100%; top: 50%; transform: translateY(-50%); color: var(--sub); font-size: 20px }
+.path div:last-child::after { content: none }
+.path div:first-child { background: var(--ice) }
+.path div:last-child { background: var(--mint) }
+.path p { font-size: .88rem; margin-top: 2px }
+.question { margin: 24px auto 0; width: fit-content; padding: 12px 33px; text-align: center; border-radius: 7px; color: white; background: var(--ink); position: relative }
+.branches { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; position: relative; padding-top: 32px }
+.branches::before, .branches::after { content: ""; position: absolute; border: solid var(--sub); border-width: 0 0 0 2px; left: 50%; top: 0; height: 16px }
+.branches::after { left: calc(25% - 7px); right: calc(25% - 7px); top: 16px; border-width: 2px 2px 0 }
+.branch { padding: 18px 22px; background: var(--paper); border-radius: 9px }
+.branch:last-child { background: var(--sand) }
+.branch h3 { margin-bottom: 8px }
+.branch p + p { margin-top: 5px }
+.branch:last-child code { color: var(--amber) }
+.branch code { font-weight: bold }
+.details { margin-top: 22px }
+.details strong { color: var(--blue) }
+.details p { margin-top: 4px }
+.tech { display: grid; grid-template-columns: .92fr 1.22fr; gap: 32px; align-items: start }
+.rust { background: var(--ink); color: white; padding: 23px 25px; border-radius: 10px }
+.rust h3 { color: #7ae4ce }
+.rust p + h3 { margin-top: 16px }
+.rust p { color: #f3f7fb; margin-top: 9px }
+.rust code { color: #99e9d9 }
+.rust p:last-child { border-top: 1px solid #49627d; padding-top: 12px; margin-top: 14px; font-size: .93rem; color: #c2d2e9 }
+.choices dt { font-size: 1.03rem; color: var(--teal) }
+.choices dd { margin-top: 3px; font-size: .95rem; color: var(--sub) }
+.choices dd + dt { border-top: 1px solid var(--line); padding-top: 11px; margin-top: 11px }
+@media screen and (max-width: 920px) {
+    section { padding: 28px 22px }
+    .stack { padding: 10px }
+    .lanes, .timeline .msg { font-size: .84rem }
+    .tech { gap: 18px }
+}
+@media screen and (max-width: 790px) {
+    :root { scroll-padding-top: 8px }
+    header { position: static }
+    nav { flex-direction: column; gap: 6px; align-items: start; padding: 14px 18px 10px }
+    .contents { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; gap: 0; text-align: center }
+    .contents a { padding: 9px 0 }
+    main { padding: 0 }
+    section { border-radius: 0; margin: 0 0 12px; padding: 28px 20px }
+    .chapter { font-size: 12px }
+    .chapter span { letter-spacing: .035em }
+    .lead { font-size: 1rem; margin-bottom: 18px }
+    .map, .columns, .branches, .tech { grid-template-columns: 1fr; gap: 16px }
+    .map { gap: 0 }
+    .journey { padding: 16px 10px }
+    .journey figcaption { text-align: left }
+    .journey figure { display: grid; grid-template-columns: min(42%, 165px) 1fr; align-items: center; gap: 12px }
+    .journey svg { margin: 0 }
+    .map .wire { justify-self: center; margin: 0; display: flex; justify-content: center; padding: 6px 0; gap: 16px; height: 68px }
+    .wire span { border: none; border-right: 2px solid; padding: 0 9px 0 0; display: flex; align-items: center }
+    .wire span::after { bottom: 1px; right: -5.5px; transform: rotate(135deg) }
+    .wire .return { border: none; border-left: 2px dashed; padding: 0 0 0 9px }
+    .wire .return::after { left: -5.5px; top: 1px; transform: rotate(-45deg) }
+    .stack { padding: 14px }
+    .note { padding: 12px 14px; font-size: .94rem }
+    .actors, .timeline li::before { display: none }
+    .timeline li { display: block; padding: 12px 8px; border-bottom: 1px solid var(--line) }
+    .direction { position: static; clip-path: none; font-weight: bold }
+    .timeline .msg { display: inline; margin: 0 0 0 6px; padding: 0; border: 0; font-size: .9rem }
+    .msg::after { content: none }
+    .timeline .explain { display: block; padding: 4px 0 0; font-size: .94rem }
+    .paths { grid-template-columns: 1fr 1fr; gap: 12px }
+    .path { display: grid; grid-template-columns: 1fr; grid-template-rows: repeat(4, 1fr); gap: 24px }
+    .path div { padding: 10px 5px; font-size: .92rem }
+    .path p { font-size: .83rem }
+    .path div::after { top: 100%; left: 50%; transform: translateX(-50%); content: "↓"; line-height: 24px }
+    .matrix, .matrix tbody { display: block }
+    .matrix thead { display: none }
+    .matrix tr { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); padding: 12px 0; gap: 4px }
+    .matrix th:first-child, .matrix td:last-child { width: auto; grid-column: span 2 }
+    .matrix td, .matrix th { border: none; padding: 0; font-size: .86rem }
+    .matrix td::before { font-weight: 400; color: var(--sub) }
+    .matrix td:nth-child(2)::before { content: "소유자  " }
+    .matrix td:nth-child(3)::before { content: "멤버  " }
+    .matrix td:not(:last-child) { text-align: left }
+    .matrix td:last-child { font-size: .82rem }
+    .branches { padding-top: 13px; padding-left: 14px; border-left: 2px solid var(--line) }
+    .branches::before, .branches::after { display: none }
+    .branch, .rust { padding: 16px }
+    .question { width: 100%; padding: 13px 6px; font-size: 1rem }
+}
+@page { size: A4 landscape; margin: 12mm 14mm }
+@media print {
+    :root { font-size: 15px; background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact }
+    header { display: none }
+    main, section { padding: 0; margin: 0; width: 100%; max-width: none }
+    section { display: flex; flex-direction: column; min-height: 184mm; border-radius: 0 }
+    section + section { break-before: page }
+    .chapter { margin-bottom: 14px }
+    h1, h2 { font-size: 35px }
+    .lead { margin: 10px 0 23px }
+    .timeline li { min-height: 35px }
+    .timeline .explain { padding-block: 3px }
+    .journey { padding-block: 25px }
+    .note { margin-top: 18px }
+    .stack { padding: 13px }
+    .stack div { padding-block: 8px }
+    .stack small { padding-block: 3px }
+    .branch { padding: 20px 23px }
+    .tech { gap: 34px }
+    footer { margin-top: auto; padding-top: 12px; font-size: 12px }
+}
+</style>
+</head>
+<body>
+<header>
+  <nav aria-label="구조도 목차">
+    <a class="brand" href="#overview">
+      <svg width="32" height="32" viewBox="0 0 36 36" fill="none" stroke-width="4.5" stroke-linecap="round" aria-hidden="true">
+        <path d="M15 12l5.5-5.5a7 7 0 0 1 10 10L25 22M21 24l-5.5 5.5a7 7 0 0 1-10-10L11 14" stroke="#4fdac2"/>
+        <path d="M12 24l12-12" stroke="#fff"/>
+      </svg>Uneekor Link
+    </a>
+    <div class="contents">
+      <a href="#overview">개요</a><a href="#system">시스템</a><a href="#command">명령 순서</a>
+      <a href="#access">등록과 권한</a><a href="#recovery">연결 복구</a><a href="#stack">기술 선택</a>
+    </div>
+  </nav>
+</header>
+<main>
+<section id="overview">
+  <div class="chapter">01　서비스 개요<span>UNEEKOR LINK　/　서울 019</span></div>
+  <h1>휴대폰으로 PC 런처를 여는 과정</h1>
+  <p class="lead">휴대폰과 PC가 각각 서울의 Link 서버에 연결됩니다. 휴대폰에서 ‘열기’를 누르면 PC가 창을 띄우고, 실제로 창이 보이는지 확인해 결과를 보냅니다.</p>
+  <div class="map journey">
+    <figure>
+      <svg viewBox="0 0 210 152" aria-hidden="true">
+        <ellipse cx="105" cy="144" rx="50" ry="5" fill="#dce6f0"/>
+        <rect x="65" y="4" width="80" height="140" rx="15" fill="#132942"/>
+        <rect x="70" y="10" width="70" height="127" rx="10" fill="white"/>
+        <path d="M97 16h16" stroke="#132942" stroke-width="4" stroke-linecap="round"/>
+        <rect x="76" y="27" width="58" height="54" rx="6" fill="#eaf2ff"/>
+        <rect x="92" y="37" width="26" height="18" rx="2" stroke="#2358af" stroke-width="2.4" fill="none"/>
+        <path d="M105 55v6m-8 0h16" stroke="#2358af" stroke-width="2.4"/>
+        <circle cx="90" cy="71" r="3.3" fill="#008570"/><path d="M98 71h22" stroke="#486584" stroke-width="3.5" stroke-linecap="round"/>
+        <rect x="76" y="89" width="58" height="26" rx="6" fill="#2358af"/>
+        <text x="105" y="107" fill="white" text-anchor="middle" font-weight="700" font-size="14">열기</text>
+        <path d="M95 130h20" stroke="#91a6bb" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="128" cy="111" r="14" fill="none" stroke="#6697e5" stroke-width="2"/>
+        <path d="M128 111l6 27 6-9 10-3Z" fill="#132942" stroke="white" stroke-width="1.5"/>
+      </svg>
+      <figcaption><h3>휴대폰 앱</h3><p>등록한 PC를 선택하고<br>런처 열기를 요청합니다.</p></figcaption>
+    </figure>
+    <div class="wire"><span>열기 요청</span><span class="return">결과 알림</span></div>
+    <figure>
+      <svg viewBox="0 0 210 152" aria-hidden="true">
+        <path d="M47 107C6 105 9 47 49 47C63 5 124 3 142 42C194 25 212 100 164 107Z" fill="#dceafe" stroke="#aac6f6" stroke-width="2"/>
+        <ellipse cx="109" cy="139" rx="70" ry="6" fill="#dae4ef"/>
+        <g fill="#172f4e">
+          <rect x="50" y="48" width="105" height="26" rx="5"/>
+          <rect x="50" y="78" width="105" height="26" rx="5"/>
+          <rect x="50" y="108" width="105" height="26" rx="5"/>
+        </g>
+        <path d="M63 61h30M63 91h30M63 121h30" stroke="#829dbd" stroke-width="5" stroke-linecap="round"/>
+        <g fill="#56dfbf"><circle cx="140" cy="61" r="4"/><circle cx="140" cy="91" r="4"/><circle cx="140" cy="121" r="4"/></g>
+        <path d="M151 89q10 8 23 8v12q0 21-23 30-23-9-23-30V97q13 0 23-8Z" fill="#007866" stroke="white" stroke-width="3"/>
+        <path d="M141 112l7 7 13-15" stroke="white" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+      </svg>
+      <figcaption><h3>Link 서버</h3><p>요청한 사람과 휴대폰에<br>제어 권한이 있는지 확인합니다.</p></figcaption>
+    </figure>
+    <div class="wire"><span>실행 허가</span><span class="return">창 상태</span></div>
+    <figure>
+      <svg viewBox="0 0 210 152" aria-hidden="true">
+        <ellipse cx="103" cy="141" rx="69" ry="5" fill="#dce6f0"/>
+        <path d="M87 108h32l6 25h-44Z" fill="#849eb8"/>
+        <path d="M69 135h68" stroke="#132942" stroke-width="6" stroke-linecap="round"/>
+        <rect x="13" y="14" width="180" height="105" rx="8" fill="#132942"/>
+        <rect x="19" y="20" width="168" height="90" rx="4" fill="#dceafe"/>
+        <rect x="33" y="30" width="140" height="70" rx="4" fill="white"/>
+        <path d="M33 34q0-4 4-4h132q4 0 4 4v8H33Z" fill="#486584"/>
+        <circle cx="42" cy="36" r="2" fill="white"/><circle cx="49" cy="36" r="2" fill="#50dbbf"/>
+        <path d="M43 52h20M43 62h16M43 72h18" stroke="#849eb8" stroke-width="4" stroke-linecap="round"/>
+        <rect x="73" y="48" width="92" height="45" rx="2" fill="#e2f6ef"/>
+        <path d="M73 81q27-12 50-6t42-6v24H73Z" fill="#8ad6bf"/>
+        <path d="M136 79V53l18 6-18 6" stroke="#006d60" stroke-width="2" fill="#007866"/>
+        <path d="M84 86q18-45 48-9" stroke="#2358af" stroke-width="2" stroke-dasharray="3 3" fill="none"/>
+        <circle cx="168" cy="105" r="21" fill="#007866" stroke="white" stroke-width="3"/>
+        <path d="M158 105l7 7 13-15" stroke="white" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+      </svg>
+      <figcaption><h3>Windows PC</h3><p>PC에 상주하는 Agent가<br>런처를 열고 결과를 보고합니다.</p></figcaption>
+    </figure>
+  </div>
+  <div class="columns">
+    <div><h3>어디까지 제어할 수 있나요?</h3><p>런처 창을 제어하고 장비와 제품 사용권을 확인할 수 있습니다. 소유자는 지원 PC에서 런처를 종료하거나 네 제품 중 하나를 실행할 수 있습니다.</p></div>
+    <div><h3>PC가 온라인인데 창이 안 보일 수도 있나요?</h3><p>네. 온라인은 PC의 Agent가 서버에 연결됐다는 뜻입니다. 런처를 종료해도 Agent는 연결을 유지하므로 PC에서 허용한 경우 다시 열 수 있습니다.</p></div>
+  </div>
+  <p class="note"><strong>성공의 기준</strong>서버가 요청을 받으면 ‘접수’입니다. PC에서 창이 실제로 보였다는 결과가 도착해야 ‘열기 성공’입니다.</p>
+  <footer><span>2026. 12. 18.　·　서울 개발 서버 019 v7 기준</span><span>Uneekor Link　/　01</span></footer>
+</section>
+
+<section id="system">
+  <div class="chapter">02　시스템 구조<span>UNEEKOR LINK　/　서울 019</span></div>
+  <h2>서버가 권한을 확인하고 PC가 실행합니다</h2>
+  <p class="lead">휴대폰은 PC의 주소를 몰라도 됩니다. 앱은 서버에 요청을 보내고, 서버는 등록된 PC의 Agent가 미리 열어 둔 연결로 명령을 전달합니다.</p>
+  <div class="map system">
+    <div class="stack">
+      <h3>휴대폰</h3>
+      <div><strong>React Native 앱</strong><p>회사 로그인 · PC 선택</p></div>
+      <small>요청과 상태 표시</small>
+      <div><strong>TypeScript 클라이언트</strong><p>요청 · 구독 · 재연결</p></div>
+    </div>
+    <div class="wire" aria-label="휴대폰이 HTTPS로 요청하고 WSS로 결과를 구독합니다"><span>HTTPS</span><span class="return">WSS</span></div>
+    <div class="stack central">
+      <h3>AWS 서울 · Lightsail</h3>
+      <div><strong>Caddy</strong><p>암호화된 접속 처리</p></div>
+      <small>요청 전달</small>
+      <div><strong>Rust · Axum · Tokio</strong><p>권한 검사 · 연결과 명령 관리</p></div>
+      <small>기록과 조회</small>
+      <div><strong>SQLite</strong><p>등록 · 권한 · 명령 이력</p></div>
+    </div>
+    <div class="wire" aria-label="PC가 연 WSS 연결로 명령과 결과를 주고받습니다"><span>WSS</span><span class="return">WSS</span></div>
+    <div class="stack">
+      <h3>Windows PC</h3>
+      <div><strong>C# · .NET 8 Agent</strong><p>서버 연결 · 실행 기록</p></div>
+      <small>Named Pipe · PC 내부</small>
+      <div><strong>WPF 런처</strong><p>창 제어 · 장비 확인 · 제품 실행</p></div>
+    </div>
+  </div>
+  <div class="columns">
+    <div><h3>로그인은 어디에서 확인하나요?</h3><p>Link 서버가 회사 계정 API로 로그인한 사용자와 휴대폰을 확인합니다. PC 접근 권한은 Link가 별도로 검사합니다.</p></div>
+    <div><h3>상태는 어떻게 갱신되나요?</h3><p>목록 조회와 명령 제출에는 HTTPS를 사용합니다. 앱과 Agent는 각각 보안 WebSocket(WSS)을 열어 변경 사항을 주고받습니다.</p></div>
+  </div>
+  <p class="note"><strong>코드 위치</strong>검수 앱의 PC 탭은 자체 클라이언트를 씁니다. 별도 SDK는 <code>packages/mobile-client</code>, 서버와 공통 메시지는 <code>crates/server</code>와 <code>crates/protocol</code>에 있습니다. 배포용 실행기는 <code>windows/Agent</code>입니다.</p>
+  <footer><span>서울 019 v7　·　모바일 SDK 0.5.0　·　Agent 0.19.2　·　OpenAPI 1.9.0</span><span>Uneekor Link　/　02</span></footer>
+</section>
+
+<section id="command">
+  <div class="chapter">03　명령 처리 순서<span>UNEEKOR LINK　/　서울 019</span></div>
+  <h2>‘열기’를 한 번 누르면 어떤 메시지가 오갈까요?</h2>
+  <p class="lead">이미 실행 중인 런처 창을 복원하는 예입니다. 휴대폰이 보낸 요청과 PC의 관찰 결과를 같은 명령 ID로 연결합니다.</p>
+  <figure class="lanes" aria-label="런처 열기 명령 처리 예시">
+    <div class="actors" aria-hidden="true"><b>휴대폰 앱</b><b>Link 서버</b><b>Agent</b><b>WPF 런처</b><b>이 단계에서 확인하는 내용</b></div>
+    <ol class="timeline">
+      <li><span class="direction">앱 → 서버</span><span class="msg app">launcher.open</span><span class="explain">대상 PC와 요청 키를 담아 열기를 요청합니다.</span></li>
+      <li class="back"><span class="direction">서버 → 앱</span><span class="msg app">202 Accepted</span><span class="explain">접수한 명령의 ID를 앱에 돌려줍니다.</span></li>
+      <li><span class="direction">서버 → Agent</span><span class="msg server">offer</span><span class="explain">실행할 동작과 명령 ID를 PC에 제안합니다.</span></li>
+      <li class="back"><span class="direction">Agent → 서버</span><span class="msg server">received</span><span class="explain">서버가 로그인·단말·PC 권한과 기한을 다시 확인합니다.</span></li>
+      <li><span class="direction">서버 → Agent</span><span class="msg server">start</span><span class="explain"><strong>서버가 시작 허가를 저장한 뒤</strong> PC에 전송합니다.</span></li>
+      <li class="back"><span class="direction">Agent → 서버</span><span class="msg server">started</span><span class="explain">Agent가 ID를 기록하고 기한을 확인한 뒤 시작을 알립니다.</span></li>
+      <li><span class="direction">Agent → 런처</span><span class="msg agent">창 표시 요청</span><span class="explain">같은 PC의 런처에 창을 복원하도록 요청합니다.</span></li>
+      <li class="back"><span class="direction">런처 → Agent</span><span class="msg agent">창 표시 확인</span><span class="explain">화면에서 실제로 창이 보이는지 확인합니다.</span></li>
+      <li class="back"><span class="direction">Agent → 서버</span><span class="msg server">finished</span><span class="explain">Agent가 관찰 결과와 시각을 기록한 뒤 보냅니다.</span></li>
+      <li><span class="direction">서버 → Agent</span><span class="msg server">result_ack</span><span class="explain">서버가 결과를 저장했다고 알려 재전송을 멈춥니다.</span></li>
+      <li class="back"><span class="direction">서버 → 앱</span><span class="msg app">목록 갱신</span><span class="explain">앱이 <code>succeeded</code>와 <code>window_visible</code>을 확인합니다.</span></li>
+    </ol>
+  </figure>
+  <p class="note"><strong>실시간 결과가 먼저 도착할 수 있습니다.</strong>앱은 늦게 받은 접수 응답으로 완료 상태를 덮어쓰지 않습니다.</p>
+  <footer><span>명령 접수　·　POST /shared/v1/commands　　　결과 조회　·　GET /shared/v1/commands/{id}</span><span>Uneekor Link　/　03</span></footer>
+</section>
+
+<section id="access">
+  <div class="chapter">04　등록과 권한<span>UNEEKOR LINK　/　서울 019</span></div>
+  <h2>누가 내 PC를 제어할 수 있나요?</h2>
+  <p class="lead">PC마다 소유자(Owner)는 한 명입니다. PC에서 첫 소유자를 승인하고, 소유자가 앱에서 멤버(Member)를 승인합니다.</p>
+  <div class="paths">
+    <div class="path">
+      <div><strong>미등록 PC</strong><p>런처에서 QR 발급</p></div>
+      <div><strong>첫 사용자</strong><p>앱에서 스캔 후 신청</p></div>
+      <div><strong>PC에서 승인</strong><p>표시된 신청자 확인</p></div>
+      <div><strong>소유자</strong><p>제어와 권한 관리</p></div>
+    </div>
+    <div class="path">
+      <div><strong>등록된 PC</strong><p>런처에서 새 QR 발급</p></div>
+      <div><strong>추가 사용자</strong><p>다른 계정으로 신청</p></div>
+      <div><strong>소유자 앱에서 승인</strong><p>대상 PC와 신청자 확인</p></div>
+      <div><strong>멤버</strong><p>허용된 동작 제어</p></div>
+    </div>
+  </div>
+  <table class="matrix" aria-label="PC 역할별 지원 기능">
+    <thead><tr><th scope="col">기능</th><th scope="col">소유자</th><th scope="col">승인된 멤버</th><th scope="col">필요한 조건</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">열기·최소화·최대화, 창·장비 조회</th><td class="yes">가능</td><td class="yes">가능</td><td>v4 이상 · 등록한 휴대폰</td></tr>
+      <tr><th scope="row">런처 종료</th><td class="yes">가능</td><td>불가</td><td>v5 이상 · 종료 전 사용자 확인</td></tr>
+      <tr><th scope="row">제품 사용권과 실행 조건 조회</th><td class="yes">가능</td><td class="yes">가능</td><td>v6 이상 · 앱과 런처가 같은 계정</td></tr>
+      <tr><th scope="row">제품 원격 실행</th><td class="yes">가능</td><td>불가</td><td>v7 · 같은 단말의 유효한 제품 조회</td></tr>
+      <tr><th scope="row">멤버 승인·회수, PC 등록 해제</th><td class="yes">가능</td><td>불가</td><td>멤버 본인은 나가기 가능</td></tr>
+    </tbody>
+  </table>
+  <p class="note"><strong>신청 중에는 제어할 수 없습니다.</strong>등록 QR은 5분간 유효하며 새로 발급하면 이전 QR은 폐기됩니다. 승인 후에도 앱은 PC의 온라인 상태와 지원 동작 목록(<code>supported_actions</code>)을 확인합니다.</p>
+  <footer><span>서울 019　·　휴대폰 목록 조회 가능　·　이메일 인증을 이용한 단말 변경은 비활성</span><span>Uneekor Link　/　04</span></footer>
+</section>
+
+<section id="recovery">
+  <div class="chapter">05　연결 복구<span>UNEEKOR LINK　/　서울 019</span></div>
+  <h2>연결이 끊기면 같은 명령을 또 실행할까요?</h2>
+  <p class="lead">사용자가 한 번 누른 동작에는 같은 요청 키를 씁니다. 서버가 명령 ID를 발급한 뒤에는 앱과 PC가 그 ID로 처리 결과를 추적합니다.</p>
+  <p class="note"><strong>앱이 접수 응답을 놓쳤다면</strong>원래 PC와 동작, 같은 <code>request_key</code>로 다시 요청합니다. 이 요청을 이미 접수한 서버는 기존 명령 ID와 상태를 반환합니다.</p>
+  <h3 class="question">PC 연결이 끊기기 전에 서버가 시작 허가를 저장했나요?</h3>
+  <div class="branches">
+    <div class="branch">
+      <h3>아니요 · 허가 전</h3>
+      <p>실행 허가가 없어 PC는 동작을 시작하지 않습니다. 이때 연결이 끊기면 <code>failed</code>로 기록합니다.</p>
+      <p>접수 후 30초 안에 시작 허가를 받지 못해 기한이 먼저 지나면 <code>expired</code>로 처리합니다.</p>
+    </div>
+    <div class="branch">
+      <h3>네 · 허가 후, 결과 도착 전</h3>
+      <p>PC가 이미 실행했을 수 있습니다. 연결이 끊기거나 허가 후 90초간 결과가 없으면 <code>unknown</code>으로 기록합니다.</p>
+      <p>앱은 ‘결과 확인 중’으로 표시하고 같은 ID로 조회합니다. 새 키로 자동 실행하지 않습니다.</p>
+    </div>
+  </div>
+  <div class="details">
+    <h3>PC가 같은 등록으로 다시 연결되면</h3>
+    <p>Agent는 서버가 확인하지 않은 결과를 같은 명령 ID로 다시 보냅니다. 서버는 뒤늦은 결과로 <code>unknown</code>을 갱신합니다. <strong>Agent는 서버가 저장을 확인해도 실행 기록을 남겨 중복 실행을 막습니다.</strong></p>
+  </div>
+  <p class="note notice"><strong>결과와 현재 상태는 다릅니다.</strong>이전에 열었던 창이 지금은 닫혔을 수 있어 현재 창은 최신 보고를 기준으로 표시합니다.</p>
+  <footer><span>등록을 해제한 뒤 새로 등록한 PC에는 이전 명령과 권한이 이어지지 않습니다.</span><span>Uneekor Link　/　05</span></footer>
+</section>
+
+<section id="stack">
+  <div class="chapter">06　기술 선택과 개발 현황<span>UNEEKOR LINK　/　서울 019</span></div>
+  <h2>Rust가 원격 제어 서버에 잘 맞는 이유</h2>
+  <p class="lead">여러 PC와 휴대폰이 동시에 연결됩니다. Rust는 서버가 연결과 명령 상태를 다룰 때 생기기 쉬운 오류를 개발 단계에서 찾아줍니다.</p>
+  <div class="tech">
+    <div class="rust">
+      <h3>실패와 미확인을 구분하는 타입</h3>
+      <p>명령 상태를 <code>CommandState</code>라는 열거형으로 정의합니다. 실패(<code>Failed</code>)와 결과 미확인(<code>Unknown</code>)을 각각 처리할 수 있습니다.</p>
+      <p>모든 상태를 개별적으로 처리하는 <code>match</code>에서 새 상태를 누락하면 컴파일러가 알려 줍니다.</p>
+      <h3>여러 연결을 안전하게 관리</h3>
+      <p>소유권과 타입 검사는 안전한 Rust 코드에서 메모리 사용 오류와 데이터 경쟁을 막습니다. 별도의 가비지 컬렉터 없이 메모리를 관리합니다.</p>
+      <p>소유권 규칙을 익히는 데 시간이 필요합니다. 실제 동시 접속 수와 응답 속도는 부하 시험으로 확인해야 합니다.</p>
+    </div>
+    <dl class="choices">
+      <dt>Axum과 Tokio · 요청과 실시간 연결</dt>
+      <dd>Axum이 HTTP와 WebSocket 경로를 처리하고, Tokio가 여러 연결의 입출력을 비동기로 관리합니다.</dd>
+      <dt>Serde · 메시지 형식</dt>
+      <dd>Rust 타입을 JSON으로 변환합니다. 앱과 PC도 같은 필드 이름과 상태값을 사용해야 합니다.</dd>
+      <dt>SQLite · 중복 실행 방지와 복구</dt>
+      <dd>서버가 재시작해도 요청 키와 시작 허가를 확인할 수 있습니다. 현재 서버는 DB 작업을 한 번에 하나씩 처리합니다.</dd>
+      <dt>C#과 TypeScript · 기존 앱 연동</dt>
+      <dd>C# Agent는 WPF 런처와 통신 코드를 공유합니다. 모바일 SDK는 앱 화면이 네트워크 재연결을 직접 처리하는 부담을 줄입니다.</dd>
+    </dl>
+  </div>
+  <p class="note notice"><strong>서울 v7의 원격 실행</strong>등록한 소유자가 GameDay, VIEW, Refine+, AIMY 중 하나를 선택합니다. 조회 결과는 접수 후 30초 안에 한 번만 쓸 수 있습니다. 모의 실행을 확인했고 실제 장비와 제품 창은 검수가 남아 있습니다.</p>
+  <footer><span>확인 근거　·　배포 인계 기록, HTTP·WebSocket 명세, Rust·Agent·모바일 SDK 소스</span><span>Uneekor Link　/　06</span></footer>
+</section>
+</main>
+</body>
+</html>

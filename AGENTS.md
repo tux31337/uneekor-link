@@ -7,6 +7,7 @@
 | 작업 | 먼저 읽을 지침 |
 | --- | --- |
 | 진행 중인 작업 재개·인계 | [인계 현황](docs/handoff.md)에서 현재 단계와 다음 행동을 확인한다. 단계나 결정이 바뀌면 [개발과 인계](docs/workflow.md)에 따라 해당 작업 문서와 현황을 갱신한다. |
+| 프로젝트 구조 설명·팀 공유용 도식 갱신 | [구조도 스킬](.agents/skills/link-architecture/SKILL.md)에서 배포 기록과 작업본을 대조하는 방법과 [구조도](docs/architecture.html)의 편집 기준을 확인한다. |
 | Rust·TypeScript 구현, 리팩터링, 코드 리뷰 | [Link 개발 규약](.agents/skills/link-conventions/SKILL.md)에서 변경할 모듈과 함께 점검할 계약을 찾는다. |
 | 테스트 선택, 버그 재현, 변경 검증 | [검증 가이드](.agents/skills/link-conventions/references/testing.md)에서 변경 범위에 맞는 명령과 확인 항목을 고른다. |
 | 커밋 메시지 작성, 커밋 요청 처리 | [커밋 스킬](.agents/skills/commit-message/SKILL.md)에 따라 변경 범위와 영어 제목을 확인한다. |

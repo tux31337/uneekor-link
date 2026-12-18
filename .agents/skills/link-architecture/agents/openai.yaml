@@ -1,0 +1,4 @@
+interface:
+  display_name: "Uneekor Link 구조도"
+  short_description: "실제 코드와 배포 기록을 대조해 팀 공유용 구조도와 명령 흐름을 정리합니다"
+  default_prompt: "$link-architecture로 현재 Uneekor Link 구조와 기술 선택, 권한, 명령 처리와 복구 흐름을 팀 공유용으로 최신화해 줘."
