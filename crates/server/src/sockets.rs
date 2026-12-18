@@ -1,8 +1,9 @@
 use super::*;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use link_protocol::{
-    supported_actions, AppHello, FromAgent, DEV_DEVICE, MONITOR_VERSION, WINDOW_STATUS_VERSION,
+use axum::extract::{
+    ws::{Message, WebSocket, WebSocketUpgrade},
+    RawQuery,
 };
+use link_protocol::{supported_actions, AppHello, FromAgent, DEV_DEVICE, MONITOR_VERSION};
 use serde::de::DeserializeOwned;
 use tokio::time::timeout;
 
@@ -26,8 +27,16 @@ async fn send(ws: &mut WebSocket, value: &impl serde::Serialize) -> anyhow::Resu
 
 pub(super) async fn app_events(
     State(app): State<App>,
+    RawQuery(query): RawQuery,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
+    // Old servers ignore this query and still accept the original subscribe frame.
+    let version = match query.as_deref() {
+        Some("version=7") => GAME_START_VERSION,
+        Some("version=6") => SOFTWARE_VERSION,
+        Some("version=5") => LAUNCHER_EXIT_VERSION,
+        _ => WINDOW_STATUS_VERSION,
+    };
     let slot = app
         .app_sockets
         .clone()
@@ -38,11 +47,11 @@ pub(super) async fn app_events(
         .max_message_size(4096)
         .on_upgrade(move |socket| async move {
             let _slot = slot;
-            app_session(app, socket).await;
+            app_session(app, socket, version).await;
         }))
 }
 
-async fn app_session(app: App, mut socket: WebSocket) {
+async fn app_session(app: App, mut socket: WebSocket, version: u8) {
     let Some(AppHello::Subscribe {
         access_token,
         client_id,
@@ -74,7 +83,10 @@ async fn app_session(app: App, mut socket: WebSocket) {
             }
             verified = Instant::now();
         }
-        let Ok(snapshot) = app.snapshot(owner.clone()).await else {
+        let Ok(snapshot) = app
+            .snapshot(owner.clone(), version, client_id.clone())
+            .await
+        else {
             return;
         };
         if send(&mut socket, &snapshot).await.is_err() {
@@ -100,15 +112,28 @@ pub(super) async fn agent(
 ) -> ApiResult<Response> {
     let token = auth::bearer(&headers)?;
     let mut launcher = None;
-    let hash = match &*app.auth {
+    let registration = match &*app.auth {
         auth::Auth::Development { agent, .. } if token == agent => None,
         auth::Auth::Development { .. } => return Err(auth::unauthorized()),
         auth::Auth::Account { .. } => {
             let hash = pairing::digest(token);
-            let (_, owner) = app
-                .with_hub(move |hub| Ok(hub.store.identify(&hash)?))
-                .await?
-                .ok_or_else(auth::unauthorized)?;
+            let expected = headers.get("link-device-id").cloned();
+            let (device, owner) = app
+                .with_hub(move |hub| {
+                    let (device, owner) =
+                        hub.store.identify(&hash)?.ok_or_else(auth::unauthorized)?;
+                    if hub.store.shared() {
+                        let valid = match expected {
+                            Some(id) => id == device.as_str(),
+                            None => !hub.store.was_unlinked(&hash)?,
+                        };
+                        if !valid {
+                            return Err(auth::unauthorized());
+                        }
+                    }
+                    Ok((device, owner))
+                })
+                .await?;
             if app.auth.first_pc() {
                 let access = headers
                     .get("link-account-token")
@@ -120,20 +145,40 @@ pub(super) async fn agent(
                 }
                 launcher = Some((login, owner));
             }
-            Some(hash)
+            Some((hash, device))
         }
     };
-    Ok(ws
+    let extended = app.auth.shared_pc() && !app.window_controls_only;
+    // Existing Agents look for an exact "5" and would silently drop back to v4.
+    // The extra capability header keeps v6 support on a pre-v7 server.
+    let wants_games = app_version(&headers) == GAME_START_VERSION
+        || (app_version(&headers) == SOFTWARE_VERSION
+            && headers.get("link-game-start").is_some_and(|v| v == "7"));
+    let negotiated = if app.game_start && wants_games {
+        GAME_START_VERSION
+    } else if app_version(&headers) >= SOFTWARE_VERSION {
+        SOFTWARE_VERSION
+    } else {
+        LAUNCHER_EXIT_VERSION
+    };
+    let mut response = ws
         .max_frame_size(4096)
         .max_message_size(4096)
-        .on_upgrade(move |socket| agent_session(app, socket, hash, launcher)))
+        .on_upgrade(move |socket| agent_session(app, socket, registration, launcher, negotiated));
+    if extended {
+        response
+            .headers_mut()
+            .insert(PROTOCOL_HEADER, u16::from(negotiated).into());
+    }
+    Ok(response)
 }
 
 async fn agent_session(
     app: App,
     mut socket: WebSocket,
-    hash: Option<[u8; 32]>,
+    registration: Option<([u8; 32], String)>,
     launcher: Option<(auth::Login, String)>,
+    negotiated: u8,
 ) {
     let Some(FromAgent::Hello { version, mode }) = first(&mut socket).await else {
         return;
@@ -141,7 +186,17 @@ async fn agent_session(
     let Some(actions) = supported_actions(version, mode) else {
         return;
     };
-    if app.auth.shared_pc() && version != WINDOW_STATUS_VERSION {
+    if version == GAME_START_VERSION && negotiated != GAME_START_VERSION {
+        return;
+    }
+    if matches!(
+        version,
+        LAUNCHER_EXIT_VERSION | SOFTWARE_VERSION | GAME_START_VERSION
+    ) {
+        if !app.auth.shared_pc() || app.window_controls_only {
+            return;
+        }
+    } else if app.auth.shared_pc() && version != WINDOW_STATUS_VERSION {
         return;
     }
     if app.window_controls_only && actions.contains(&Action::GamedayStart) {
@@ -154,9 +209,13 @@ async fn agent_session(
     let connected = app
         .with_hub(move |hub| {
             hub.maintain(now_ms())?;
-            // Revocation may have raced with the WebSocket handshake.
-            let (device, owner) = match hash {
-                Some(hash) => hub.store.identify(&hash)?.ok_or_else(auth::unauthorized)?,
+            // A re-registration between upgrade and Hello may reuse the installation key.
+            let (device, owner) = match registration {
+                Some((hash, expected)) => hub
+                    .store
+                    .identify(&hash)?
+                    .filter(|(device, _)| *device == expected)
+                    .ok_or_else(auth::unauthorized)?,
                 None => (DEV_DEVICE.to_owned(), store::DEV_OWNER.to_owned()),
             };
             if hub.store.mode(&device)? != mode {
@@ -181,6 +240,7 @@ async fn agent_session(
                     last_seen: Instant::now(),
                     launcher: login,
                     pending_start: None,
+                    software: Default::default(),
                 },
             );
             Ok(device)
@@ -217,9 +277,22 @@ async fn agent_session(
                 }
                 let target = device.clone();
                 let response = app.with_hub(move |hub| {
-                    if let Some(phone) = controller {
+                    if let Some(pending) = controller {
                         let session = hub.sessions.get(&target).ok_or_else(auth::unauthorized)?;
-                        phone.authorize(&hub.store, &target)?;
+                        pending.phone.authorize_action(&hub.store, &target, pending.action)?;
+                        let game = hub.store.shared() && pending.action.start_product().is_some();
+                        let now = now_ms();
+                        if (game || pending.action == Action::SoftwareStatus) && !session.ready_to_query(&pending.id, now) {
+                            return Err(auth::unauthorized());
+                        }
+                        if game && (pending.launcher_instance.is_none() || session.game_target(now) != pending.launcher_instance) {
+                            return Err(auth::unauthorized());
+                        }
+                        if pending.action == Action::LauncherExit {
+                            if let Some(current) = session.exit_target(now_ms())? {
+                                if Some(current) != pending.launcher_instance { return Err(auth::unauthorized()); }
+                            }
+                        }
                         if !hub.store.owns(&session.owner, &target)? {
                             return Err(auth::unauthorized());
                         }
@@ -272,10 +345,24 @@ fn process(
         }
         FromAgent::Heartbeat => Some(FromServer::HeartbeatAck),
         FromAgent::MonitorStatus(status) => {
-            if !matches!(session.version, MONITOR_VERSION | WINDOW_STATUS_VERSION) {
+            if !matches!(
+                session.version,
+                MONITOR_VERSION
+                    | WINDOW_STATUS_VERSION
+                    | LAUNCHER_EXIT_VERSION
+                    | SOFTWARE_VERSION
+                    | GAME_START_VERSION
+            ) {
                 return Err(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"));
             }
             // Delayed observations must not renew a newer one or keep a stale login online.
+            if session.version >= LAUNCHER_EXIT_VERSION
+                && session.current_window(now).is_none_or(|s| {
+                    matches!(s.state, LauncherState::Stopped | LauncherState::Unknown)
+                })
+            {
+                return Ok(None);
+            }
             if fresh_sample(
                 now,
                 status.observed_at_ms,
@@ -287,7 +374,24 @@ fn process(
             return Ok(None);
         }
         FromAgent::LauncherStatus(status) => {
-            if session.version != WINDOW_STATUS_VERSION {
+            let valid = match (session.version, status.control) {
+                (WINDOW_STATUS_VERSION, None) => status.state != LauncherState::Stopped,
+                (LAUNCHER_EXIT_VERSION | SOFTWARE_VERSION | GAME_START_VERSION, Some(control)) => {
+                    (!control.game_start
+                        || (session.version == GAME_START_VERSION
+                            && control.software_revision.is_some()))
+                        && control
+                            .instance
+                            .is_none_or(|id| !id.is_nil() && status.state != LauncherState::Stopped)
+                        && control.software_revision.is_none_or(|id| {
+                            session.version >= SOFTWARE_VERSION
+                                && !id.is_nil()
+                                && control.instance.is_some()
+                        })
+                }
+                _ => false,
+            };
+            if !valid {
                 return Err(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"));
             }
             if fresh_sample(
@@ -295,14 +399,34 @@ fn process(
                 status.observed_at_ms,
                 session.window.map(|w| w.observed_at_ms),
             ) {
+                if session.version >= LAUNCHER_EXIT_VERSION
+                    && (matches!(
+                        status.state,
+                        LauncherState::Stopped | LauncherState::Unknown
+                    ) || session.window.and_then(|s| s.control?.instance)
+                        != status.control.and_then(|c| c.instance))
+                {
+                    session.monitor = None;
+                }
+                if session.window.and_then(|s| s.control?.instance)
+                    != status.control.and_then(|c| c.instance)
+                {
+                    session.software.clear();
+                }
                 session.window = Some(status);
+                session.expire_software(now);
                 hub.device_changed(device, &owner)?;
             }
             return Ok(None);
         }
         FromAgent::Received { command_id } => {
+            let deadline = session.query_deadline(&command_id);
+            if deadline.is_some_and(|at| now >= at) {
+                return Err(ApiError::new(StatusCode::CONFLICT, "conditions_changed"));
+            }
             hub.store
                 .grant(device, &command_id, now)?
+                .map(|start_by| deadline.map_or(start_by, |at| start_by.min(at)))
                 .map(|deadline| FromServer::Start {
                     command_id,
                     start_by_ms: deadline,
@@ -315,6 +439,7 @@ fn process(
         }
         FromAgent::Finished { command_id, result } => {
             hub.store.finish(device, &command_id, result, now)?;
+            session.observe_software(&command_id, result, now);
             Some(FromServer::ResultAck { command_id })
         }
     };
@@ -380,6 +505,7 @@ mod tests {
             last_seen: Instant::now(),
             launcher: None,
             pending_start: None,
+            software: Default::default(),
             outbound: mpsc::channel(1).0,
             _cancel: tokio::sync::oneshot::channel().0,
         };
@@ -432,6 +558,7 @@ mod tests {
             FromAgent::LauncherStatus(LauncherStatus {
                 state: link_protocol::LauncherState::Tray,
                 observed_at_ms,
+                control: None,
             })
         };
         hub.sessions.get_mut(DEV_DEVICE).unwrap().version = MONITOR_VERSION;
@@ -449,6 +576,47 @@ mod tests {
         assert!(hub.sessions[DEV_DEVICE].window.is_none());
         assert!(hub.sessions[DEV_DEVICE].monitor.is_some());
         assert!(!other.has_changed().unwrap());
+    }
+
+    #[test]
+    fn exit_needs_a_process_observation_and_is_not_part_of_v4() {
+        use link_protocol::CommandState;
+        let mode = AgentMode::Launcher;
+        let v5 = supported_actions(LAUNCHER_EXIT_VERSION, mode).unwrap();
+        let v4 = supported_actions(WINDOW_STATUS_VERSION, mode).unwrap();
+        assert_eq!(&v5[..5], v4);
+        assert_eq!(&v5[5..], &[Action::LauncherExit]);
+        assert!(supported_actions(LAUNCHER_EXIT_VERSION, AgentMode::Simulator).is_none());
+        let exit = |r: AgentResult| r.resolve(mode, Action::LauncherExit);
+        assert!(exit(AgentResult::WindowTray { observed_at_ms: 1 }).is_none());
+        assert!(exit(AgentResult::LauncherExited { observed_at_ms: 0 }).is_none());
+        assert!(exit(AgentResult::LauncherStopped { observed_at_ms: 1 }).is_none());
+        assert!(exit(AgentResult::LaunchDisabled {}).is_none());
+        assert_eq!(
+            exit(AgentResult::LauncherExitUnconfirmed {}),
+            Some((
+                CommandState::Unknown,
+                Outcome::LauncherExitUnconfirmed,
+                None
+            ))
+        );
+        for r in [
+            AgentResult::SessionLocked {},
+            AgentResult::SimulatorBusy {},
+            AgentResult::UpdateInProgress {},
+            AgentResult::OccupancyUnknown {},
+        ] {
+            let (state, _, observed) = exit(r).unwrap();
+            assert_eq!((state, observed), (CommandState::Failed, None));
+        }
+        let observed = AgentResult::LauncherExited { observed_at_ms: 42 };
+        assert_eq!(
+            exit(observed),
+            Some((CommandState::Succeeded, Outcome::LauncherExited, Some(42)))
+        );
+        for action in v4 {
+            assert!(observed.resolve(mode, *action).is_none());
+        }
     }
 
     #[test]

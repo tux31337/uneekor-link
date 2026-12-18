@@ -5,8 +5,11 @@ use link_protocol::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
+mod controllers;
+pub mod otp;
 mod shared;
-pub use shared::SharedPc;
+pub use controllers::Phone;
+pub use shared::{SharedPc, UnlinkPreview, UnlinkResult};
 
 pub const DEV_OWNER: &str = "local-dev";
 const ACTIVE: &str = "json_extract(data, '$.state') IN ('accepted','delivered','running')";
@@ -32,7 +35,8 @@ impl Store {
 
     pub fn open_first_pc(db: Connection) -> Result<Self> {
         ensure!(
-            !db.table_exists(None, "pc_installations")?,
+            !db.table_exists(None, "pc_installations")?
+                && !db.table_exists(None, "shared_installations")?,
             "shared-pc requires its own database"
         );
         // The test pairing flow authorizes by account alone. Never mix its grants with QR grants.
@@ -234,7 +238,7 @@ impl Store {
     pub fn snapshot(&self, owner: &str, online: impl Fn(&str) -> bool) -> Result<Snapshot> {
         let mut devices_stmt = self.0.prepare(if self.shared() {
             "SELECT d.id,r.name,d.last_seen_ms,d.is_launcher,d.owner=?1,i.owner_hint
-             FROM devices d JOIN registrations r ON d.id=r.device_id JOIN pc_installations i ON i.device_id=d.id
+             FROM devices d JOIN registrations r ON d.id=r.device_id JOIN shared_installations i ON i.device_id=d.id
              WHERE d.id<>?2 AND (d.owner=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))
              ORDER BY d.rowid"
         } else {
@@ -274,6 +278,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut stmt = self.0.prepare(if self.shared() {
             "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
+             JOIN registrations r ON r.device_id=d.id
              WHERE EXISTS (SELECT 1 FROM request_keys k WHERE k.owner=?1 AND k.command_id=c.id)
              AND (d.owner=?1 OR EXISTS(SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))
              ORDER BY c.rowid DESC LIMIT 20"
@@ -298,6 +303,7 @@ impl Store {
             .query_row(
                 if self.shared() {
                     "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
+                     JOIN registrations r ON r.device_id=d.id
                      WHERE c.id=?1 AND EXISTS(SELECT 1 FROM request_keys k WHERE k.owner=?2 AND k.command_id=c.id)
                      AND (d.owner=?2 OR EXISTS(SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?2 AND m.approved=1))"
                 } else {
@@ -323,6 +329,16 @@ impl Store {
             )
             .optional()?;
         Ok(data.map(|json| serde_json::from_str(&json)).transpose()?)
+    }
+
+    // Admission runs under the Hub lock. An in-flight retry must reach accept() even
+    // when the first submission has already consumed its software observation.
+    pub fn has_active(&self, device: &str) -> Result<bool> {
+        Ok(self.0.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM commands WHERE device_id=?1 AND {ACTIVE})"),
+            [device],
+            |row| row.get(0),
+        )?)
     }
 
     // Caller serializes submission, device admission and dispatch under the same lock.
@@ -383,7 +399,7 @@ impl Store {
     }
 
     fn record(
-        &self,
+        db: &Connection,
         cmd: &mut Command,
         state: CommandState,
         outcome: Option<Outcome>,
@@ -393,7 +409,7 @@ impl Store {
         cmd.state = state;
         cmd.outcome = outcome;
         cmd.updated_at_ms = now;
-        self.0.execute(
+        db.execute(
             "UPDATE commands SET data=?1, granted_ms=COALESCE(granted_ms,?2)
              WHERE id=?3 AND device_id=?4",
             params![serde_json::to_string(cmd)?, grant, cmd.id, cmd.device_id],
@@ -421,7 +437,8 @@ impl Store {
             return Ok(None);
         }
         if now >= cmd.start_by_ms {
-            self.record(
+            Self::record(
+                &self.0,
                 &mut cmd,
                 CommandState::Expired,
                 Some(Outcome::StartDeadlineElapsed),
@@ -431,14 +448,21 @@ impl Store {
             return Ok(None);
         }
         // Commit the permission before it can reach the wire. Disconnect is now ambiguous.
-        self.record(&mut cmd, CommandState::Delivered, None, now, Some(now))?;
+        Self::record(
+            &self.0,
+            &mut cmd,
+            CommandState::Delivered,
+            None,
+            now,
+            Some(now),
+        )?;
         Ok(Some(cmd.start_by_ms))
     }
 
     pub fn started(&self, device: &str, id: &str, now: i64) -> Result<()> {
         if let Some(mut cmd) = self.device_command(device, id)? {
             if cmd.state == CommandState::Delivered {
-                self.record(&mut cmd, CommandState::Running, None, now, None)?;
+                Self::record(&self.0, &mut cmd, CommandState::Running, None, now, None)?;
             }
         }
         Ok(())
@@ -462,16 +486,25 @@ impl Store {
             "command has no outstanding execution permission"
         );
         cmd.observed_at_ms = observed_at_ms;
-        self.record(&mut cmd, state, Some(outcome), now, None)
+        Self::record(&self.0, &mut cmd, state, Some(outcome), now, None)
     }
 
     // A crash can interrupt recovery; each persisted transition is independently retryable.
     pub fn recover(&self, now: i64, connected: impl Fn(&str) -> bool) -> Result<bool> {
-        let mut stmt = self.0.prepare(&format!(
-            "SELECT data,granted_ms FROM commands WHERE {ACTIVE}"
+        Self::recover_commands(&self.0, now, None, connected)
+    }
+
+    fn recover_commands(
+        db: &Connection,
+        now: i64,
+        device: Option<&str>,
+        connected: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        let mut stmt = db.prepare(&format!(
+            "SELECT data,granted_ms FROM commands WHERE {ACTIVE} AND (?1 IS NULL OR device_id=?1)"
         ))?;
         let rows = stmt
-            .query_map([], |row| {
+            .query_map([device], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -489,7 +522,7 @@ impl Store {
                 None if disconnected => (CommandState::Failed, Outcome::DisconnectedBeforeStart),
                 _ => continue,
             };
-            self.record(&mut cmd, state, Some(outcome), now, None)?;
+            Self::record(db, &mut cmd, state, Some(outcome), now, None)?;
             changed = true;
         }
         Ok(changed)

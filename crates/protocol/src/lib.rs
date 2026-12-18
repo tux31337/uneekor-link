@@ -6,6 +6,11 @@ pub const VERSION: u8 = 1;
 pub const LAUNCHER_CONTROLS_VERSION: u8 = 2;
 pub const MONITOR_VERSION: u8 = 3;
 pub const WINDOW_STATUS_VERSION: u8 = 4;
+pub const LAUNCHER_EXIT_VERSION: u8 = 5;
+pub const SOFTWARE_VERSION: u8 = 6;
+pub const GAME_START_VERSION: u8 = 7;
+pub const SOFTWARE_TTL_MS: i64 = 30_000;
+pub const PROTOCOL_HEADER: &str = "link-protocol";
 pub const MONITOR_TTL_MS: i64 = 30_000;
 pub const DEFAULT_PORT: u16 = 8787;
 pub const HEARTBEAT_SECS: u64 = 20;
@@ -33,10 +38,32 @@ pub enum Action {
     LauncherStatus,
     #[serde(rename = "device.status")]
     DeviceStatus,
+    #[serde(rename = "launcher.exit")]
+    LauncherExit,
+    #[serde(rename = "software.status")]
+    SoftwareStatus,
     #[serde(rename = "gameday.status")]
     GamedayStatus,
     #[serde(rename = "gameday.start")]
     GamedayStart,
+    #[serde(rename = "view.start")]
+    ViewStart,
+    #[serde(rename = "refine_plus.start")]
+    RefinePlusStart,
+    #[serde(rename = "aimy.start")]
+    AimyStart,
+}
+
+impl Action {
+    pub fn start_product(self) -> Option<Product> {
+        match self {
+            Self::GamedayStart => Some(Product::Gameday),
+            Self::ViewStart => Some(Product::View),
+            Self::RefinePlusStart => Some(Product::RefinePlus),
+            Self::AimyStart => Some(Product::Aimy),
+            _ => None,
+        }
+    }
 }
 
 // Version 1 agents cannot dispatch any other offer. Capabilities expire with the socket.
@@ -51,6 +78,36 @@ pub fn supported_actions(version: u8, mode: AgentMode) -> Option<&'static [Actio
             LauncherMaximize,
             LauncherStatus,
             DeviceStatus,
+        ]),
+        (LAUNCHER_EXIT_VERSION, AgentMode::Launcher) => Some(&[
+            LauncherOpen,
+            LauncherMinimize,
+            LauncherMaximize,
+            LauncherStatus,
+            DeviceStatus,
+            LauncherExit,
+        ]),
+        (SOFTWARE_VERSION, AgentMode::Launcher) => Some(&[
+            LauncherOpen,
+            LauncherMinimize,
+            LauncherMaximize,
+            LauncherStatus,
+            DeviceStatus,
+            LauncherExit,
+            SoftwareStatus,
+        ]),
+        (GAME_START_VERSION, AgentMode::Launcher) => Some(&[
+            LauncherOpen,
+            LauncherMinimize,
+            LauncherMaximize,
+            LauncherStatus,
+            DeviceStatus,
+            LauncherExit,
+            SoftwareStatus,
+            GamedayStart,
+            ViewStart,
+            RefinePlusStart,
+            AimyStart,
         ]),
         (LAUNCHER_CONTROLS_VERSION | MONITOR_VERSION, AgentMode::Launcher) => Some(&[
             LauncherOpen,
@@ -107,6 +164,34 @@ pub enum Outcome {
     WindowMinimized,
     WindowMaximized,
     WindowStateUnconfirmed,
+    LauncherExited,
+    LauncherStopped,
+    LauncherAlreadyStopped,
+    LauncherExitUnconfirmed,
+    LaunchDisabled,
+    LauncherNotInstalled,
+    UpdateInProgress,
+    SoftwareChecked,
+    GamedayAlreadyRunning,
+    ViewRunning,
+    ViewAlreadyRunning,
+    RefinePlusRunning,
+    RefinePlusAlreadyRunning,
+    AimyRunning,
+    AimyAlreadyRunning,
+    LoginRequired,
+    AccountMismatch,
+    LicenseRequired,
+    RefineOnly,
+    NotInstalled,
+    UpdateRequired,
+    RegistrationRequired,
+    CalibrationRequired,
+    DualDisplayRequired,
+    CheckFailed,
+    ConditionsChanged,
+    StartFailed,
+    StartUnconfirmed,
     DeviceConnected,
     DeviceDisconnected,
     DeviceReachable,
@@ -130,24 +215,235 @@ pub enum Outcome {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Product {
+    Gameday,
+    View,
+    RefinePlus,
+    Aimy,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum License {
+    Valid,
+    Missing,
+    RefineOnly,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SoftwareState {
+    Ready,
+    Blocked,
+    Running,
+    Starting,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SoftwareReason {
+    LoginRequired,
+    AccountMismatch,
+    LicenseRequired,
+    RefineOnly,
+    NotInstalled,
+    UpdateRequired,
+    UpdateInProgress,
+    DeviceNotConfigured,
+    DeviceDisconnected,
+    RegistrationRequired,
+    CalibrationRequired,
+    DualDisplayRequired,
+    SessionLocked,
+    SimulatorBusy,
+    OccupancyUnknown,
+    CheckFailed,
+}
+
+impl From<SoftwareReason> for Outcome {
+    fn from(reason: SoftwareReason) -> Self {
+        use SoftwareReason::*;
+        match reason {
+            LoginRequired => Self::LoginRequired,
+            AccountMismatch => Self::AccountMismatch,
+            LicenseRequired => Self::LicenseRequired,
+            RefineOnly => Self::RefineOnly,
+            NotInstalled => Self::NotInstalled,
+            UpdateRequired => Self::UpdateRequired,
+            UpdateInProgress => Self::UpdateInProgress,
+            DeviceNotConfigured => Self::DeviceNotConfigured,
+            DeviceDisconnected => Self::DeviceDisconnected,
+            RegistrationRequired => Self::RegistrationRequired,
+            CalibrationRequired => Self::CalibrationRequired,
+            DualDisplayRequired => Self::DualDisplayRequired,
+            SessionLocked => Self::SessionLocked,
+            SimulatorBusy => Self::SimulatorBusy,
+            OccupancyUnknown => Self::OccupancyUnknown,
+            CheckFailed => Self::CheckFailed,
+        }
+    }
+}
+
+// Closed vocabulary only. No free-form license, account, install or device data.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SoftwareProduct {
+    pub product: Product,
+    pub license: License,
+    pub state: SoftwareState,
+    pub reason: Option<SoftwareReason>,
+}
+
+pub type SoftwareProducts = [SoftwareProduct; 4];
+
+pub fn valid_products(products: &SoftwareProducts) -> bool {
+    use Product::*;
+    use SoftwareReason as R;
+    use SoftwareState as S;
+    products
+        .iter()
+        .zip([Gameday, View, RefinePlus, Aimy])
+        .all(|(p, expected)| {
+            p.product == expected
+                && match (p.license, p.state, p.reason) {
+                    (License::Valid, S::Ready | S::Running | S::Starting, None) => true,
+                    (License::Missing, S::Blocked, Some(R::LicenseRequired)) => true,
+                    (License::RefineOnly, S::Blocked, Some(R::RefineOnly)) => {
+                        p.product == RefinePlus
+                    }
+                    (
+                        License::Unknown,
+                        S::Blocked,
+                        Some(
+                            R::LoginRequired
+                            | R::AccountMismatch
+                            | R::SessionLocked
+                            | R::DeviceNotConfigured,
+                        ),
+                    ) => true,
+                    (
+                        License::Unknown | License::Valid,
+                        S::Unknown,
+                        Some(R::CheckFailed | R::OccupancyUnknown),
+                    ) => true,
+                    (
+                        License::Valid,
+                        S::Blocked,
+                        Some(
+                            R::NotInstalled
+                            | R::UpdateRequired
+                            | R::UpdateInProgress
+                            | R::DeviceDisconnected
+                            | R::RegistrationRequired
+                            | R::CalibrationRequired
+                            | R::SimulatorBusy
+                            | R::SessionLocked,
+                        ),
+                    ) => true,
+                    (License::Valid, S::Blocked, Some(R::DualDisplayRequired)) => {
+                        p.product == Gameday
+                    }
+                    _ => false,
+                }
+        })
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentResult {
-    SimulatedWindowVisible { observed_at_ms: i64 },
-    WindowVisible { observed_at_ms: i64 },
-    WindowNormal { observed_at_ms: i64 },
-    WindowTray { observed_at_ms: i64 },
-    WindowMinimized { observed_at_ms: i64 },
-    WindowMaximized { observed_at_ms: i64 },
+    SimulatedWindowVisible {
+        observed_at_ms: i64,
+    },
+    WindowVisible {
+        observed_at_ms: i64,
+    },
+    WindowNormal {
+        observed_at_ms: i64,
+    },
+    WindowTray {
+        observed_at_ms: i64,
+    },
+    WindowMinimized {
+        observed_at_ms: i64,
+    },
+    WindowMaximized {
+        observed_at_ms: i64,
+    },
     WindowStateUnconfirmed {},
-    DeviceConnected { observed_at_ms: i64 },
-    DeviceDisconnected { observed_at_ms: i64 },
-    DeviceReachable { observed_at_ms: i64 },
-    DeviceUnreachable { observed_at_ms: i64 },
-    DeviceNotConfigured { observed_at_ms: i64 },
+    LauncherExited {
+        observed_at_ms: i64,
+    },
+    LauncherStopped {
+        observed_at_ms: i64,
+    },
+    LauncherAlreadyStopped {
+        observed_at_ms: i64,
+    },
+    LauncherExitUnconfirmed {},
+    LaunchDisabled {},
+    LauncherNotInstalled {},
+    UpdateInProgress {},
+    SoftwareChecked {
+        observed_at_ms: i64,
+        // Replaying the journal after a disconnect recovers only the command receipt.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        products: Option<SoftwareProducts>,
+    },
+    DeviceConnected {
+        observed_at_ms: i64,
+    },
+    DeviceDisconnected {
+        observed_at_ms: i64,
+    },
+    DeviceReachable {
+        observed_at_ms: i64,
+    },
+    DeviceUnreachable {
+        observed_at_ms: i64,
+    },
+    DeviceNotConfigured {
+        observed_at_ms: i64,
+    },
     DeviceStatusUnknown {},
-    GamedayRunning { observed_at_ms: i64 },
-    GamedayStopped { observed_at_ms: i64 },
-    GamedayNotInstalled { observed_at_ms: i64 },
+    GamedayRunning {
+        observed_at_ms: i64,
+    },
+    GamedayAlreadyRunning {
+        observed_at_ms: i64,
+    },
+    ViewRunning {
+        observed_at_ms: i64,
+    },
+    ViewAlreadyRunning {
+        observed_at_ms: i64,
+    },
+    RefinePlusRunning {
+        observed_at_ms: i64,
+    },
+    RefinePlusAlreadyRunning {
+        observed_at_ms: i64,
+    },
+    AimyRunning {
+        observed_at_ms: i64,
+    },
+    AimyAlreadyRunning {
+        observed_at_ms: i64,
+    },
+    StartBlocked {
+        reason: SoftwareReason,
+    },
+    ConditionsChanged {},
+    StartFailed {},
+    StartUnconfirmed {},
+    GamedayStopped {
+        observed_at_ms: i64,
+    },
+    GamedayNotInstalled {
+        observed_at_ms: i64,
+    },
     GamedayLicenseUnverified {},
     GamedayUpdateRequired {},
     GamedayStartFailed {},
@@ -192,10 +488,69 @@ impl AgentResult {
                 observed(O::SimulatedWindowVisible, observed_at_ms)
             }
             _ if mode != AgentMode::Launcher => return None,
+            (GamedayStart, Self::GamedayAlreadyRunning { observed_at_ms }) => {
+                observed(O::GamedayAlreadyRunning, observed_at_ms)
+            }
+            (ViewStart, Self::ViewRunning { observed_at_ms }) => {
+                observed(O::ViewRunning, observed_at_ms)
+            }
+            (ViewStart, Self::ViewAlreadyRunning { observed_at_ms }) => {
+                observed(O::ViewAlreadyRunning, observed_at_ms)
+            }
+            (RefinePlusStart, Self::RefinePlusRunning { observed_at_ms }) => {
+                observed(O::RefinePlusRunning, observed_at_ms)
+            }
+            (RefinePlusStart, Self::RefinePlusAlreadyRunning { observed_at_ms }) => {
+                observed(O::RefinePlusAlreadyRunning, observed_at_ms)
+            }
+            (AimyStart, Self::AimyRunning { observed_at_ms }) => {
+                observed(O::AimyRunning, observed_at_ms)
+            }
+            (AimyStart, Self::AimyAlreadyRunning { observed_at_ms }) => {
+                observed(O::AimyAlreadyRunning, observed_at_ms)
+            }
+            (_, Self::StartBlocked { reason }) if action.start_product().is_some() => {
+                failure(reason.into())
+            }
+            (_, Self::ConditionsChanged {}) if action.start_product().is_some() => {
+                failure(O::ConditionsChanged)
+            }
+            (_, Self::StartFailed {}) if action.start_product().is_some() => {
+                failure(O::StartFailed)
+            }
+            (_, Self::StartUnconfirmed {}) if action.start_product().is_some() => {
+                (Unknown, O::StartUnconfirmed, None)
+            }
+            (
+                SoftwareStatus,
+                Self::SoftwareChecked {
+                    observed_at_ms,
+                    products,
+                },
+            ) if products.as_ref().is_none_or(valid_products) => {
+                observed(O::SoftwareChecked, observed_at_ms)
+            }
             (LauncherOpen, Self::WindowVisible { observed_at_ms }) => {
                 observed(O::WindowVisible, observed_at_ms)
             }
             (LauncherOpen, Self::WindowNotVisible {}) => failure(O::WindowNotVisible),
+            (LauncherOpen, Self::LaunchDisabled {}) => failure(O::LaunchDisabled),
+            (LauncherOpen, Self::LauncherNotInstalled {}) => failure(O::LauncherNotInstalled),
+            (LauncherExit, Self::LauncherExited { observed_at_ms }) => {
+                observed(O::LauncherExited, observed_at_ms)
+            }
+            (LauncherStatus, Self::LauncherStopped { observed_at_ms }) => {
+                observed(O::LauncherStopped, observed_at_ms)
+            }
+            (LauncherExit, Self::LauncherAlreadyStopped { observed_at_ms }) => {
+                observed(O::LauncherAlreadyStopped, observed_at_ms)
+            }
+            (LauncherExit, Self::LauncherExitUnconfirmed {}) => {
+                (Unknown, O::LauncherExitUnconfirmed, None)
+            }
+            (LauncherExit | LauncherOpen, Self::UpdateInProgress {}) => {
+                failure(O::UpdateInProgress)
+            }
             (LauncherStatus, Self::WindowNormal { observed_at_ms }) => {
                 observed(O::WindowNormal, observed_at_ms)
             }
@@ -295,7 +650,24 @@ pub enum LauncherState {
     Minimized,
     Maximized,
     Tray,
+    Stopped,
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LauncherControl {
+    pub allow_launch: bool,
+    pub installed: bool,
+    // Ephemeral WPF identity for an exit offer. Never expose it in an app snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<Uuid>,
+    // Random invalidation marker. Never derived from the account, credentials or device serial.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub software_revision: Option<Uuid>,
+    // Available only when both the Agent and the current WPF implement the start checks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_start: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -303,6 +675,8 @@ pub enum LauncherState {
 pub struct LauncherStatus {
     pub state: LauncherState,
     pub observed_at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control: Option<LauncherControl>,
 }
 
 #[derive(Debug, Serialize)]
@@ -348,12 +722,25 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SoftwareRequest {
+    pub revision: Uuid,
+    pub requester_tag: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromServer {
     HeartbeatAck,
     Offer {
         command_id: String,
         action: Action,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exit_instance: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        software: Option<SoftwareRequest>,
     },
     Start {
         command_id: String,

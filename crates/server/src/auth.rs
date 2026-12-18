@@ -14,6 +14,7 @@ pub enum Auth {
         client: Client,
         endpoint: Url,
         key: String,
+        controller_key: Option<Arc<ring::hmac::Key>>,
     },
 }
 
@@ -27,13 +28,59 @@ struct Info {
 struct Account {
     account_uid: String,
     client_id: String,
+    // The launcher's /accounts/info uses login_id. Older test providers return email.
+    #[serde(default)]
+    login_id: Option<String>,
     #[serde(default)]
     email: Option<String>,
+    // Dedicated contract of the isolated mail provider. Display fields prove nothing.
+    #[serde(default)]
+    link_verified_email: Option<String>,
 }
 
 pub struct Identity {
     pub account: String,
     pub hint: String,
+    pub recipient: Option<Recipient>,
+}
+
+pub struct Recipient {
+    pub hint: String,
+    pub hash: [u8; 32],
+}
+
+fn accepts_login(endpoint: &Url, token: &str) -> bool {
+    // The 014 trial and PC installation secrets must never be forwarded to the account API.
+    let local_secret = token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit());
+    !token.is_empty()
+        && token.len() <= 3500
+        && !(endpoint.as_str() == "https://api-v2.golfsvc.com/v2/accounts/info" && local_secret)
+}
+
+impl Info {
+    fn identity(self, client_id: &str) -> ApiResult<Identity> {
+        let account = self.data;
+        if self.result != "ok"
+            || account.client_id != client_id
+            || account.account_uid.trim().is_empty()
+        {
+            return Err(unauthorized());
+        }
+        let login = account.login_id.as_deref().or(account.email.as_deref());
+        Ok(Identity {
+            hint: account_hint(&account.account_uid, login),
+            recipient: account.link_verified_email.and_then(|email| {
+                let hint = account_hint(&account.account_uid, Some(&email));
+                (hint.contains('@') && email.len() <= 254 && email.matches('@').count() == 1).then(
+                    || Recipient {
+                        hint,
+                        hash: pairing::digest(&email),
+                    },
+                )
+            }),
+            account: format!("account:{}", account.account_uid),
+        })
+    }
 }
 
 fn account_hint(uid: &str, email: Option<&str>) -> String {
@@ -132,6 +179,28 @@ impl Auth {
                     builder = builder
                         .add_root_certificate(reqwest::Certificate::from_pem(&fs::read(path)?)?);
                 }
+                // No production recipient or delivery contract has been agreed yet.
+                let controller_key = match env::var_os("LINK_CONTROLLER_MOCK_KEY_FILE") {
+                    Some(path) => {
+                        ensure!(
+                            mode == "shared-pc"
+                                && endpoint.host_str() == Some("127.0.0.1")
+                                && endpoint.path() == "/accounts/info"
+                                && env::var_os("LINK_ACCOUNT_CA").is_some(),
+                            "controller mail mock requires a local shared-pc account provider"
+                        );
+                        let bytes = fs::read(path)?;
+                        ensure!(
+                            bytes.len() == 32,
+                            "expected a separate 32-byte controller mock key"
+                        );
+                        Some(Arc::new(ring::hmac::Key::new(
+                            ring::hmac::HMAC_SHA256,
+                            &bytes,
+                        )))
+                    }
+                    None => None,
+                };
                 Ok(Self::Account {
                     first_pc: mode == "first-pc",
                     shared_pc: mode == "shared-pc",
@@ -139,6 +208,7 @@ impl Auth {
                     client: builder.build()?,
                     endpoint,
                     key,
+                    controller_key,
                 })
             }
             Err(env::VarError::NotPresent) | Ok("development") => {
@@ -168,6 +238,35 @@ impl Auth {
                 ..
             }
         )
+    }
+
+    pub fn controller_key(&self) -> Option<&Arc<ring::hmac::Key>> {
+        match self {
+            Self::Account { controller_key, .. } => controller_key.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub async fn send_controller_mail(&self, message: &serde_json::Value) -> bool {
+        let Self::Account {
+            client,
+            endpoint,
+            key,
+            controller_key: Some(_),
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let mut url = endpoint.clone();
+        url.set_path("/accounts/link/mail");
+        client
+            .post(url)
+            .header("api-key", key)
+            .json(message)
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == StatusCode::NO_CONTENT)
     }
 
     pub async fn identity(&self, headers: &HeaderMap) -> ApiResult<Identity> {
@@ -210,6 +309,7 @@ impl Auth {
             Self::Development { app, .. } if token == app => Ok(Identity {
                 account: store::DEV_OWNER.into(),
                 hint: String::new(),
+                recipient: None,
             }),
             Self::Development { .. } => Err(unauthorized()),
             Self::Account {
@@ -221,7 +321,7 @@ impl Auth {
                 let id = client_id
                     .filter(|s| !s.is_empty() && s.len() <= 256)
                     .ok_or_else(unauthorized)?;
-                if token.is_empty() || token.len() > 3500 {
+                if !accepts_login(endpoint, token) {
                     return Err(unauthorized());
                 }
                 let unavailable =
@@ -242,17 +342,87 @@ impl Auth {
                     return Err(unavailable());
                 }
                 let info: Info = response.json().await.map_err(|_| unauthorized())?;
-                if info.result != "ok"
-                    || info.data.client_id != id
-                    || info.data.account_uid.trim().is_empty()
-                {
-                    return Err(unauthorized());
-                }
-                Ok(Identity {
-                    hint: account_hint(&info.data.account_uid, info.data.email.as_deref()),
-                    account: format!("account:{}", info.data.account_uid),
-                })
+                info.identity(id)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn trial_and_pc_tokens_stay_out_of_the_company_api() {
+        let company = Url::parse("https://api-v2.golfsvc.com/v2/accounts/info").unwrap();
+        let trial = Url::parse("https://localhost:9445/accounts/info").unwrap();
+        let secret = pairing::secret();
+        assert!(!accepts_login(&company, &secret));
+        assert!(accepts_login(&trial, &secret));
+        assert!(accepts_login(&company, "header.payload.signature"));
+        assert!(!accepts_login(&company, ""));
+        assert!(!accepts_login(&company, &"a".repeat(3501)));
+    }
+
+    #[test]
+    fn launcher_login_is_only_a_masked_hint() {
+        for field in ["login_id", "email"] {
+            let info: Info = serde_json::from_value(json!({
+                "result":"ok", "data":{"account_uid":"stable", "client_id":"phone", (field):"owner@example.org"}
+            })).unwrap();
+            let identity = info.identity("phone").ok().unwrap();
+            assert_eq!(identity.account, "account:stable");
+            assert_eq!(identity.hint, "ow****@example.org");
+            assert!(identity.recipient.is_none());
+        }
+        let info: Info = serde_json::from_value(json!({
+            "result":"ok", "data":{"account_uid":"stable", "client_id":"phone", "login_id":"private"}
+        })).unwrap();
+        assert_eq!(
+            info.identity("phone").ok().unwrap().hint,
+            account_hint("stable", None)
+        );
+    }
+
+    #[test]
+    fn otp_recipient_requires_a_separate_verified_address() {
+        let recipient = |value: &str| {
+            let info: Info = serde_json::from_value(json!({
+                "result":"ok", "data":{"account_uid":"stable", "client_id":"phone",
+                    "login_id":"shown@example.org", "link_verified_email":value}
+            }))
+            .unwrap();
+            info.identity("phone").unwrap().recipient
+        };
+        for invalid in [
+            "",
+            "bad",
+            "@example.org",
+            "one@two@three",
+            "a\nb@example.org",
+            "a@b c",
+        ] {
+            assert!(recipient(invalid).is_none());
+        }
+        let address = recipient("a@example.org").unwrap();
+        assert_eq!(address.hint, "****@example.org");
+        assert_eq!(address.hash, pairing::digest("a@example.org"));
+    }
+
+    #[test]
+    fn login_id_cannot_replace_a_valid_account_and_matching_client() {
+        for (result, uid, client) in [
+            ("error", "uid", "phone"),
+            ("ok", " ", "phone"),
+            ("ok", "uid", "other"),
+        ] {
+            let info: Info = serde_json::from_value(json!({
+                "result":result, "data":{"account_uid":uid, "client_id":client, "login_id":"owner@example.org"}
+            })).unwrap();
+            assert!(
+                matches!(info.identity("phone"), Err(e) if e.status == StatusCode::UNAUTHORIZED)
+            );
         }
     }
 }

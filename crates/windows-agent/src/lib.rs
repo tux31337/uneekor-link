@@ -82,7 +82,7 @@ async fn session(
                 last_reply = Instant::now();
                 match serde_json::from_str(&data)? {
                     FromServer::HeartbeatAck => {}
-                    FromServer::Offer { command_id, action: Action::LauncherOpen } => {
+                    FromServer::Offer { command_id, action: Action::LauncherOpen, exit_instance: None, software: None } => {
                         offered = Some((command_id.clone(), Instant::now()));
                         send(&mut socket, FromAgent::Received { command_id }).await?;
                     }

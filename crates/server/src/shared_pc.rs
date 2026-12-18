@@ -7,14 +7,68 @@ use serde_json::{json, Value};
 type Hash = [u8; 32];
 const TTL: Duration = Duration::from_secs(300);
 
+// Only an explicitly pending installation can start without a database row.
+// A rejected Bearer credential must never turn into an empty PC.
+#[derive(Clone, Copy)]
+struct PcKey {
+    hash: Hash,
+    setup: bool,
+}
+
+impl PcKey {
+    fn parse(headers: &HeaderMap) -> ApiResult<Self> {
+        if let Some(value) = headers
+            .get(AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("LinkSetup "))
+        {
+            if value.len() != 64
+                || !value
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
+                return Err(auth::unauthorized());
+            }
+            return Ok(Self {
+                hash: digest(value),
+                setup: true,
+            });
+        }
+        Ok(Self {
+            hash: digest(auth::bearer(headers)?),
+            setup: false,
+        })
+    }
+
+    fn current(self, store: &store::Store) -> ApiResult<Option<store::SharedPc>> {
+        match store.installation(&self.hash)? {
+            Some(None) if self.setup => Err(auth::unauthorized()),
+            Some(pc) => Ok(pc),
+            None if self.setup => Ok(None),
+            None => Err(auth::unauthorized()),
+        }
+    }
+}
+
 struct Preview {
     identity: Identity,
     login: Login,
     phone: Hash,
+    name: String,
+}
+
+impl Preview {
+    fn registration(&self) -> store::Phone<'_> {
+        store::Phone {
+            token: &self.phone,
+            client_id: &self.login.client_id,
+            name: &self.name,
+        }
+    }
 }
 
 struct Ticket {
-    agent: Hash,
+    agent: PcKey,
     name: String,
     target: Option<String>,
     expires: Instant,
@@ -22,23 +76,59 @@ struct Ticket {
     claim: Option<Uuid>,
 }
 
+#[derive(PartialEq)]
+struct ControllerActor {
+    account: String,
+    phone: Hash,
+    client_id: String,
+}
+
+struct UnlinkConfirmation {
+    id: Uuid,
+    actor: ControllerActor,
+    preview: store::UnlinkPreview,
+    expires: Instant,
+}
+
 #[derive(Default)]
-pub struct Registrations(HashMap<Hash, Ticket>);
+pub struct Registrations {
+    tickets: HashMap<Hash, Ticket>,
+    unlinks: HashMap<String, UnlinkConfirmation>,
+}
 
 impl Registrations {
+    pub fn forget_controller(&mut self, account: &str, hash: &[u8]) {
+        self.unlinks
+            .retain(|_, c| c.actor.account != account || c.actor.phone != hash);
+        self.tickets.retain(|_, ticket| {
+            if ticket
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.identity.account == account && p.phone == hash)
+            {
+                // A frozen claim must disappear from the PC before another applicant can scan.
+                ticket.preview = None;
+                return ticket.claim.is_none();
+            }
+            true
+        });
+    }
+
     pub fn expire(&mut self) {
-        self.0.retain(|_, v| v.expires > Instant::now());
+        let now = Instant::now();
+        self.tickets.retain(|_, v| v.expires > now);
+        self.unlinks.retain(|_, v| v.expires > now);
     }
     fn ticket(&mut self, qr: &Hash) -> ApiResult<&mut Ticket> {
         self.expire();
-        self.0
+        self.tickets
             .get_mut(qr)
             .filter(|t| t.claim.is_none())
             .ok_or_else(ApiError::not_found)
     }
     fn active(&mut self, agent: &Hash) -> Option<&Ticket> {
         self.expire();
-        self.0.values().find(|t| t.agent == *agent)
+        self.tickets.values().find(|t| t.agent.hash == *agent)
     }
 }
 
@@ -52,6 +142,12 @@ struct Target {
 #[serde(deny_unknown_fields)]
 struct Scan {
     qr: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScanAccess {
+    qr: String,
+    controller_name: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,11 +167,23 @@ struct Change {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewUnlink {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unlink {
+    confirmation_id: Uuid,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     Approve,
     Reject,
     Revoke,
+    Withdraw,
+    Leave,
 }
 
 fn conflict() -> ApiError {
@@ -91,24 +199,31 @@ fn controller(headers: &HeaderMap) -> Option<Hash> {
         .map(digest)
 }
 
-fn pc(store: &store::Store, agent: &Hash) -> ApiResult<Option<store::SharedPc>> {
-    store.installation(agent)?.ok_or_else(auth::unauthorized)
-}
-
-fn status(hub: &mut Hub, agent: &Hash) -> ApiResult<Json<Value>> {
-    let current = pc(&hub.store, agent)?;
-    let active = hub.shared.active(agent);
+fn status(hub: &mut Hub, agent: PcKey) -> ApiResult<Json<Value>> {
+    // Approval can commit and be undone before the Agent sees its first success.
+    // Only a status read may recover this key. All mutations require Bearer now.
+    let recovered = agent.setup && hub.store.recover_setup(&agent.hash)?;
+    let current = if recovered {
+        None
+    } else {
+        agent.current(&hub.store)?
+    };
+    let active = hub.shared.active(&agent.hash);
     let claim_id = active.and_then(|t| t.claim);
     let applicant = active
         .filter(|t| t.claim.is_some())
         .and_then(|t| t.preview.as_ref());
-    Ok(Json(json!({
+    let mut value = json!({
         "device_id":current.as_ref().map(|p| &p.id),
         "name":current.as_ref().map(|p| &p.name).or_else(||active.map(|t| &t.name)),
         "owner_hint":current.as_ref().map(|p| &p.hint),
         "qr_active":active.is_some() && claim_id.is_none(),
         "claim_id":claim_id,"applicant_hint":applicant.map(|p| &p.identity.hint)
-    })))
+    });
+    if recovered {
+        value["setup_complete"] = json!(true);
+    }
+    Ok(Json(value))
 }
 
 async fn enroll(State(app): State<App>) -> ApiResult<(StatusCode, Json<Value>)> {
@@ -121,8 +236,8 @@ async fn enroll(State(app): State<App>) -> ApiResult<(StatusCode, Json<Value>)> 
 }
 
 async fn read(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let agent = digest(auth::bearer(&headers)?);
-    app.with_hub(move |hub| status(hub, &agent)).await
+    let agent = PcKey::parse(&headers)?;
+    app.with_hub(move |hub| status(hub, agent)).await
 }
 
 async fn issue(
@@ -130,19 +245,26 @@ async fn issue(
     headers: HeaderMap,
     Json(target): Json<Target>,
 ) -> ApiResult<Json<Value>> {
-    let agent = digest(auth::bearer(&headers)?);
+    let agent = PcKey::parse(&headers)?;
     pairing::validate_name(&target.name)?;
     app.with_hub(move |hub| {
-        let current = pc(&hub.store, &agent)?;
+        let current = agent.current(&hub.store)?;
+        // A lost confirmation response may leave the PC in setup mode. A status
+        // read recovers it, but it must use its regular credential to share access.
+        if agent.setup && current.is_some() {
+            return Err(conflict());
+        }
         if current.as_ref().map(|p| &p.id) != target.device_id.as_ref()
             || current.is_some_and(|p| p.name != target.name)
         {
             return Err(conflict());
         }
         hub.shared.expire();
-        let tickets = &mut hub.shared.0;
-        tickets.retain(|_, t| t.agent != agent);
-        if tickets.len() >= 256 {
+        let tickets = &mut hub.shared.tickets;
+        tickets.retain(|_, t| t.agent.hash != agent.hash);
+        if tickets.len() >= 256
+            || (agent.setup && tickets.values().filter(|t| t.agent.setup).count() >= 128)
+        {
             return Err(ApiError::busy());
         }
         let qr = format!("uneekor-link:register:v2:{}", secret());
@@ -167,14 +289,19 @@ async fn cancel(
     headers: HeaderMap,
     Json(input): Json<Scan>,
 ) -> ApiResult<StatusCode> {
-    let agent = digest(auth::bearer(&headers)?);
+    let agent = PcKey::parse(&headers)?;
     let qr = digest(&input.qr);
     app.with_hub(move |hub| {
-        pc(&hub.store, &agent)?;
-        if !hub.shared.0.get(&qr).is_some_and(|t| t.agent == agent) {
+        agent.current(&hub.store)?;
+        if !hub
+            .shared
+            .tickets
+            .get(&qr)
+            .is_some_and(|t| t.agent.hash == agent.hash && t.agent.setup == agent.setup)
+        {
             return Err(ApiError::not_found());
         }
-        hub.shared.0.remove(&qr);
+        hub.shared.tickets.remove(&qr);
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -183,15 +310,17 @@ async fn cancel(
 async fn preview(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(input): Json<Scan>,
+    Json(input): Json<ScanAccess>,
 ) -> ApiResult<Json<Value>> {
+    let name = input.controller_name.unwrap_or_else(|| "휴대폰".into());
+    pairing::validate_name(&name)?;
     let login = Login::from_headers(&headers, auth::bearer(&headers)?)?;
     let identity = app.auth.identity(&headers).await?;
     let qr = digest(&input.qr);
     let known = controller(&headers);
     app.with_hub(move |hub| {
         let t = hub.shared.ticket(&qr)?;
-        let current = pc(&hub.store, &t.agent)?;
+        let current = t.agent.current(&hub.store)?;
         let account = &identity.account;
         let intent = match &current {
             None => "claim",
@@ -203,22 +332,24 @@ async fn preview(
             },
         };
         let mut issued = None;
-        let phone = match hub.store.controller_hash(account)? {
-            Some(stored) => known
-                .filter(|h| h.as_slice() == stored)
-                .ok_or_else(denied)?,
-            None => {
-                let token = secret();
-                let hash = digest(&token);
-                issued = Some(token);
-                hash
+        let phone = if hub.store.has_controller_account(account)? {
+            let hash = known.ok_or_else(denied)?;
+            if !hub.store.use_controller(account, &hash, &login.client_id)? {
+                return Err(denied());
             }
+            hash
+        } else {
+            let token = secret();
+            let hash = digest(&token);
+            issued = Some(token);
+            hash
         };
         if matches!(intent, "claim" | "request") {
             t.preview = Some(Preview {
                 identity,
                 login,
                 phone,
+                name,
             });
         }
         Ok(Json(
@@ -251,18 +382,28 @@ async fn request(
             })
             .ok_or_else(ApiError::not_found)?;
         let state = if let Some(device) = &t.target {
-            let owner = pc(&hub.store, &t.agent)?.ok_or_else(conflict)?.owner;
+            let owner = t.agent.current(&hub.store)?.ok_or_else(conflict)?.owner;
             if !hub
                 .store
-                .request_member(device, &account, &p.identity.hint, &phone)?
+                .request_member(device, &account, &p.identity.hint, p.registration())?
             {
                 return Err(conflict());
             }
-            hub.shared.0.remove(&qr);
+            // Even an application withdrawn before confirmation changed the group.
+            let device = device.clone();
+            hub.shared.unlinks.remove(&device);
+            hub.shared.tickets.remove(&qr);
             hub.changed(&owner);
             hub.changed(&account);
             "pending"
         } else {
+            if hub.store.has_controller_account(&account)?
+                && !hub
+                    .store
+                    .use_controller(&account, &phone, &login.client_id)?
+            {
+                return Err(denied());
+            }
             // Freeze the applicant. A second scan can no longer replace the person shown on the PC.
             t.claim = Some(Uuid::new_v4());
             "awaiting_pc"
@@ -277,14 +418,14 @@ async fn confirm(
     headers: HeaderMap,
     Json(input): Json<Claim>,
 ) -> ApiResult<Json<Value>> {
-    let agent = digest(auth::bearer(&headers)?);
+    let agent = PcKey::parse(&headers)?;
     let id = input.claim_id;
     let login = app
         .with_hub(move |hub| {
-            pc(&hub.store, &agent)?;
+            agent.current(&hub.store)?;
             hub.shared
-                .active(&agent)
-                .filter(|t| t.claim == Some(id))
+                .active(&agent.hash)
+                .filter(|t| t.claim == Some(id) && t.agent.setup == agent.setup)
                 .and_then(|t| t.preview.as_ref())
                 .map(|p| p.login.clone())
                 .ok_or_else(ApiError::not_found)
@@ -295,23 +436,27 @@ async fn confirm(
         // Recheck cancellation, expiry and applicant after the external account request.
         let t = hub
             .shared
-            .active(&agent)
-            .filter(|t| t.claim == Some(id))
+            .active(&agent.hash)
+            .filter(|t| t.claim == Some(id) && t.agent.setup == agent.setup)
             .ok_or_else(ApiError::not_found)?;
         let p = t
             .preview
             .as_ref()
             .filter(|p| p.identity.account == account)
             .ok_or_else(auth::unauthorized)?;
-        if !hub
-            .store
-            .claim_pc(&agent, &t.name, &account, &p.identity.hint, &p.phone)?
-        {
+        if !hub.store.claim_pc(
+            &agent.hash,
+            &t.name,
+            &account,
+            &p.identity.hint,
+            p.registration(),
+            agent.setup,
+        )? {
             return Err(conflict());
         }
-        hub.shared.0.retain(|_, t| t.agent != agent);
+        hub.shared.tickets.retain(|_, t| t.agent.hash != agent.hash);
         hub.changed(&account);
-        status(hub, &agent)
+        status(hub, agent)
     })
     .await
 }
@@ -322,25 +467,132 @@ async fn decide(
     Path(id): Path<Uuid>,
     Json(input): Json<Change>,
 ) -> ApiResult<StatusCode> {
-    let account = app.auth.owner(&headers).await?;
-    let token = controller(&headers).ok_or_else(denied)?;
+    let actor = ControllerActor::verify(&app, &headers).await?;
     app.with_hub(move |hub| {
-        if !hub.store.has_controller(&account, &token)? {
-            return Err(denied());
-        }
-        let applicant = hub
+        actor.authorize(&hub.store)?;
+        let account = actor.account;
+        let other_account = hub
             .store
             .decide(&account, &id.to_string(), input.decision)?
             .ok_or_else(ApiError::not_found)?;
-        hub.changed(&applicant);
+        hub.changed(&other_account);
         hub.changed(&account);
         Ok(StatusCode::NO_CONTENT)
     })
     .await
 }
 
+impl ControllerActor {
+    async fn verify(app: &App, headers: &HeaderMap) -> ApiResult<Self> {
+        let login = Login::from_headers(headers, auth::bearer(headers)?)?;
+        Ok(Self {
+            account: login.owner(&app.auth).await?,
+            phone: controller(headers).ok_or_else(denied)?,
+            client_id: login.client_id,
+        })
+    }
+
+    fn authorize(&self, store: &store::Store) -> ApiResult<()> {
+        if !store.use_controller(&self.account, &self.phone, &self.client_id)? {
+            return Err(denied());
+        }
+        Ok(())
+    }
+}
+
+impl Hub {
+    fn preview_unlink(&mut self, actor: ControllerActor, device: &str) -> ApiResult<Json<Value>> {
+        actor.authorize(&self.store)?;
+        let preview = self
+            .store
+            .unlink_preview(&actor.account, device)?
+            .ok_or_else(ApiError::not_found)?;
+        self.shared.expire();
+        let confirmations = &mut self.shared.unlinks;
+        if confirmations.len() >= 256 && !confirmations.contains_key(device) {
+            return Err(ApiError::busy());
+        }
+        let id = Uuid::new_v4();
+        let count = preview.members.iter().filter(|m| m.approved).count();
+        let response = json!({
+            "device_id": device, "name": preview.name, "member_count": count,
+            "pending_count": preview.members.len() - count,
+            "confirmation_id": id, "expires_in": TTL.as_secs(),
+        });
+        confirmations.insert(
+            device.into(),
+            UnlinkConfirmation {
+                id,
+                actor,
+                preview,
+                expires: Instant::now() + TTL,
+            },
+        );
+        Ok(Json(response))
+    }
+
+    fn unlink(&mut self, actor: ControllerActor, device: &str, id: Uuid) -> ApiResult<StatusCode> {
+        actor.authorize(&self.store)?;
+        if !self.store.owns(&actor.account, device)? {
+            return Err(ApiError::not_found());
+        }
+        self.shared.expire();
+        let confirmation = self
+            .shared
+            .unlinks
+            .get(device)
+            .filter(|c| c.actor == actor && c.id == id)
+            .ok_or_else(conflict)?;
+        match self
+            .store
+            .unlink_pc(&actor.account, device, &confirmation.preview, now_ms())?
+        {
+            store::UnlinkResult::Missing => return Err(ApiError::not_found()),
+            store::UnlinkResult::Changed => {
+                self.shared.unlinks.remove(device);
+                return Err(conflict());
+            }
+            store::UnlinkResult::Removed => {}
+        }
+        // Keep live sessions, QRs and confirmation intact if SQLite fails to commit.
+        self.sessions.remove(device);
+        self.shared
+            .tickets
+            .retain(|_, t| t.target.as_deref() != Some(device));
+        self.changed(&actor.account);
+        for member in &confirmation.preview.members {
+            self.changed(&member.account);
+        }
+        self.shared.unlinks.remove(device);
+        Ok(StatusCode::NO_CONTENT)
+    }
+}
+
+async fn preview_unlink(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(_): Json<PreviewUnlink>,
+) -> ApiResult<Json<Value>> {
+    let actor = ControllerActor::verify(&app, &headers).await?;
+    app.with_hub(move |hub| hub.preview_unlink(actor, &id.to_string()))
+        .await
+}
+
+async fn unlink(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Unlink>,
+) -> ApiResult<StatusCode> {
+    let actor = ControllerActor::verify(&app, &headers).await?;
+    app.with_hub(move |hub| hub.unlink(actor, &id.to_string(), input.confirmation_id))
+        .await
+}
+
 pub fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
     Router::new()
+        .merge(controllers::routes(limits))
         .route("/v1/pc/enroll", limits.route(Group::Create, post(enroll)))
         .route("/v1/pc", limits.route(Group::Exchange, get(read)))
         .route("/v1/pc/qr", limits.route(Group::Create, post(issue)))
@@ -358,6 +610,14 @@ pub fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
             limits.route(Group::Approve, post(request)),
         )
         .route("/v1/access/{id}", limits.route(Group::Revoke, post(decide)))
+        .route(
+            "/v1/devices/{id}/unlink/preview",
+            limits.route(Group::Read, post(preview_unlink)),
+        )
+        .route(
+            "/v1/devices/{id}/unlink",
+            limits.route(Group::Revoke, post(unlink)),
+        )
 }
 
 #[cfg(test)]
@@ -365,11 +625,144 @@ mod tests {
     use super::*;
 
     #[test]
+    fn offline_unlink_is_owner_only_scoped_and_expires() -> anyhow::Result<()> {
+        let mut hub = Hub {
+            store: store::Store::open_shared(Connection::open_in_memory()?)?,
+            sessions: HashMap::new(),
+            updates: HashMap::new(),
+            pairings: Default::default(),
+            registrations: Default::default(),
+            shared: Default::default(),
+        };
+        let actor = |name: &str| ControllerActor {
+            account: name.into(),
+            phone: digest(name),
+            client_id: "mobile".into(),
+        };
+        for pc in [b"home", b"work"] {
+            assert!(hub.store.claim_pc(
+                pc,
+                "PC",
+                "A",
+                "A***",
+                store::Phone::test(&digest("A")),
+                true
+            )?);
+        }
+        let home = hub.store.identify(b"home")?.unwrap().0;
+        let work = hub.store.identify(b"work")?.unwrap().0;
+        assert!(hub
+            .store
+            .request_member(&home, "B", "B***", store::Phone::test(&digest("B")))?);
+        let application = &hub.store.access_list("B")?[0].id;
+        hub.store.decide("A", application, Decision::Approve)?;
+        assert_eq!(
+            hub.preview_unlink(actor("B"), &home).unwrap_err().status,
+            StatusCode::NOT_FOUND
+        );
+        let wrong_phone = ControllerActor {
+            phone: digest("B"),
+            ..actor("A")
+        };
+        assert_eq!(
+            hub.preview_unlink(wrong_phone, &home).unwrap_err().status,
+            StatusCode::FORBIDDEN
+        );
+        let preview = |hub: &mut Hub| {
+            let data = hub.preview_unlink(actor("A"), &home).unwrap().0;
+            assert_eq!(data["name"], "PC");
+            assert_eq!(data["device_id"], home);
+            assert_eq!(data["member_count"], 1);
+            assert_eq!(data["pending_count"], 0);
+            serde_json::from_value::<Uuid>(data["confirmation_id"].clone()).unwrap()
+        };
+        let expired = preview(&mut hub);
+        hub.shared.unlinks.get_mut(&home).unwrap().expires = Instant::now();
+        assert_eq!(
+            hub.unlink(actor("A"), &home, expired).unwrap_err().status,
+            StatusCode::CONFLICT
+        );
+        let replace = preview(&mut hub);
+        let id = preview(&mut hub);
+        assert_eq!(
+            hub.unlink(actor("A"), &home, replace).unwrap_err().status,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            hub.unlink(actor("B"), &home, id).unwrap_err().status,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            hub.unlink(actor("A"), &work, id).unwrap_err().status,
+            StatusCode::CONFLICT
+        );
+        let other = ControllerActor {
+            client_id: "other".into(),
+            ..actor("A")
+        };
+        assert_eq!(
+            hub.unlink(other, &home, id).unwrap_err().status,
+            StatusCode::FORBIDDEN
+        );
+        assert!(hub
+            .store
+            .request_member(&home, "C", "C***", store::Phone::test(&digest("C")))?);
+        assert_eq!(
+            hub.unlink(actor("A"), &home, id).unwrap_err().status,
+            StatusCode::CONFLICT
+        );
+        assert!(hub.store.owns("A", &home)?);
+        let data = hub.preview_unlink(actor("A"), &home).unwrap().0;
+        assert_eq!(data["pending_count"], 1);
+        let id = serde_json::from_value(data["confirmation_id"].clone())?;
+        let receivers = ["A", "B", "C", "D"].map(|name| {
+            let (tx, rx) = watch::channel(());
+            hub.updates.insert(name.into(), tx);
+            rx
+        });
+        assert_eq!(
+            hub.unlink(actor("A"), &home, id).unwrap(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            receivers.map(|r| r.has_changed().unwrap()),
+            [true, true, true, false]
+        );
+        assert!(hub.store.owns("A", &work)?);
+        assert_eq!(
+            hub.unlink(actor("A"), &home, id).unwrap_err().status,
+            StatusCode::NOT_FOUND
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn setup_is_explicit_and_does_not_create_an_installation() -> anyhow::Result<()> {
+        let store = store::Store::open_shared(rusqlite::Connection::open_in_memory()?)?;
+        let mut headers = HeaderMap::new();
+        let secret = secret();
+        for invalid in ["", "garbage", &"F".repeat(64), &"0".repeat(63)] {
+            headers.insert(AUTHORIZATION, format!("LinkSetup {invalid}").parse()?);
+            assert!(PcKey::parse(&headers).is_err());
+        }
+        headers.insert(AUTHORIZATION, format!("LinkSetup {secret}").parse()?);
+        let pending = PcKey::parse(&headers).unwrap();
+        assert!(pending.current(&store).unwrap().is_none());
+        assert!(store.installation(&pending.hash)?.is_none());
+        headers.insert(AUTHORIZATION, format!("Bearer {secret}").parse()?);
+        assert!(PcKey::parse(&headers).unwrap().current(&store).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn expired_claim_is_neither_confirmable_nor_scannable() {
-        let agent = digest("PC");
+        let agent = PcKey {
+            hash: digest("PC"),
+            setup: true,
+        };
         let qr = digest("QR");
         let mut pending = Registrations::default();
-        pending.0.insert(
+        pending.tickets.insert(
             qr,
             Ticket {
                 agent,
@@ -380,8 +773,8 @@ mod tests {
                 claim: Some(Uuid::new_v4()),
             },
         );
-        assert!(pending.active(&agent).is_none());
+        assert!(pending.active(&agent.hash).is_none());
         assert!(pending.ticket(&qr).is_err());
-        assert!(pending.0.is_empty());
+        assert!(pending.tickets.is_empty());
     }
 }

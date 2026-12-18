@@ -18,10 +18,16 @@ pub struct Controller {
 pub struct PendingStart {
     pub id: String,
     pub start_by_ms: i64,
+    pub action: Action,
+    pub launcher_instance: Option<Uuid>,
     pub phone: Controller,
 }
 
 impl Controller {
+    pub fn software_scope(&self) -> (Hash, Option<String>) {
+        (self.token, self.membership.clone())
+    }
+
     pub async fn verify(
         app: &App,
         headers: &HeaderMap,
@@ -91,7 +97,7 @@ impl Controller {
 
     pub fn authorize(&self, store: &store::Store, device: &str) -> ApiResult<()> {
         if store.shared() {
-            if !store.has_controller(&self.account, &self.token)? {
+            if !store.use_controller(&self.account, &self.token, &self.login.client_id)? {
                 return Err(Self::denied());
             }
             // Re-approval issues a fresh membership. Never let it revive an earlier offer.
@@ -108,6 +114,21 @@ impl Controller {
             .ok_or_else(Self::denied)?;
         Ok(())
     }
+
+    pub fn authorize_action(
+        &self,
+        store: &store::Store,
+        device: &str,
+        action: Action,
+    ) -> ApiResult<()> {
+        self.authorize(store, device)?;
+        if (action == Action::LauncherExit || (store.shared() && action.start_product().is_some()))
+            && (!store.shared() || !store.owns(&self.account, device)?)
+        {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_required"));
+        }
+        Ok(())
+    }
 }
 
 pub async fn verify_start(
@@ -115,9 +136,9 @@ pub async fn verify_start(
     device: String,
     id: Uuid,
     command_id: String,
-) -> ApiResult<Controller> {
+) -> ApiResult<PendingStart> {
     // A later connection for this PC must never inherit an earlier session's offer.
-    let (launcher, owner, phone) = app
+    let (launcher, owner, pending) = app
         .with_hub(move |hub| {
             let session = hub
                 .sessions
@@ -130,21 +151,22 @@ pub async fn verify_start(
                 .filter(|p| p.id == command_id)
                 .ok_or_else(auth::unauthorized)?;
             let login = session.launcher.clone();
-            Ok((login, session.owner.clone(), pending.phone))
+            Ok((login, session.owner.clone(), pending))
         })
         .await?;
+    let phone = &pending.phone;
     if app.auth.shared_pc() {
         if phone.login.owner(&app.auth).await? != phone.account {
             return Err(auth::unauthorized());
         }
-        return Ok(phone);
+        return Ok(pending);
     }
     let launcher = launcher.ok_or_else(auth::unauthorized)?;
     let (pc, mobile) = tokio::try_join!(launcher.owner(&app.auth), phone.login.owner(&app.auth))?;
     if pc != owner || mobile != owner || phone.account != owner {
         return Err(auth::unauthorized());
     }
-    Ok(phone)
+    Ok(pending)
 }
 
 struct Preview {
@@ -397,6 +419,68 @@ pub fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reapproving_a_member_does_not_restore_an_old_start_permission() -> anyhow::Result<()> {
+        use shared_pc::Decision::{Approve, Reject, Revoke};
+
+        let mut db = store::Store::open_shared(Connection::open_in_memory()?)?;
+        db.enroll(b"pc")?;
+        assert!(db.claim_pc(
+            b"pc",
+            "Office",
+            "A",
+            "A***",
+            store::Phone::test(&digest("a")),
+            false
+        )?);
+        let device = db.identify(b"pc")?.unwrap().0;
+        let mut headers = HeaderMap::new();
+        headers.insert("client-id", "mobile".parse().unwrap());
+        let mut member = Controller {
+            login: Login::from_headers(&headers, "session").unwrap(),
+            account: "B".into(),
+            token: digest("b"),
+            session_id: Some(Uuid::new_v4()),
+            membership: None,
+        };
+        let apply = |db: &mut store::Store| -> anyhow::Result<String> {
+            assert!(db.request_member(&device, "B", "B***", store::Phone::test(&digest("b")))?);
+            Ok(db.access_list("A")?[0].id.clone())
+        };
+        let rejected = apply(&mut db)?;
+        assert!(member.authorize(&db, &device).is_err());
+        assert!(db.decide("A", &rejected, Reject)?.is_some());
+        let first = apply(&mut db)?;
+        assert!(db.decide("A", &rejected, Approve)?.is_none());
+        assert!(db.decide("A", &first, Approve)?.is_some());
+        member.membership = db.membership_id("B", &device)?;
+        assert!(member.authorize(&db, &device).is_ok());
+        for action in [
+            Action::LauncherExit,
+            Action::GamedayStart,
+            Action::ViewStart,
+            Action::RefinePlusStart,
+            Action::AimyStart,
+        ] {
+            assert_eq!(
+                member
+                    .authorize_action(&db, &device, action)
+                    .unwrap_err()
+                    .code,
+                "owner_required"
+            );
+        }
+        assert!(db.decide("A", &first, Revoke)?.is_some());
+        assert!(member.authorize(&db, &device).is_err());
+        let second = apply(&mut db)?;
+        assert!(db.decide("A", &second, Approve)?.is_some());
+        // A command offered before revocation still carries the old membership.
+        assert!(member.authorize(&db, &device).is_err());
+        member.membership = db.membership_id("B", &device)?;
+        assert!(member.authorize(&db, &device).is_ok());
+        Ok(())
+    }
 
     #[test]
     fn qr_expires_at_deadline_even_after_preview() {

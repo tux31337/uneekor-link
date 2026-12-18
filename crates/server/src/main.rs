@@ -1,9 +1,11 @@
 mod auth;
+mod controllers;
 mod first_pc;
 mod limits;
 mod pairing;
 mod shared_pc;
 mod sockets;
+mod software;
 mod store;
 
 use anyhow::{ensure, Context};
@@ -16,8 +18,9 @@ use axum::{
 };
 use limits::Group;
 use link_protocol::{
-    now_ms, Action, AgentMode, Command, FromServer, LauncherStatus, MonitorStatus, Snapshot,
-    SubmitCommand, DEFAULT_PORT, MONITOR_TTL_MS, OFFLINE_SECS,
+    now_ms, Action, AgentMode, Command, FromServer, LauncherState, LauncherStatus, MonitorStatus,
+    Outcome, Snapshot, SubmitCommand, DEFAULT_PORT, GAME_START_VERSION, LAUNCHER_EXIT_VERSION,
+    MONITOR_TTL_MS, OFFLINE_SECS, PROTOCOL_HEADER, SOFTWARE_VERSION, WINDOW_STATUS_VERSION,
 };
 use rusqlite::Connection;
 use std::{
@@ -43,10 +46,25 @@ struct Session {
     last_seen: Instant,
     launcher: Option<auth::Login>,
     pending_start: Option<first_pc::PendingStart>,
+    software: HashMap<String, software::Query>,
     _cancel: tokio::sync::oneshot::Sender<()>,
 }
 
 impl Session {
+    fn exit_target(&self, now: i64) -> ApiResult<Option<Uuid>> {
+        if self.actions.contains(&Action::LauncherExit) {
+            if let Some(status) = self.current_window(now) {
+                if status.state == LauncherState::Stopped {
+                    return Ok(None);
+                }
+                if let Some(id) = status.control.and_then(|c| c.instance) {
+                    return Ok(Some(id));
+                }
+            }
+        }
+        Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"))
+    }
+
     fn current_monitor(&self, now: i64) -> Option<MonitorStatus> {
         self.monitor
             .filter(|m| now.saturating_sub(m.observed_at_ms) < MONITOR_TTL_MS)
@@ -94,6 +112,7 @@ impl Hub {
         let count = self.sessions.len();
         let mut expired = Vec::new();
         self.sessions.retain(|device, s| {
+            s.expire_software(now);
             let monitor = s.current_monitor(now);
             let window = s.current_window(now);
             if s.monitor != monitor || s.window != window {
@@ -112,6 +131,9 @@ impl Hub {
         self.pairings.expire();
         self.registrations.expire(Instant::now());
         self.shared.expire();
+        if self.store.shared() {
+            self.store.clean_challenges(now)?;
+        }
         self.updates.retain(|_, tx| tx.receiver_count() > 0);
         for (device, owner) in expired {
             self.device_changed(&device, &owner)?;
@@ -132,7 +154,9 @@ impl Hub {
         controller: Option<first_pc::Controller>,
     ) -> ApiResult<Command> {
         if let Some(phone) = &controller {
-            phone.authorize(&self.store, &req.device_id)?;
+            phone.authorize_action(&self.store, &req.device_id, req.action)?;
+        } else if matches!(req.action, Action::LauncherExit | Action::SoftwareStatus) {
+            return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
         }
         let now = now_ms();
         if let Some(prior) = self.store.prior_request(owner, req.request_key)? {
@@ -161,16 +185,55 @@ impl Hub {
         if !session.actions.contains(&req.action) {
             return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
         }
+        let exit_instance = if req.action == Action::LauncherExit {
+            session.exit_target(now)?
+        } else {
+            None
+        };
+        let start = req.action.start_product().filter(|_| self.store.shared());
+        let mut game_instance = None;
+        let query = if let Some(product) = start {
+            if self.store.has_active(&req.device_id)? {
+                None
+            } else {
+                game_instance = Some(
+                    session
+                        .game_target(now)
+                        .ok_or(ApiError::new(StatusCode::CONFLICT, "unsupported_action"))?,
+                );
+                Some(session.start_query(
+                    controller.as_ref().ok_or_else(auth::unauthorized)?,
+                    product,
+                    now,
+                )?)
+            }
+        } else if req.action == Action::SoftwareStatus {
+            Some(software::Query::new(
+                session,
+                controller.as_ref().ok_or_else(auth::unauthorized)?,
+                now,
+            )?)
+        } else {
+            None
+        };
         let (command, fresh) = self
             .store
             .accept(owner, &req.device_id, req.request_key, req.action, now)?
             .ok_or(ApiError::new(StatusCode::CONFLICT, "command_in_progress"))?;
         if fresh {
+            let software = query.map(|q| {
+                let mut offer = q.offer(&command.id, owner);
+                offer.instance = game_instance;
+                session.track_query(command.id.clone(), q);
+                offer
+            });
             let sent = session
                 .outbound
                 .try_send(FromServer::Offer {
                     command_id: command.id.clone(),
                     action: command.action,
+                    exit_instance,
+                    software,
                 })
                 .is_ok();
             if !sent {
@@ -185,6 +248,8 @@ impl Hub {
                 session.pending_start = Some(first_pc::PendingStart {
                     id: command.id.clone(),
                     start_by_ms: command.start_by_ms,
+                    action: command.action,
+                    launcher_instance: exit_instance.or(game_instance),
                     phone,
                 });
             }
@@ -200,6 +265,7 @@ struct App {
     auth: Arc<auth::Auth>,
     app_sockets: Arc<Semaphore>,
     window_controls_only: bool,
+    game_start: bool,
 }
 
 impl App {
@@ -218,18 +284,73 @@ impl App {
         .map_err(|_| ApiError::internal())?
     }
 
-    async fn snapshot(&self, owner: String) -> ApiResult<Snapshot> {
+    async fn snapshot(
+        &self,
+        owner: String,
+        version: u8,
+        client_id: Option<String>,
+    ) -> ApiResult<Snapshot> {
         self.with_hub(move |hub| {
             let mut snapshot = hub.store.snapshot(&owner, |id| hub.online(id))?;
             let now = now_ms();
+            let registered = version >= LAUNCHER_EXIT_VERSION
+                && hub.store.shared()
+                && hub
+                    .store
+                    .registered_client(&owner, client_id.as_deref().unwrap_or_default())?;
             for device in &mut snapshot.devices {
                 if device.online {
                     let session = &hub.sessions[&device.id];
                     device.supported_actions = session.actions.to_vec();
+                    if !registered
+                        || session.owner != owner
+                        || session.exit_target(now).ok().flatten().is_none()
+                    {
+                        device
+                            .supported_actions
+                            .retain(|a| *a != Action::LauncherExit);
+                    }
                     device.monitor = session.current_monitor(now);
                     device.launcher = session.current_window(now);
+                    let software = registered
+                        && version >= SOFTWARE_VERSION
+                        && session.software_revision(now).is_some();
+                    if hub.store.shared()
+                        && !(software
+                            && version >= GAME_START_VERSION
+                            && session.owner == owner
+                            && session.game_target(now).is_some())
+                    {
+                        device
+                            .supported_actions
+                            .retain(|a| a.start_product().is_none());
+                    }
+                    if !software {
+                        device
+                            .supported_actions
+                            .retain(|a| *a != Action::SoftwareStatus);
+                    }
+                    if let Some(status) = &mut device.launcher {
+                        if version >= LAUNCHER_EXIT_VERSION {
+                            if let Some(control) = &mut status.control {
+                                control.instance = None;
+                                control.game_start = false;
+                                if !software {
+                                    control.software_revision = None;
+                                }
+                            }
+                        } else {
+                            status.control = None;
+                            if status.state == LauncherState::Stopped {
+                                status.state = LauncherState::Unknown;
+                            }
+                        }
+                    }
                 }
             }
+            snapshot
+                .recent_commands
+                .retain_mut(|cmd| app_command(cmd, version, hub.store.shared()));
             Ok(snapshot)
         })
         .await
@@ -288,9 +409,64 @@ impl IntoResponse for ApiError {
     }
 }
 
-async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Snapshot>> {
+fn app_version(headers: &HeaderMap) -> u8 {
+    match headers
+        .get(PROTOCOL_HEADER)
+        .and_then(|value| value.to_str().ok())
+    {
+        Some("7") => GAME_START_VERSION,
+        Some("6") => SOFTWARE_VERSION,
+        Some("5") => LAUNCHER_EXIT_VERSION,
+        _ => WINDOW_STATUS_VERSION,
+    }
+}
+
+// Project only the response. The journal and idempotent retries retain the precise result.
+fn app_command(cmd: &mut Command, version: u8, shared: bool) -> bool {
+    if shared && cmd.action.start_product().is_some() && version < GAME_START_VERSION {
+        return false;
+    }
+    if cmd.action == Action::SoftwareStatus && version < SOFTWARE_VERSION {
+        return false;
+    }
+    if version < LAUNCHER_EXIT_VERSION {
+        if cmd.action == Action::LauncherExit {
+            return false;
+        }
+        if cmd.outcome == Some(Outcome::LauncherStopped) {
+            cmd.state = link_protocol::CommandState::Unknown;
+            cmd.outcome = Some(Outcome::WindowStateUnconfirmed);
+            cmd.observed_at_ms = None;
+        }
+        if matches!(
+            cmd.outcome,
+            Some(
+                Outcome::LaunchDisabled | Outcome::LauncherNotInstalled | Outcome::UpdateInProgress
+            )
+        ) {
+            cmd.outcome = Some(Outcome::OccupancyUnknown);
+        }
+    }
+    true
+}
+
+async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Response> {
     let owner = app.auth.owner(&headers).await?;
-    Ok(Json(app.snapshot(owner).await?))
+    let client_id = headers
+        .get("client-id")
+        .and_then(|id| id.to_str().ok())
+        .map(str::to_owned);
+    let mut response = Json(
+        app.snapshot(owner, app_version(&headers), client_id)
+            .await?,
+    )
+    .into_response();
+    if app.game_start && app.auth.shared_pc() && !app.window_controls_only {
+        response
+            .headers_mut()
+            .insert(PROTOCOL_HEADER, u16::from(GAME_START_VERSION).into());
+    }
+    Ok(response)
 }
 
 async fn submit(
@@ -299,6 +475,21 @@ async fn submit(
     Json(req): Json<SubmitCommand>,
 ) -> ApiResult<(StatusCode, Json<Command>)> {
     let owner = app.auth.owner(&headers).await?;
+    let version = app_version(&headers);
+    if req.action.start_product().is_some()
+        && app.auth.shared_pc()
+        && (!app.game_start || app.window_controls_only || version < GAME_START_VERSION)
+    {
+        return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
+    }
+    if matches!(req.action, Action::LauncherExit | Action::SoftwareStatus)
+        && (!app.auth.shared_pc()
+            || app.window_controls_only
+            || version < LAUNCHER_EXIT_VERSION
+            || (req.action == Action::SoftwareStatus && version < SOFTWARE_VERSION))
+    {
+        return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
+    }
     let controller = if app.auth.first_pc() || app.auth.shared_pc() {
         Some(first_pc::Controller::verify(&app, &headers, &owner, &req).await?)
     } else {
@@ -307,22 +498,32 @@ async fn submit(
     let result = app
         .with_hub(move |hub| hub.submit(&owner, req, controller))
         .await;
-    Ok((StatusCode::ACCEPTED, Json(result?)))
+    let mut cmd = result?;
+    app_command(&mut cmd, version, app.auth.shared_pc());
+    Ok((StatusCode::ACCEPTED, Json(cmd)))
 }
 
 async fn command(
     State(app): State<App>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> ApiResult<Json<Command>> {
+) -> ApiResult<impl IntoResponse> {
     let owner = app.auth.owner(&headers).await?;
-    Ok(Json(
-        app.with_hub(move |hub| {
-            hub.store
+    let detail = app
+        .with_hub(move |hub| {
+            let mut cmd = hub
+                .store
                 .command(&owner, &id)?
-                .ok_or_else(ApiError::not_found)
+                .ok_or_else(ApiError::not_found)?;
+            if !app_command(&mut cmd, app_version(&headers), hub.store.shared()) {
+                return Err(ApiError::not_found());
+            }
+            hub.command_detail(cmd, &owner, &headers)
         })
-        .await?,
+        .await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(detail),
     ))
 }
 
@@ -385,6 +586,7 @@ async fn main() -> anyhow::Result<()> {
         })),
         auth: Arc::new(auth),
         app_sockets: Arc::new(Semaphore::new(8)),
+        game_start: env::var("LINK_GAME_START").as_deref() == Ok("1"),
         window_controls_only: match env::var("LINK_WINDOW_CONTROLS_ONLY").as_deref() {
             Ok("1") => true,
             Err(env::VarError::NotPresent) => false,
@@ -432,6 +634,9 @@ async fn main() -> anyhow::Result<()> {
     .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     println!("Link server listening on http://{}", listener.local_addr()?);
+    if app.auth.controller_key().is_some() {
+        tokio::spawn(controllers::notify(app.clone()));
+    }
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
