@@ -44,7 +44,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 | F5 설정과 모드 분리 | 일반 Debug와 Release 격리 빌드 오류 0건. 경고는 남아 있다. 일반 Debug DLL의 `getLauncherInfo`가 별도 환경 변수 없이 저장된 PC 설정을 읽었다. Release에서 같은 설정과 명시적 경로 모두 비활성이다. 누락·손상 파일, 앱 역할, 다른 원점, 명시적 로컬 설정과의 충돌 및 다른 오너를 거부했다. |
 | 개발 서버와 등록 화면 | 기존 서버의 `/settings/link/` 200, 서울 `/pilot/healthz` 204. 새 폴더에 푼 실제 DLL을 격리 WPF 창과 WebView2에서 로드했다. 런처의 개발 서버 선택, 로그인 후 연결 시작과 설정 브리지를 사용했다. 로그인 응답은 모의 처리했다. 로컬 미등록 화면에서 PC 이름 입력, QR 생성·판독·타이머·취소를 확인했다. 서울은 기존 검증용 등록을 복원해 연결됨 표시와 QR 미표시를 확인했다. |
 | 서울의 명령 5종 | 일반 Debug와 최종 ZIP 모두 통과했다. ZIP의 열기 `1146968c-83b1-49ac-887c-635366cbee1a`, 최소화 `78022f51-1dde-410c-8cd8-97b4e0ede21e`, 최대화 `e242276e-f0b4-41fc-a40d-a4b9363fd3b4`가 실제 창과 일치했다. 창 조회는 트레이·일반·최소화·최대화를 구분했다. 장비 조회 `921d28b6-79d9-4e22-8740-119422548643`는 `device_reachable`이었다. |
-| 실시간·거절·종료 | HTTP와 WSS의 명령 ID·결과·관찰 시각 일치, 같은 키 재사용, 실시간 창·장비 갱신과 종료 후 두 값의 `null`을 확인했다. GameDay 실행 거절은 409 `unsupported_action`이었다. [WPF 자동 시험](../../README.md#wpf-첫-등록-자동-시험)과 시험 클라이언트·컨트롤러·문서 테스트 11건도 통과했다. |
+| 실시간·거절·종료 | HTTP와 WSS의 명령 ID·결과·관찰 시각 일치, 같은 키 재사용, 실시간 창·장비 갱신과 종료 후 두 값의 `null`을 확인했다. GameDay 실행 거절은 409 `unsupported_action`이었다. [WPF 자동 시험](../legacy.md#wpf-첫-등록-자동-시험)과 시험 클라이언트·컨트롤러·문서 테스트 11건도 통과했다. |
 | ZIP 구성과 실행 조건 | 168개 항목의 CRC, 허용 목록, 원본과 압축 해제본 바이트를 대조했다. 정적 웹·프론트 소스·세션 파일·로그·개인 경로 및 검사 대상 키가 없다. 실행 스크립트의 중복 실행·앱 세션 거부와 3004 확인, 자식 프로세스에 전달할 환경까지 확인했다. |
 
 관리 PC에서 실행 중인 일반 Debug의 새 DLL도 저장된 기본값을 인식했다. 로컬 첫 오너 연결 파일이 생겼고, 인계용 계정의 서버 등록 PC는 확인 당시 0대였다. 검증 과정에서 사용 중인 런처를 조작하거나 인계용 등록을 확정하지 않았다. **다른 PC의 ZIP 실행 파일 전체 시작, 실제 오너 로그인부터 등록 확정까지의 조합, 휴대폰 카메라와 실제 장비 연결은 남아 있다.** 장비 응답은 네트워크 도달 여부만 의미한다.
@@ -81,7 +81,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 
 | 대상 | 현재 확인한 범위 | 인계할 산출물 |
 | --- | --- | --- |
-| Link 서버 · `12081c5` 기반 | [첫 등록 전용 Linux 패키지](../../README.md#첫-등록용-linux-패키지), 모의 세션으로 QR 확정, 등록 보존, 명령·결과 복구 | 고정 HTTPS 주소, `first-pc` 서버 버전, 인증 환경, 배포·복구 절차 |
+| Link 서버 · `12081c5` 기반 | [첫 등록 전용 Linux 패키지](../legacy.md#첫-등록용-linux-패키지), 모의 세션으로 QR 확정, 등록 보존, 명령·결과 복구 | 고정 HTTPS 주소, `first-pc` 서버 버전, 인증 환경, 배포·복구 절차 |
 | launcher-web · `e330b2f05` 기반 | [개발 서버와 설정 QR 검증](#개발-서버와-설정-qr-검증)에서 PC 이름, 발급·취소·재발급, 남은 시간, 등록·연결 상태를 확인 | Settings → Uneekor Link를 지원하는 소스 버전과 `pnpm dev` 실행 절차 |
 | launcher-native · `f5c35d2` 기반 | 서울 v4와 로컬 Debug 설정을 구분한다. [실계정 창 표시 4건](009-team-pilot.md#실계정-첫-등록과-창-표시)은 트레이 등록 창과 PC의 시험 클라이언트로 확인했다. | 개발 서버에 연결하는 Windows 시험 빌드, 설치·로그 확인법, 지원 명령과 실기 결과 |
 | 모바일 연동 자료 | [`@uneekor/link-client`](../../packages/mobile-client/package.json) 0.1.0 작업본, [호출 순서](../integration/mobile.md)와 [공동 검수표](../integration/README.md#공동-검수표) | 같은 서버로 시험한 패키지·배포 경로, 로그인 QR과 등록 QR 구분, 오류별 기대 결과 |
@@ -103,7 +103,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 ### 이전 사내 호스트 검토안
 
 1. 회사가 운영하는 사내 웹 호스트와 인증 체계를 먼저 확인한다. 기존 호스트가 있으면 내부 HTTPS 경로 하나에 게시한다. 주소 예시는 `https://<사내 문서 호스트>/uneekor-link/docs/`다.
-2. [문서 검사와 빌드](../api/README.md#사내-웹으로-공유)를 통과한 `target/link-api-docs/`의 정적 산출물만 게시한다. 안내, 읽기 전용 Swagger UI, OpenAPI, WebSocket 명세, 공동 검수표를 포함한다. 소스 트리, 시험 콘솔, 계정 정보, 실제 QR, 배포용 키는 포함하지 않는다. 문서는 사내 URL로 공유한다.
+2. [문서 검사와 빌드](../api/README.md#기존-사이트-갱신)를 통과한 `target/link-api-docs/`의 정적 산출물만 게시한다. 안내, 읽기 전용 Swagger UI, OpenAPI, WebSocket 명세, 공동 검수표를 포함한다. 소스 트리, 시험 콘솔, 계정 정보, 실제 QR, 배포용 키는 포함하지 않는다. 문서는 사내 URL로 공유한다.
 3. 사내 방화벽이나 프록시에서 유선망·업무용 Wi-Fi 두 구간의 HTTPS만 허용하고 나머지는 기본 차단한다. 게스트망이나 VPN과 [주소 변환 후의 IP](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)가 같으면 회사 공인 IP만으로는 구분할 수 없다. 변환 전 VLAN·서브넷이나 접속 구역으로 판정하고 사내 인증을 함께 적용한다. 구분할 수 없으면 게시를 보류한다.
 4. 모든 파일과 원본 서버에 같은 정책을 적용한다. 인증된 브라우저가 망을 바꾼 뒤에도 새 요청마다 검사하고 [캐시 저장을 막는다](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control#no-store). 공개 API에 문서 경로나 다운로드 우회 주소를 두지 않는다. 기존 호스트가 없으면 같은 접근 제어를 적용할 수 있는 사내 사설 서버를 검토한다.
 
@@ -141,7 +141,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 
 현재 [Link 인증](../../crates/server/src/auth.rs)은 PC와 앱의 액세스 토큰과 `Client-Id`를 받아 서버 키로 `POST /accounts/info`를 호출한다. [계정 API](../../../uneekor-api/src/accounts/auth/auth.service.ts)의 응답에는 Link가 읽는 `account_uid`·`client_id` 외에 이메일과 프로필도 포함된다. 이 구조로 배포하면 토큰을 DB에 기록하지 않아도 개인 AWS가 토큰과 계정 응답을 처리하게 된다. **현재 개인 AWS에 실계정 토큰이나 회사 API 키를 보내지 않는다.**
 
-1. **모의 검증** · [전용 Caddyfile](../../deploy/first-pc/Caddyfile)은 루프백 9443에서만 PC·앱 두 세션을 같은 계정으로, 거절 시험용 세션을 다른 계정으로 확인한다. [최초 설치 때 생성한 자격](../../deploy/first-pc/make-mock.py)은 [systemd의 LoadCredential](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials)로 전달한다. [배포 설정 시험](../../README.md#첫-등록-서버-배포-설정-검증)에서는 실제 오너로 로그인한 일반 런처를 사용하지 않는다.
+1. **모의 검증** · [전용 Caddyfile](../../deploy/first-pc/Caddyfile)은 루프백 9443에서만 PC·앱 두 세션을 같은 계정으로, 거절 시험용 세션을 다른 계정으로 확인한다. [최초 설치 때 생성한 자격](../../deploy/first-pc/make-mock.py)은 [systemd의 LoadCredential](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials)로 전달한다. [배포 설정 시험](../legacy.md#첫-등록-서버-배포-설정-검증)에서는 실제 오너로 로그인한 일반 런처를 사용하지 않는다.
 2. **시험 계정 연동** · 계정 API 담당자와 개인 AWS에서 처리 가능한 토큰·응답 범위, 시험 전용 키 발급·회수, 보관 범위를 확인한다. 허용되면 전용 HTTPS `LINK_ACCOUNT_URL`과 서버 전용 `LINK_API_KEY_FILE`을 사용한다. 런처의 키나 환경 파일은 복사하지 않는다. 허용되지 않으면 개인 AWS는 모의 검증까지 사용하고, 회사 측에서 Link 전용 자격만 발급·검증하는 별도 연동을 검토한다. 이 대안은 미구현이다.
 3. **외부 공개 전** · 시험 참여 계정만 허용하는 방안을 제안한다. 현재 허용 목록은 없다. 적용 시 서버가 검증한 계정을 기준으로 HTTP, 양쪽 WSS 연결과 재인증, 시작 허가를 모두 검사한다. 허용 목록은 로그인 토큰의 서버 유입을 막지 못하므로 2번의 판단이 먼저다. 토큰, QR, 계정 응답 원문은 로그·오류 수집·인계 자료에서 제외한다.
 
@@ -176,7 +176,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 
 아래는 [일반 Debug F5 연결과 프론트 개발자용 ZIP](#일반-debug-f5-연결과-프론트-개발자용-zip) 이후의 후속 검수와 운영 과제다.
 
-1. **Link·런처 담당** · 사용 중인 런처와 충돌하지 않는 환경에서 [일반 Debug 런처와 개발 서버](../../README.md#런처-설정에서-첫-pc-등록)로 실제 오너 로그인, 설정 QR 발급·취소와 오너 전환을 검증한다. [시험 클라이언트](../../README.md#wpf-실계정-첫-등록-시험)로 설정 QR을 확정하고 트레이에서 창을 복원한다. 실제 센서 연결·해제와 별도 PC를 검수한다.
+1. **Link·런처 담당** · 사용 중인 런처와 충돌하지 않는 환경에서 [일반 Debug 런처와 개발 서버](../legacy.md#런처-설정에서-첫-pc-등록)로 실제 오너 로그인, 설정 QR 발급·취소와 오너 전환을 검증한다. [시험 클라이언트](../legacy.md#wpf-실계정-첫-등록-시험)로 설정 QR을 확정하고 트레이에서 창을 복원한다. 실제 센서 연결·해제와 별도 PC를 검수한다.
 2. **계정·인프라 담당과 확인** · 개인 AWS의 시험 계정 처리 범위와 전용 키를 확인한다. [문서 열람](#aws에서-개발-문서-공유)은 지정한 공인 IPv4와 다른 주소의 응답을 구분해 검수한다.
 3. **개인 AWS 소유자와 결정** · 허용망 범위와 장기 도메인, 운영 기간, 갱신·백업·장애 대응 담당자를 정한다.
 
@@ -187,7 +187,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 2026-12-16 · Windows x64, Node 24.22.1 · 위 작업본과 기존 로컬 Debug 시험 바이너리로 재검증했다.
 
 - [문서 검사](../../scripts/api-docs/docs.test.mjs) 6건과 정적 빌드가 통과했다. 시작 화면에 설정 QR 진입 경로, 지원 빌드와 공동 검수표를 반영했다. Swagger는 읽기 전용이다.
-- [로컬 첫 등록 시험](../../README.md#첫-pc와-휴대폰-등록-시험)에서 QR 취소·단일 확정, 다른 계정 또는 발급한 클라이언트의 스캔 거절, 재시작 후 등록 복원과 명령 재시도를 확인했다. 시작 허가 전에 앱이나 런처의 세션을 폐기하면 명령이 실행되지 않았다. [WPF 자동 시험](../../README.md#wpf-첫-등록-자동-시험)에서 QR 발급·취소, 오너 전환, 자격 복원과 모의 명령 결과를 확인했다.
+- [로컬 첫 등록 시험](../legacy.md#첫-pc와-휴대폰-등록-시험)에서 QR 취소·단일 확정, 다른 계정 또는 발급한 클라이언트의 스캔 거절, 재시작 후 등록 복원과 명령 재시도를 확인했다. 시작 허가 전에 앱이나 런처의 세션을 폐기하면 명령이 실행되지 않았다. [WPF 자동 시험](../legacy.md#wpf-첫-등록-자동-시험)에서 QR 발급·취소, 오너 전환, 자격 복원과 모의 명령 결과를 확인했다.
 - 기존 시험은 루프백, 임시 인증서와 임시 DB를 사용했다. 실제 웹 설정의 일반 오너 로그인, 외부 PC·휴대폰, 사내 문서망과 Lightsail 배포는 이번 검증에 포함하지 않았다. AWS 리소스, DNS, 방화벽, 런처 빌드와 모바일 앱을 변경하지 않았다.
 
 ### 첫 등록 서버 패키지 검증
@@ -209,7 +209,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 
 2026-12-16 · Windows x64, Node 24.22.1, .NET 8 WPF · 위 세 저장소의 작업본으로 시험했다. 기존 `uneekor-launcher-web` 개발 서버의 `http://localhost:3004/settings/link/` 응답은 200이었다. 실행 중인 일반 Debug 런처와 개발 서버를 유지했고 일반 런처 DLL의 SHA-256은 전후 모두 `FC3BC073F61AC6F45E073170C93B020937BB122D8FAB2FE45E619E282071FAAB`였다.
 
-- [WPF 자동 시험](../../README.md#wpf-첫-등록-자동-시험)을 통과했다. 추가로 격리 WebView2에서 개발 서버의 설정 화면을 열었다. 네이티브의 Link 소스와 설정 메시지 처리기를 사용하고, 계정 API·세션 복원과 장비 응답을 모의 처리했다. 이 별도 시험 호스트는 자동 시험 명령에 포함되지 않는다.
+- [WPF 자동 시험](../legacy.md#wpf-첫-등록-자동-시험)을 통과했다. 추가로 격리 WebView2에서 개발 서버의 설정 화면을 열었다. 네이티브의 Link 소스와 설정 메시지 처리기를 사용하고, 계정 API·세션 복원과 장비 응답을 모의 처리했다. 이 별도 시험 호스트는 자동 시험 명령에 포함되지 않는다.
 - 모의 오너 A → B → A로 전환했다. A가 화면에서 취소한 QR, 전환 전 A의 QR, B의 QR을 A의 앱 세션에서 미리보기 하면 모두 404였다. A로 복귀해 새로 발급한 QR은 PC 이름과 남은 시간이 보였고 확정 후 QR이 사라지고 등록·연결 상태가 표시됐다. 세션 종료 뒤 오프라인을 확인했다.
 - [판독기](../../scripts/wpf-first-pc/ReadRegistration.ps1)에 개발 서버의 설정 경로와 등록 이미지 이름 확인을 추가했다. 트레이 창이 열려 있으면 기존처럼 그 창만 검사한다. 격리 시험에서는 프로세스 대상을 시험 호스트로 바꾼 사본으로 한국어 화면의 등록 이미지만 읽어 원본과 메모리에서 대조했다.
 - [TypeScript 시험 클라이언트](../../scripts/wpf-first-pc/controller.mjs)가 판독한 QR로 미리보기, 등록 확정, 온라인 대기, v1 `launcher.open` 1회를 수행했다. 모의 창 응답의 WSS와 HTTP 결과는 모두 `8e66f5e1-45fa-4ca3-adbe-72334ffded17` · `succeeded / window_visible` · 관찰 `1797395514027` · 서버 기록 `1797395514029` ms였다. 확정한 QR 재사용은 404였다. 컨트롤러 3건과 API 문서 6건, 문서 빌드가 통과했다.

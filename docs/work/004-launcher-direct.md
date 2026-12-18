@@ -10,11 +10,11 @@ Uneekor Launcher가 시작되면 C# `ClientWebSocket`으로 Link 서버에 연�
 | --- | --- |
 | Link 서버 | 기기 등록·인증, 소유자 확인, 시작 허가, 결과 저장과 앱 전달 |
 | 런처 | 사용자별 등록과 토큰 보호, WSS 연결, 실행 기록, UI 스레드에서 점유 확인·창 복원·관찰 |
-| 모바일 | 이름·코드로 등록 승인, 기기 선택, 명령 제출과 결과 표시. [앱 계약](../../README.md#앱-연결-계약) 참고 |
+| 모바일 | 이름·코드로 등록 승인, 기기 선택, 명령 제출과 결과 표시. [앱 계약](../legacy.md#앱-연결-계약) 참고 |
 
 ## 런처 개발자가 시작할 곳
 
-1. [로컬 검사](../../README.md#런처-직접-연결-시험)로 서버와 [독립 실행 예제](../../examples/launcher/Program.cs)를 확인한다. 콘솔에는 창이 없어 `failed / occupancy_unknown`이 정상이다.
+1. [로컬 검사](../legacy.md#런처-직접-연결-시험)로 서버와 [독립 실행 예제](../../examples/launcher/Program.cs)를 확인한다. 콘솔에는 창이 없어 `failed / occupancy_unknown`이 정상이다.
 2. [LinkClient.cs](../../examples/launcher/LinkClient.cs)와 [Journal.cs](../../examples/launcher/Journal.cs)를 참고해 런처 시작 시 백그라운드에서 `RunAsync`를 한 번 실행한다. 트레이로 숨길 때는 유지한다. 완전 종료·로그아웃 때 취소하고 종료를 기다린다. 등록별로 다른 실행 기록 폴더를 사용한다.
 3. 예제의 `OpenWindowAsync`를 기존 로컬 명령 처리와 공유하는 WPF 서비스에 연결한다. 기존 `launcher_show`는 UI 작업을 예약하고 응답하며 포커스를 바꿀 수 있다. 원격 요청은 점유·잠금 검사 후 UI 스레드에서 **실제 조작 직전** `canStart()`와 취소 여부를 확인한다. 기한이 지났다면 대기 중인 UI 작업도 실행하지 않는다.
 4. 이미 목표 상태인 창은 다시 활성화하지 않는다. 창을 복원했다면 UI 처리 후 메인 창이 보이고 최소화가 해제됐는지 확인한다. 그 시점에만 `new WindowResult("window_visible", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())`를 반환한다. 예제는 콜백을 최대 10초 기다린다. 콜백은 비동기로 구현하고 취소 신호를 준수한다.

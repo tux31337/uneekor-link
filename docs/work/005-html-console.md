@@ -2,7 +2,7 @@
 
 2026-12-15 · 로컬 구현 및 개인 AWS 검증 완료 · 실제 창 표시 검증 전
 
-[원격 제어 기획](../remote-control.md)의 모바일 요청을 [관리 PC 브라우저](../../README.md#html-테스트-페이지)에서 시험한다. 실제 WPF 연결은 후속 [006 작업](006-wpf-integration.md)에서 Codex가 진행하고 RN 화면은 모바일 담당자가 맡는다. 서버 API와 AWS 설정은 유지한다.
+[원격 제어 기획](../remote-control.md)의 모바일 요청을 [관리 PC 브라우저](../legacy.md#html-테스트-페이지)에서 시험한다. 실제 WPF 연결은 후속 [006 작업](006-wpf-integration.md)에서 Codex가 진행하고 RN 화면은 모바일 담당자가 맡는다. 서버 API와 AWS 설정은 유지한다.
 
 ## 설계와 구현
 

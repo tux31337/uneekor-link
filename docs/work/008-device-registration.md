@@ -30,7 +30,7 @@
 
 ### 첫 등록 시험 API
 
-2026-12-16 · [첫 등록 모드](../../README.md#첫-pc와-휴대폰-등록-시험)를 기존 시험 환경과 분리해 구현했다. [서버](../../crates/server/src/first_pc.rs)는 `LINK_MODE=first-pc`에서만 아래 경로를 연다. 모든 요청은 HTTPS POST이며 로그인한 쪽의 `Authorization: Bearer <access_token>`과 `Client-Id`를 사용한다. 등록 QR은 `uneekor-link:register:v1:` 뒤에 무작위 16진수 64자가 오는 문자열이다. 고정된 Link 서버에만 전송한다. QR, 계정 토큰, 기기 자격은 로그에 남기지 않는다.
+2026-12-16 · [첫 등록 모드](../legacy.md#첫-pc와-휴대폰-등록-시험)를 기존 시험 환경과 분리해 구현했다. [서버](../../crates/server/src/first_pc.rs)는 `LINK_MODE=first-pc`에서만 아래 경로를 연다. 모든 요청은 HTTPS POST이며 로그인한 쪽의 `Authorization: Bearer <access_token>`과 `Client-Id`를 사용한다. 등록 QR은 `uneekor-link:register:v1:` 뒤에 무작위 16진수 64자가 오는 문자열이다. 고정된 Link 서버에만 전송한다. QR, 계정 토큰, 기기 자격은 로그에 남기지 않는다.
 
 | 경로 | 요청 예시 | 결과 |
 | --- | --- | --- |
@@ -95,13 +95,13 @@
 
 ### 다음 작업 · 공유 API 계정과 세션 확인
 
-2026-12-15 · [공유 API와 런처 키](../../README.md#공유-api와-런처-키로-로컬-시험)로 런처 세션 조회와 [QR 시험 세션 확인](../../README.md#qr로-시험-세션-확인)을 각각 통과했다. [개발용 앱과 런처 비교](../../README.md#개발용-앱과-런처-비교)는 토큰을 복사하지 않고 각 로그인 모듈의 실제 계정 조회 결과를 비교한다.
+2026-12-15 · [공유 API와 런처 키](../legacy.md#공유-api와-런처-키로-로컬-시험)로 런처 세션 조회와 [QR 시험 세션 확인](../legacy.md#qr로-시험-세션-확인)을 각각 통과했다. [개발용 앱과 런처 비교](../legacy.md#개발용-앱과-런처-비교)는 토큰을 복사하지 않고 각 로그인 모듈의 실제 계정 조회 결과를 비교한다.
 
 [시험 도구](../../scripts/account-live/index.mjs)는 현재 작업 트리에 적용할 패치 두 개를 생성한다. [Android](../../scripts/account-live/app.ts)는 로그인·복원 후 `userClient.me()` 응답을 사용한다. [런처 웹](../../scripts/account-live/launcher.ts)은 WPF의 개발용 화면에서 오너 설정 직후 오너 계정으로 폼을 전송한다. 양쪽 모두 응답의 계정·클라이언트 ID를 현재 세션과 대조한다. 조회 결과를 해시하는 도중 로그인 세대나 오너가 바뀌면 전송하지 않는다.
 
 [비교 서버](../../scripts/account-live/compare.mjs)는 127.0.0.1의 임의 포트에서 5분간 대기한다. 계정과 클라이언트는 실행별 난수와 구분자를 포함한 SHA-256 값으로만 비교한다. 두 역할에서 계정이 같고 클라이언트가 달라야 통과한다. 한쪽에서 다른 값이 다시 들어오면 중단한다. 두 조회 시점 사이에 로그아웃이 있었는지 증명할 수 없으며 인증·등록 API로 사용하지 않는다.
 
-[개별 로그아웃 검사](../../README.md#개발용-앱과-런처-개별-로그아웃)에서는 [앱](../../scripts/account-live/logout-app.ts)과 [런처](../../scripts/account-live/logout-launcher.ts)가 각자 최초 토큰을 메모리에 유지한다. [검사 모듈](../../scripts/account-live/logout.ts)이 공유 API에 직접 빈 JSON을 보내 자동 갱신이나 401에 따른 세션 정리 없이 원래 토큰을 확인한다. 두 세션이 같은 계정의 다른 클라이언트임을 확인한 뒤 지정한 쪽의 기존 로그아웃 함수가 끝나면 양쪽 모두 재조회한다. 비교 서버에는 해시와 진행·결과 코드만 전달한다.
+[개별 로그아웃 검사](../legacy.md#개발용-앱과-런처-개별-로그아웃)에서는 [앱](../../scripts/account-live/logout-app.ts)과 [런처](../../scripts/account-live/logout-launcher.ts)가 각자 최초 토큰을 메모리에 유지한다. [검사 모듈](../../scripts/account-live/logout.ts)이 공유 API에 직접 빈 JSON을 보내 자동 갱신이나 401에 따른 세션 정리 없이 원래 토큰을 확인한다. 두 세션이 같은 계정의 다른 클라이언트임을 확인한 뒤 지정한 쪽의 기존 로그아웃 함수가 끝나면 양쪽 모두 재조회한다. 비교 서버에는 해시와 진행·결과 코드만 전달한다.
 
 로그아웃한 쪽의 401은 `error-expired-access-token`이어야 하며 반대쪽은 최초 계정과 클라이언트로 200이어야 한다. 재조회 전 계정 전환, 세션 재로드, 시간 초과, 예상 외 응답은 통과하지 않는다. 원래 토큰의 상태만 검사하므로 기존 Link 연결에서의 권한 차단은 별도로 검증한다.
 
@@ -115,7 +115,7 @@
 | 갱신 | 초 단위 발급 시각이 달라지도록 기다린 뒤 [POST /v2/accounts/token](../../../uneekor-api/src/accounts/auth/auth.controller.ts)에 `account_uid`와 `refresh_token`을 보낸다. 새 액세스 토큰으로 원래 계정과 같은 클라이언트가 조회되어야 한다. |
 | 종료 | 로그인 응답의 `client_id`와 토큰의 `aud`가 시험 ID에 일치하면 중간 검사 실패 시에도 최초 토큰으로 `POST /v2/accounts/logout`을 호출한다. 최초·갱신 토큰을 갱신 없이 재조회해 모두 401과 `error-expired-access-token`을 확인한다. 자연 만료, 다른 사유의 401, 통신 실패는 통과로 인정하지 않는다. |
 
-서버 로그아웃 대상은 토큰의 서명된 `aud`로 정해진다. 로컬에서 읽은 `aud`는 다른 클라이언트의 로그아웃을 방지하는 용도로만 쓰고, 서명·계정 검증은 API에 맡긴다. [QR 서비스](../../../uneekor-api/src/qrcodelogin/qrcodelogin.service.ts)의 소스상 미사용 QR 유효기간은 30분이다. 대기 종료가 QR을 회수하지는 않는다. 응답 유실이나 강제 종료 시 [시험 세션 정리 안내](../../README.md#qr로-시험-세션-확인)를 따른다.
+서버 로그아웃 대상은 토큰의 서명된 `aud`로 정해진다. 로컬에서 읽은 `aud`는 다른 클라이언트의 로그아웃을 방지하는 용도로만 쓰고, 서명·계정 검증은 API에 맡긴다. [QR 서비스](../../../uneekor-api/src/qrcodelogin/qrcodelogin.service.ts)의 소스상 미사용 QR 유효기간은 30분이다. 대기 종료가 QR을 회수하지는 않는다. 응답 유실이나 강제 종료 시 [시험 세션 정리 안내](../legacy.md#qr로-시험-세션-확인)를 따른다.
 
 **실제 앱·런처 연동 제안** — [RN 로그인 모듈](../../../uneekor-mobileapp/src/data/client/http-client.ts)과 [런처 웹](../../../uneekor-launcher-web/src/features/auth/actions/token-refresh.ts)이 각자의 세션을 갱신한다. [Link 모바일 클라이언트](../../packages/mobile-client/src/index.ts)는 HTTP 요청과 소켓 재연결 때 앱에서 현재 자격을 받는다. RN 담당자와 토큰 공급자 연결을 맞추고 WPF는 오너의 `UpdateToken`과 `DeleteToken`을 반영한다. Link 서버에 갱신 토큰을 보내지 않는다. 실제 두 기기에서 같은 계정으로 로그인한 뒤 계정 일치와 개별 로그아웃을 검증한다. 로그아웃·만료 거절을 확인할 때는 갱신 없이 원래 액세스 토큰으로 재조회한다.
 
@@ -210,7 +210,7 @@ RN의 실제 `clearSession`, `logout`, 인증 캐시와 요청 인터셉터를 �
 
 두 개발 저장소의 원본과 기기 로그인 상태는 변경하지 않았다. 공유 API에서의 개별 로그아웃 결과는 아직 확인하지 않았다.
 
-2026-12-15 · 사용자가 시험 계정을 맞춘 후 [개발용 앱과 런처 비교](../../README.md#개발용-앱과-런처-비교)를 새 회차로 실행했다. USB로 연결한 Android Uneekor Dev와 WPF Debug 런처 오너가 각각 공유 API 조회에 성공했다. 두 응답의 `client_id`가 서로 다르고 `account_uid`가 같아 통과했다. 개별 로그아웃 후 기존 토큰 거절과 반대편 세션 유지는 이번에 검사하지 않았다.
+2026-12-15 · 사용자가 시험 계정을 맞춘 후 [개발용 앱과 런처 비교](../legacy.md#개발용-앱과-런처-비교)를 새 회차로 실행했다. USB로 연결한 Android Uneekor Dev와 WPF Debug 런처 오너가 각각 공유 API 조회에 성공했다. 두 응답의 `client_id`가 서로 다르고 `account_uid`가 같아 통과했다. 개별 로그아웃 후 기존 토큰 거절과 반대편 세션 유지는 이번에 검사하지 않았다.
 
 2026-12-15 · WPF Debug 런처의 WebView2 요청에 `Origin`이 생략됐다. 매 실행마다 런처 전용 난수 헤더를 요구하고, 출처가 있는 경우에는 런처 개발 주소만 허용했다. 수정 후 두 회차 모두 Android 앱과 런처 오너가 현재 로그인 정보와 일치하는 공유 API 응답을 받았다. 두 `client_id`는 다르고 `account_uid`의 비교 결과도 달랐다. 동일 계정 통과로 간주하지 않는다. 양쪽 시험 패치와 비교용 USB 포트 연결은 원복했다. 실제 로그아웃 검사는 진행하지 않았다.
 
