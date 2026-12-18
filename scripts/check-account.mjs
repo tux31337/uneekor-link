@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { parseEnv } from 'node:util';
+import { sharedApi, validHeader } from './launcher-api.mjs';
+export { sharedApi, validHeader };
 
 const steps = new Map([
     ['launcher', ''],
@@ -14,20 +17,6 @@ const steps = new Map([
 
 function check(condition, message) {
     if (!condition) throw new Error(message);
-}
-
-export function validHeader(value, limit) {
-    return typeof value === 'string' && value.length <= limit && /^[!-~]+$/.test(value);
-}
-
-export function sharedApi(local, web) {
-    // Never forward the launcher key to a deployment URL or an overridden test endpoint.
-    const base = 'https://api-v2.golfsvc.com/v2';
-    const endpoint = base + '/accounts/info';
-    check(local.LINK_ACCOUNT_URL === endpoint && web.NEXT_PUBLIC_REST_API_ENDPOINT === base,
-        'Link와 런처 웹의 공유 API 주소를 확인하세요.');
-    check(validHeader(web.NEXT_PUBLIC_API_KEY, 8192), '런처 웹 .env의 NEXT_PUBLIC_API_KEY를 확인하세요.');
-    return { endpoint, key: web.NEXT_PUBLIC_API_KEY };
 }
 
 export function launcherSettings(local, web) {
@@ -59,12 +48,23 @@ async function loadSettings(launcherWeb) {
     return { ...sessions, endpoint, key: key.trim() };
 }
 
+// Compare the PC's masked applicant with accounts/info without passing the address to the UI test.
+export function applicantHint({ account_uid, login_id, email }) {
+    const address = login_id ?? email;
+    const match = typeof address === 'string' && /^([^@\s\p{Cc}]+)@([a-zA-Z0-9.-]{1,128})$/u.exec(address);
+    if (match) {
+        const local = Array.from(match[1]);
+        return local.slice(0, Math.min(2, local.length - 1)).join('') + '****@' + match[2];
+    }
+    return 'Link · ' + createHash('sha256').update(account_uid).digest('hex').slice(0, 6);
+}
+
 export function accountInfo({ endpoint, key }, log) {
     const url = URL.parse(endpoint);
     check(url?.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
         url.pathname.endsWith('/accounts/info'), 'LINK_ACCOUNT_URL에 HTTPS accounts/info 주소가 필요합니다.');
     check(validHeader(key, 8192), 'API 키 형식을 확인하세요.');
-    return async function info(label, session, { rejection, form } = {}) {
+    return async function info(label, session, { rejection, form, hint } = {}) {
         const headers = { 'Api-Key': key, 'Client-Id': session.client_id, 'Access-Token': session.access_token };
         let body = '{}';
         if (form) {
@@ -89,7 +89,7 @@ export function accountInfo({ endpoint, key }, log) {
         check(response.ok && result?.result === 'ok' && data?.client_id === session.client_id &&
             typeof data.account_uid === 'string' && data.account_uid.trim(),
             label + '에서 계정 또는 client_id를 확인하지 못했습니다.');
-        return data.account_uid;
+        return hint ? applicantHint(data) : data.account_uid;
     };
 }
 
