@@ -683,6 +683,8 @@ python scripts/account-qr/package-admin.py
 
 ### 전체 시험 초기화 로컬 빌드
 
+**2026-12-19 · 로컬 격리 시험** · 전체 초기화는 그때 실행한 시험의 임시 DB에만 적용했다. [서울 격리 시험](#시험-계정-초기화-서울-격리-배포)은 별도 묶음으로 계정 한 개의 초기화를 확인했다. 두 결과 모두 서울 개발 서버의 등록 DB 초기화 이력과 구분한다.
+
 `target/release-023-trial/` · Rust 69건 · 압축본별 33개 대조. `node scripts/smoke-account.mjs --controllers --admin --allow-trial-reset`에서 전체 초기화 HTTP·Chromium과 PC·휴대폰·Member·계정별 변경, 미리보기 종료 후 키 정리 통과.
 
 | 대상 | 압축본 SHA-256 | 서버 SHA-256 |
