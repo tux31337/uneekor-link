@@ -1,6 +1,6 @@
 # Uneekor Link
 
-[개발자 테스트와 재등록](docs/work/023-developer-reset.md) · 앱의 PC 해제, Admin의 전용 계정 배정, 휴대폰 초기화와 새 QR 등록 절차를 확인한다. Admin의 **내 테스트 관리**는 서울 배포 전이다.
+[개발자 테스트와 재등록](docs/work/023-developer-reset.md) · 서울 개발 서버에서 앱으로 소유 PC를 해제하고 새 QR로 등록할 수 있다. [Admin](https://54.180.163.150/admin/)의 **내 테스트 관리**는 전용 테스트 계정이 배정된 일반·최고 관리자에게만 표시된다.
 
 휴대폰에서 등록한 Windows PC의 런처를 제어하고 장비·제품 상태를 확인한다. [서울 개발 서버 019 v7](docs/work/019-launcher-software.md#서울-v7-배포-결과)에서는 등록된 Owner가 지원 PC에 [GameDay, VIEW, Refine+, AIMY 실행](docs/integration/mobile.md#게임-실행-v7-api)을 요청할 수 있다. [Pixel과 PC에서 네 제품의 실행 가능 여부](docs/work/019-launcher-software.md#pixel-제품-판정)를 대조했다. 실제 게임 창과 장비 연결 해제 검수는 남아 있다.
 

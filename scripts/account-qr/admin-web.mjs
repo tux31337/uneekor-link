@@ -256,12 +256,21 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         assert.ok(row("SELECT 1 FROM audit WHERE action='recover_super'"));
         console.log('PASS: restart, offline last-super recovery, new MFA and audit');
         await call('/my-test',404,undefined,restored.session,url());
+        const peerName = 'dev-peer';
+        const invitePeer = await call('/admins/invitations',201,
+            {name:peerName,role:'admin',request_id:randomUUID()},restored.session,url());
+        const peerJoin = {name:peerName,password:randomBytes(6).toString('hex'),
+            invitation:new URLSearchParams(new URL(invitePeer.link).hash.slice(1)).get('invite')};
+        const peerId = (await call('/admins',200,undefined,restored.session,url())).find(u=>u.name===peerName).id;
         await stop(proc.child);
         const settings = JSON.parse(await readFile(config,'utf8'));
         const assignment = {admin_id:id,account_uid:'one'};
-        await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment,assignment]}));
-        await start({...options,LINK_ADMIN_WEB_POLICY:'development'},true);
-        await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment]}));
+        const peerAssignment = {admin_id:peerId,account_uid:'two'};
+        for (const duplicate of [{...peerAssignment,admin_id:id},{...peerAssignment,account_uid:'one'}]) {
+            await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment,duplicate]}));
+            await start({...options,LINK_ADMIN_WEB_POLICY:'development'},true);
+        }
+        await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment,peerAssignment]}));
         await start(options,true);
         proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development'});
         const devBase = url();
@@ -269,7 +278,11 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         try {
             const appPort = proc.output.text.match(/Link server listening on http:\/\/127\.0\.0\.1:(\d+)/)[1];
             const appOrigin = await startProxy(appPort);
-            await developmentCheck({web,name,password,secret:rescue.secret,call,db,resetStep,appOrigin,mobile,other});
+            const peerSession = await call('/enrollment/start',200,peerJoin);
+            assert.equal(peerSession.role,'admin');
+            assert.equal(peerSession.test_links,true);
+            const peerAdmin = (path,status,body) => call(path,status,body,peerSession.session);
+            await developmentCheck({web,name,password,secret:rescue.secret,call,db,resetStep,appOrigin,mobile,other,peerAdmin});
         } finally {
             await stop(devProxy.child);
         }
@@ -281,7 +294,7 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
     }
 }
 
-async function checkTestLinks(admin,origin,mobile,other) {
+async function checkTestLinks(admin,origin,mobile,other,peerAdmin) {
     const [owner, peer] = [mobile,other].map(user => createLinkClient(origin, () => user));
     async function installation(client) {
         const {agent_token} = await pcRequest(origin, undefined, '/enroll', {}, 201);
@@ -302,6 +315,11 @@ async function checkTestLinks(admin,origin,mobile,other) {
     const apply = (target,confirmation_id,confirm,status=200) =>
         admin('/my-test/reset',status,{target,confirmation_id,confirm});
     const initial = await list();
+    const peerList = () => peerAdmin('/my-test',200);
+    const beforePeer = await peerList();
+    assert.notEqual(beforePeer.account,initial.account);
+    assert.deepEqual(beforePeer.owned.map(pc=>pc.device_id),[theirs.device_id]);
+    await peerAdmin('/my-test/prepare',404,{target:{kind:'pc',device_id:mine.device_id}});
     assert.deepEqual(initial.owned.map(pc=>pc.device_id),[mine.device_id]);
     await prepare({kind:'pc',device_id:theirs.device_id},404);
     await prepare({kind:'phone',phone:initial.phones[0]},409);
@@ -330,6 +348,7 @@ async function checkTestLinks(admin,origin,mobile,other) {
     assert.notEqual(newPc.device_id,mine.device_id);
     const account = {kind:'account'};
     const reset = await prepare(account);
+    await peerAdmin('/my-test/reset',409,{target:account,confirmation_id:reset.confirmation_id,confirm:beforePeer.account});
     await apply(account,reset.confirmation_id,initial.account);
     const empty = await list();
     assert.equal(empty.history[0].operation_id,reset.confirmation_id);
@@ -341,10 +360,29 @@ async function checkTestLinks(admin,origin,mobile,other) {
     await apply(account,reset.confirmation_id,initial.account,409);
     assert.equal((await list()).owned[0].device_id,fresh.device_id);
     await assert.rejects(owner.previewUnlink(fresh.device_id,mine.token),{status:403});
-    console.log('PASS: assigned test PC, peer isolation, stale approval, revoke, unlink, full reset and fresh QR');
+    const peerCurrent = await peerList();
+    assert.deepEqual(peerCurrent.history,beforePeer.history);
+    assert.deepEqual(peerCurrent.phones,beforePeer.phones);
+    assert.equal(peerCurrent.owned[0].device_id,theirs.device_id);
+    const peerReset = await peerAdmin('/my-test/prepare',200,{target:account});
+    await peerAdmin('/my-test/reset',200,{target:account,confirmation_id:peerReset.confirmation_id,confirm:beforePeer.account});
+    const peerEmpty = await peerList();
+    assert.deepEqual([peerEmpty.phones,peerEmpty.owned],[[],[]]);
+    assert.equal(peerEmpty.history[0].operation_id,peerReset.confirmation_id);
+    // Both PCs share the loopback IP's ten approvals per ten seconds.
+    await delay(10100);
+    const peerFresh = await theirs.claim();
+    assert.notEqual(peerFresh.token,theirs.token);
+    assert.notEqual(peerFresh.device_id,theirs.device_id);
+    assert.equal((await peerList()).owned[0].device_id,peerFresh.device_id);
+    await assert.rejects(peer.previewUnlink(peerFresh.device_id,theirs.token),{status:403});
+    const afterBoth = await list();
+    assert.equal(afterBoth.owned[0].device_id,fresh.device_id);
+    assert.deepEqual(afterBoth.history,empty.history);
+    console.log('PASS: two assigned admins, peer isolation, stale approval, revoke, unlink and independent QR resets');
 }
 
-async function developmentCheck({web,name,password,secret,call,db,resetStep,appOrigin,mobile,other}) {
+async function developmentCheck({web,name,password,secret,call,db,resetStep,appOrigin,mobile,other,peerAdmin}) {
     const auth = await call('/login',200,{name,password});
     assert.ok(auth.challenge && !auth.session && !auth.qr);
     resetStep(name);
@@ -353,7 +391,7 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     assert.ok(owner.mfa);
     const admin = (path,status,body,method) => call(path,status,body,owner.session,web,method);
     assert.equal(owner.test_links, true);
-    await checkTestLinks(admin,appOrigin,mobile,other);
+    await checkTestLinks(admin,appOrigin,mobile,other,peerAdmin);
     const staff = {name:'dev-staff',password:randomBytes(4).toString('hex')};
     const invite = await admin('/admins/invitations',201,{name:staff.name,role:'admin',request_id:randomUUID()});
     const join = {...staff,invitation:new URLSearchParams(new URL(invite.link).hash.slice(1)).get('invite')};
