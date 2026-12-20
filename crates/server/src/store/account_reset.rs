@@ -90,7 +90,7 @@ impl Store {
             params![owner, link_protocol::now_ms()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        // Only a designated QR-only fixture can return to first registration.
+        // Only QR-only accounts can return to first registration in development.
         // Never erase an OTP receipt, a lockout or the last-phone protection after OTP.
         let can_restart_test = !phones.is_empty()
             && db.query_row(

@@ -1,57 +1,26 @@
-//! Explicit assignments are server configuration. A browser never chooses an account.
+//! Development admins select existing registrations by the same aliases shown in diagnostics.
 use super::*;
 use crate::admin::reset::member::MemberPrepare;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Assignment {
-    admin_id: Uuid,
-    account_uid: String,
-}
-
-pub(super) fn validate(assignments: &[Assignment], policy: Policy) -> Result<()> {
-    let mut admins = HashSet::new();
-    let mut owners = HashSet::new();
-    for a in assignments {
-        ensure!(
-            policy == Policy::Development
-                && !a.admin_id.is_nil()
-                && !a.account_uid.is_empty()
-                && a.account_uid.trim() == a.account_uid
-                && admins.insert(a.admin_id)
-                && owners.insert(&a.account_uid),
-            "invalid or duplicate test account assignment"
-        );
-    }
-    Ok(())
-}
-
 impl Web {
-    pub(in crate::admin) fn has_test_accounts(&self) -> bool {
-        !self.config.test_accounts.is_empty()
+    pub(in crate::admin) fn registration_resets_enabled(&self) -> bool {
+        self.policy == Policy::Development
     }
 
-    pub(super) fn test_owner(&self, id: &str, role: &str) -> Option<String> {
-        if self.policy != Policy::Development || !matches!(role, "admin" | "super") {
-            return None;
-        }
-        let id = Uuid::parse_str(id).ok()?;
-        self.config
-            .test_accounts
-            .iter()
-            .find(|a| a.admin_id == id)
-            .map(|a| format!("account:{}", a.account_uid))
+    pub(super) fn can_manage_registrations(&self, role: &str) -> bool {
+        self.registration_resets_enabled() && matches!(role, "admin" | "super")
     }
 }
 
 pub(super) fn routes(web: &Arc<Web>, app: App) -> Router {
-    if !web.has_test_accounts() {
+    if !web.registration_resets_enabled() {
         return Router::new();
     }
     Router::new()
-        .route("/my-test", get(handle))
-        .route("/my-test/prepare", post(handle))
-        .route("/my-test/reset", post(handle))
+        .route("/registrations", get(handle))
+        .route("/registrations/{account}", get(handle))
+        .route("/registrations/{account}/prepare", post(handle))
+        .route("/registrations/{account}/reset", post(handle))
         .layer(DefaultBodyLimit::max(1024))
         .with_state((web.clone(), app))
 }
@@ -85,6 +54,7 @@ async fn handle(
     State((web, app)): State<(Arc<Web>, App)>,
     Extension(source): Extension<Source>,
     route: MatchedPath,
+    Path(mut params): Path<HashMap<String, String>>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
@@ -103,12 +73,23 @@ async fn handle(
             return Ok(INVALID.into_response());
         };
         event.actor = Some(actor.name);
-        let Some(owner) = web.test_owner(&actor.id, &actor.role) else {
+        if !web.can_manage_registrations(&actor.role) {
             event.record(&tx, DENIED)?;
             tx.commit()?;
             return Ok(DENIED.into_response());
-        };
-        let change = if route.as_str() == "/my-test" {
+        }
+        let account = params.remove("account");
+        // Only a canonical display alias may enter the audit log.
+        if account
+            .as_deref()
+            .is_some_and(|a| read::validate_account(a).is_err())
+        {
+            return Ok(BAD.into_response());
+        }
+        let change = if matches!(
+            route.as_str(),
+            "/registrations" | "/registrations/{account}"
+        ) {
             None
         } else {
             let Ok(input) = serde_json::from_slice::<Change>(&body) else {
@@ -116,7 +97,8 @@ async fn handle(
             };
             if !matches!(
                 (route.as_str(), input.confirmation_id, &input.confirm),
-                ("/my-test/prepare", None, None) | ("/my-test/reset", Some(_), Some(_))
+                ("/registrations/{account}/prepare", None, None)
+                    | ("/registrations/{account}/reset", Some(_), Some(_))
             ) {
                 return Ok(BAD.into_response());
             }
@@ -132,10 +114,10 @@ async fn handle(
         if actor.until_ms <= now_ms() {
             return Ok(INVALID.into_response());
         }
-        event.target = Some(hub.store.log().alias("A", &owner));
+        event.target = account.clone();
         // This record covers authorization. The mutation and its outcome share the app DB transaction.
         event.record(&tx, StatusCode::OK)?;
-        let response = run(&mut hub, &owner, &actor.id, change);
+        let response = run(&mut hub, account, &actor.id, change);
         tx.commit()?;
         Ok(response.into_response())
     })
@@ -150,30 +132,28 @@ fn unavailable(_: anyhow::Error) -> ApiError {
     ApiError::new(UNAVAILABLE, "reset_failed")
 }
 
-fn run(hub: &mut Hub, owner: &str, actor: &str, change: Option<Change>) -> ApiResult<Json<Value>> {
-    let alias = hub.store.log().alias("A", owner);
+fn run(
+    hub: &mut Hub,
+    account: Option<String>,
+    actor: &str,
+    change: Option<Change>,
+) -> ApiResult<Json<Value>> {
+    let Some(alias) = account else {
+        let history = hub.store.test_history(actor).map_err(unavailable)?;
+        return Ok(Json(json!({"history": history})));
+    };
+    // Resolve again on every request, rejecting missing or ambiguous aliases before any change.
     let target = hub
         .store
         .prepare_account_reset(&alias)
         .map_err(unavailable)?
-        .filter(|t| t.owner == owner);
+        .ok_or_else(ApiError::not_found)?;
     let Some(input) = change else {
-        let mut result = match target {
-            Some(t) => {
-                let live = read::LiveRegistrations::snapshot(hub);
-                let mut value =
-                    read::account_impact(hub.store.log(), &t, &live, read::Access::Read);
-                value["blocked"] = json!(t.reset_blocker(true));
-                value
-            }
-            None => {
-                json!({"account":alias, "phones":[], "owned":[], "shared":[], "pending":[], "blocked":"empty_account"})
-            }
-        };
-        result["history"] = json!(hub.store.test_history(actor).map_err(unavailable)?);
-        return Ok(Json(result));
+        let live = read::LiveRegistrations::snapshot(hub);
+        let mut value = read::account_impact(hub.store.log(), &target, &live, read::Access::Read);
+        value["blocked"] = json!(target.reset_blocker(true));
+        return Ok(Json(value));
     };
-    let target = target.ok_or_else(ApiError::not_found)?;
     let owned = |id: Uuid| {
         target
             .owned
@@ -230,7 +210,7 @@ fn run(hub: &mut Hub, owner: &str, actor: &str, change: Option<Change>) -> ApiRe
                 .prepare_phone_reset(&phone)
                 .map_err(unavailable)?
                 .ok_or_else(ApiError::not_found)?;
-            if found.registration.account != owner {
+            if found.registration.account != target.owner {
                 return Err(ApiError::not_found());
             }
             confirm(&phone)?;
@@ -243,9 +223,12 @@ fn run(hub: &mut Hub, owner: &str, actor: &str, change: Option<Change>) -> ApiRe
             confirm(&alias)?;
             match id {
                 Some(id) => hub.execute_account_reset(&alias, actor, id),
-                None => {
-                    hub.prepare_scoped_account_reset(alias, actor.into(), "reregister", Some(owner))
-                }
+                None => hub.prepare_scoped_account_reset(
+                    alias,
+                    actor.into(),
+                    "reregister",
+                    Some(&target.owner),
+                ),
             }
         }
     }

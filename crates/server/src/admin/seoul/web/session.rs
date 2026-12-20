@@ -64,7 +64,7 @@ impl Operation<'_> {
         )?;
         self.db
             .execute("DELETE FROM challenges WHERE admin=?", [id])?;
-        let mut result = self.session_info(id, name, role, seconds);
+        let mut result = self.session_info(name, role, seconds);
         if new_factor {
             result["recovery"] = self.codes(id)?;
         }
@@ -81,18 +81,18 @@ impl Operation<'_> {
         }
     }
 
-    fn session_info(&self, id: &str, name: &str, role: &str, seconds: i64) -> Value {
+    fn session_info(&self, name: &str, role: &str, seconds: i64) -> Value {
         let mut info = json!({"name":name,"role":role,"expires_in":seconds,
             "mfa":!self.web.policy.password_only(role)});
-        if self.web.test_owner(id, role).is_some() {
-            info["test_links"] = json!(true);
+        if self.web.can_manage_registrations(role) {
+            info["can_manage_registrations"] = json!(true);
         }
         info
     }
 
     pub(super) fn resume(&self, actor: &Actor, digest: &str) -> Response {
         let seconds = (actor.until_ms - now_ms()).max(0) / 1000;
-        let mut result = self.session_info(&actor.id, &actor.name, &actor.role, seconds);
+        let mut result = self.session_info(&actor.name, &actor.role, seconds);
         result["session"] = json!(handle(digest));
         Json(result).into_response()
     }

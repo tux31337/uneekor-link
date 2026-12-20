@@ -255,23 +255,14 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         assert.equal(restored.role,'super');
         assert.ok(row("SELECT 1 FROM audit WHERE action='recover_super'"));
         console.log('PASS: restart, offline last-super recovery, new MFA and audit');
-        await call('/my-test',404,undefined,restored.session,url());
+        await call('/registrations',404,undefined,restored.session,url());
+        await call('/registrations/A-1234567890/prepare',404,{target:{kind:'account'}},restored.session,url());
         const peerName = 'dev-peer';
         const invitePeer = await call('/admins/invitations',201,
             {name:peerName,role:'admin',request_id:randomUUID()},restored.session,url());
         const peerJoin = {name:peerName,password:randomBytes(6).toString('hex'),
             invitation:new URLSearchParams(new URL(invitePeer.link).hash.slice(1)).get('invite')};
-        const peerId = (await call('/admins',200,undefined,restored.session,url())).find(u=>u.name===peerName).id;
         await stop(proc.child);
-        const settings = JSON.parse(await readFile(config,'utf8'));
-        const assignment = {admin_id:id,account_uid:'one'};
-        const peerAssignment = {admin_id:peerId,account_uid:'two'};
-        for (const duplicate of [{...peerAssignment,admin_id:id},{...peerAssignment,account_uid:'one'}]) {
-            await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment,duplicate]}));
-            await start({...options,LINK_ADMIN_WEB_POLICY:'development'},true);
-        }
-        await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment,peerAssignment]}));
-        await start(options,true);
         proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development'});
         const devBase = url();
         const devProxy = await proxy(devBase,port,true,200);
@@ -280,7 +271,7 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
             const appOrigin = await startProxy(appPort);
             const peerSession = await call('/enrollment/start',200,peerJoin);
             assert.equal(peerSession.role,'admin');
-            assert.equal(peerSession.test_links,true);
+            assert.equal(peerSession.can_manage_registrations,true);
             const peerAdmin = (path,status,body) => call(path,status,body,peerSession.session);
             await developmentCheck({web,name,password,secret:rescue.secret,call,db,resetStep,appOrigin,mobile,other,peerAdmin});
         } finally {
@@ -294,7 +285,7 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
     }
 }
 
-async function checkTestLinks(admin,origin,mobile,other,peerAdmin) {
+async function checkRegistrationResets(admin,origin,mobile,other,peerAdmin) {
     const [owner, peer] = [mobile,other].map(user => createLinkClient(origin, () => user));
     async function installation(client) {
         const {agent_token} = await pcRequest(origin, undefined, '/enroll', {}, 201);
@@ -310,16 +301,25 @@ async function checkTestLinks(admin,origin,mobile,other,peerAdmin) {
         return {pc,claim,...await claim()};
     }
     const mine = await installation(owner), theirs = await installation(peer);
-    const list = () => admin('/my-test',200);
-    const prepare = (target,status=200) => admin('/my-test/prepare',status,{target});
+    const {devices} = await admin('/devices');
+    const pathFor = pc => '/registrations/' + devices.find(row=>row.device_id===pc.device_id).owner;
+    const path = pathFor(mine), otherPath = pathFor(theirs);
+    const list = () => admin(path,200);
+    const peerList = () => peerAdmin(otherPath,200);
+    const prepare = (target,status=200) => admin(path+'/prepare',status,{target});
     const apply = (target,confirmation_id,confirm,status=200) =>
-        admin('/my-test/reset',status,{target,confirmation_id,confirm});
+        admin(path+'/reset',status,{target,confirmation_id,confirm});
     const initial = await list();
-    const peerList = () => peerAdmin('/my-test',200);
     const beforePeer = await peerList();
+    const peerHistory = await peerAdmin('/registrations');
+    assert.equal((await peerAdmin(path)).account,initial.account);
+    assert.equal((await admin(otherPath)).account,beforePeer.account);
+    await admin('/registrations/raw-uid',400);
+    await admin('/registrations/A-0000000000',404);
+    await admin('/my-test',404);
     assert.notEqual(beforePeer.account,initial.account);
     assert.deepEqual(beforePeer.owned.map(pc=>pc.device_id),[theirs.device_id]);
-    await peerAdmin('/my-test/prepare',404,{target:{kind:'pc',device_id:mine.device_id}});
+    await peerAdmin(otherPath+'/prepare',404,{target:{kind:'pc',device_id:mine.device_id}});
     assert.deepEqual(initial.owned.map(pc=>pc.device_id),[mine.device_id]);
     await prepare({kind:'pc',device_id:theirs.device_id},404);
     await prepare({kind:'phone',phone:initial.phones[0]},409);
@@ -348,11 +348,14 @@ async function checkTestLinks(admin,origin,mobile,other,peerAdmin) {
     assert.notEqual(newPc.device_id,mine.device_id);
     const account = {kind:'account'};
     const reset = await prepare(account);
-    await peerAdmin('/my-test/reset',409,{target:account,confirmation_id:reset.confirmation_id,confirm:beforePeer.account});
+    await peerAdmin(otherPath+'/reset',409,{target:account,confirmation_id:reset.confirmation_id,confirm:beforePeer.account});
+    await peerAdmin(path+'/reset',409,{target:account,confirmation_id:reset.confirmation_id,confirm:initial.account});
+    await admin(otherPath+'/reset',409,{target:account,confirmation_id:reset.confirmation_id,confirm:beforePeer.account});
     await apply(account,reset.confirmation_id,initial.account);
-    const empty = await list();
+    await admin(path,404);
+    const empty = await admin('/registrations');
     assert.equal(empty.history[0].operation_id,reset.confirmation_id);
-    assert.deepEqual([empty.phones,empty.owned],[[],[]]);
+    assert.ok(!(await admin('/accounts')).accounts.some(a=>a.account===initial.account));
     assert.equal((await peer.devices()).devices[0].id,theirs.device_id);
     const fresh = await mine.claim();
     assert.notEqual(fresh.token,mine.token);
@@ -361,13 +364,13 @@ async function checkTestLinks(admin,origin,mobile,other,peerAdmin) {
     assert.equal((await list()).owned[0].device_id,fresh.device_id);
     await assert.rejects(owner.previewUnlink(fresh.device_id,mine.token),{status:403});
     const peerCurrent = await peerList();
-    assert.deepEqual(peerCurrent.history,beforePeer.history);
+    assert.deepEqual(await peerAdmin('/registrations'),peerHistory);
     assert.deepEqual(peerCurrent.phones,beforePeer.phones);
     assert.equal(peerCurrent.owned[0].device_id,theirs.device_id);
-    const peerReset = await peerAdmin('/my-test/prepare',200,{target:account});
-    await peerAdmin('/my-test/reset',200,{target:account,confirmation_id:peerReset.confirmation_id,confirm:beforePeer.account});
-    const peerEmpty = await peerList();
-    assert.deepEqual([peerEmpty.phones,peerEmpty.owned],[[],[]]);
+    const peerReset = await peerAdmin(otherPath+'/prepare',200,{target:account});
+    await peerAdmin(otherPath+'/reset',200,{target:account,confirmation_id:peerReset.confirmation_id,confirm:beforePeer.account});
+    await peerAdmin(otherPath,404);
+    const peerEmpty = await peerAdmin('/registrations');
     assert.equal(peerEmpty.history[0].operation_id,peerReset.confirmation_id);
     // Both PCs share the loopback IP's ten approvals per ten seconds.
     await delay(10100);
@@ -378,8 +381,8 @@ async function checkTestLinks(admin,origin,mobile,other,peerAdmin) {
     await assert.rejects(peer.previewUnlink(peerFresh.device_id,theirs.token),{status:403});
     const afterBoth = await list();
     assert.equal(afterBoth.owned[0].device_id,fresh.device_id);
-    assert.deepEqual(afterBoth.history,empty.history);
-    console.log('PASS: two assigned admins, peer isolation, stale approval, revoke, unlink and independent QR resets');
+    assert.deepEqual((await admin('/registrations')).history,empty.history);
+    console.log('PASS: admin and super without assignments, selected account and actor checks, stale approval, revoke, unlink and independent QR resets');
 }
 
 async function developmentCheck({web,name,password,secret,call,db,resetStep,appOrigin,mobile,other,peerAdmin}) {
@@ -390,8 +393,8 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     assert.equal(owner.expires_in,43200);
     assert.ok(owner.mfa);
     const admin = (path,status,body,method) => call(path,status,body,owner.session,web,method);
-    assert.equal(owner.test_links, true);
-    await checkTestLinks(admin,appOrigin,mobile,other,peerAdmin);
+    assert.equal(owner.can_manage_registrations, true);
+    await checkRegistrationResets(admin,appOrigin,mobile,other,peerAdmin);
     const staff = {name:'dev-staff',password:randomBytes(4).toString('hex')};
     const invite = await admin('/admins/invitations',201,{name:staff.name,role:'admin',request_id:randomUUID()});
     const join = {...staff,invitation:new URLSearchParams(new URL(invite.link).hash.slice(1)).get('invite')};
@@ -408,9 +411,9 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     assert.ok(logged.session && !logged.challenge);
     await call('/devices',401,undefined,registered.session);
     await call('/devices',200,undefined,logged.session);
-    assert.ok(!logged.test_links);
-    await call('/my-test',403,undefined,logged.session);
-    await call('/my-test/prepare',403,{target:{kind:'account'}},logged.session);
+    assert.equal(logged.can_manage_registrations,true);
+    const path = '/registrations/' + (await admin('/accounts')).accounts[0].account;
+    const review = await call(path+'/prepare',200,{target:{kind:'account'}},logged.session);
     await call('/admins',403,undefined,logged.session);
     await call('/recovery',403,{request_id:randomUUID()},logged.session);
     const user = async () => (await admin('/admins')).find(u=>u.name === staff.name);
@@ -435,7 +438,14 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     await edit('viewer');
     await call('/admins',401,undefined,promoted.session);
     const viewer = await call('/login',200,staff);
-    assert.ok(viewer.session && !viewer.mfa);
+    assert.ok(viewer.session && !viewer.mfa && !viewer.can_manage_registrations);
+    await call('/registrations',403,undefined,viewer.session);
+    await call(path,403,undefined,viewer.session);
+    await call(path+'/prepare',403,{target:{kind:'account'}},viewer.session);
+    const change = {target:{kind:'account'},confirmation_id:review.confirmation_id,confirm:review.preview.account};
+    await call(path+'/reset',403,change,viewer.session);
+    await call(path+'/reset',401,change,logged.session);
+    assert.equal((await admin(path)).account,review.preview.account);
     await call('/recovery',403,{request_id:randomUUID()},viewer.session);
     const expiry = db.prepare('SELECT until_ms-last_login AS lifetime FROM admins WHERE name=?').get(staff.name);
     assert.equal(expiry.lifetime,43200000);
@@ -484,17 +494,25 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         assert.equal(await owner.evaluate(async()=> (await fetch('admins')).status),401);
         assert.equal(await owner.evaluate(async()=> (await fetch('admins',{headers:{Authorization:'LinkAdmin web.wrong'}})).status),401);
         const manage=owner.locator('.web-menu').getByText('관리자 관리');
-        const tests=owner.locator('.web-menu').getByText('내 테스트 관리');
+        const tests=owner.locator('.web-menu').getByText('등록 관리',{exact:true});
         if (development) {
             await tests.click();
             const panel = owner.locator('dialog[open]');
+            const choices = panel.getByRole('button',{name:/^A-[0-9A-F]{10}$/});
+            await choices.first().waitFor();
+            assert.equal(await choices.count(),2);
+            const selected = await choices.last().textContent();
+            await choices.last().click();
             await panel.getByRole('button',{name:'처음부터 다시 등록'}).click();
             const confirm = panel.getByRole('button',{name:'해제 확정'});
             assert.ok(await confirm.isDisabled());
             const alias=(await panel.locator('label').innerText()).match(/A-[0-9A-F]+/)[0];
+            assert.equal(alias,selected);
             await panel.locator('input').fill(alias);
             await confirm.click();
-            await panel.getByText('처음부터 다시 등록 완료').waitFor();
+            await panel.getByText(selected+' · 처음부터 다시 등록 완료').waitFor();
+            assert.equal(await choices.count(),1);
+            assert.notEqual(await choices.first().textContent(),selected);
             await panel.getByRole('button',{name:'닫기'}).click();
         } else assert.equal(await tests.count(),0);
         await manage.click();
@@ -526,6 +544,7 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         await viewer.locator('main').waitFor();
         assert.equal(await viewer.locator('.web-menu').getByText('복구 코드').count(),development?0:1);
         assert.equal(await viewer.getByText('관리자 관리').count(),0);
+        assert.equal(await viewer.getByRole('button',{name:'등록 관리'}).count(),0);
         assert.ok(await viewer.locator('body').evaluate(node=>node.scrollWidth<=node.clientWidth));
         await manage.click();
         await owner.locator('.web-row').filter({hasText:qa}).getByText('회수').click();

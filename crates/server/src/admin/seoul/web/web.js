@@ -42,6 +42,7 @@
         revision++;
         dialog.close();
         menu.replaceChildren();
+        delete window.manageRegistration;
         invitation = challenge = current = undefined;
         name.readOnly = false;
         $('#access').textContent = '읽기 전용';
@@ -92,7 +93,10 @@
         current = result.name;
         sessionExpiry = setTimeout(() => logout('로그인 시간이 만료됐습니다.'), result.expires_in * 1000);
         $('#access').textContent = roles[result.role];
-        if (result.test_links) menu.append(button('내 테스트 관리', () => testLinks(), ''));
+        if (result.can_manage_registrations) {
+            window.manageRegistration = registration;
+            menu.append(button('등록 관리', () => registrations(), ''));
+        }
         if (result.role === 'super') menu.append(button('관리자 관리', () => openPanel('admins'), ''));
         if (result.mfa) menu.append(button('복구 코드', () => confirmChange('복구 코드 재발급', '이전 코드는 모두 폐기됩니다.', '/recovery', {}), ''));
         if (result.recovery) showCodes(result.recovery);
@@ -163,15 +167,39 @@
         if (!dialog.open) dialog.showModal();
     }
     const testKinds = {pc:'PC 등록 해제', member:'공유 신청·권한 해제', phone:'휴대폰 해제', account:'처음부터 다시 등록'};
-    async function testLinks(message = '') {
-        panel('내 테스트 관리', el('p', '', '등록을 확인하고 있습니다.'));
+    async function registrations(message = '') {
+        panel('등록 관리', el('p', '', '등록을 확인하고 있습니다.'));
         const version = revision;
         try {
-            const data = await api('/my-test');
+            const [users, pcs, recent] = await Promise.all([api('/accounts'), api('/devices'), api('/registrations')]);
             if (version !== revision) return;
-            const content = el('div', 'web-content', el('strong', '', '전용 테스트 계정 ' + data.account));
-            if (message) content.append(el('p', '', message));
-            const action = (target, label) => button(label, () => reviewTest(target, label), '');
+            const content = el('div', 'web-content');
+            if (message) content.append(el('strong', '', message));
+            content.append(el('p', '', users.accounts.length ? '관리할 계정을 선택하세요. PC 이름과 등록 ID를 확인하세요.' : '등록된 계정이 없습니다.'));
+            for (const user of users.accounts) {
+                const owned = pcs.devices.filter(pc => pc.owner === user.account);
+                const row = el('div', 'web-row', button(user.account, () => registration(user.account), ''),
+                    '휴대폰 ' + user.phones.length + '대 · 소유 PC ' + owned.length + '대');
+                for (const pc of owned) row.append(el('div', '', pc.name + ' · ', el('code', '', pc.device_id)));
+                content.append(row);
+            }
+            if (recent.history.length) content.append(el('strong', '', '내 최근 작업'));
+            for (const op of recent.history) content.append(el('div', 'web-row', kst(op.at_ms) + ' · ' + testKinds[op.kind],
+                el('strong', '', {removed:'완료',changed:'변경 취소',failed:'실패'}[op.result]), el('code', '', op.operation_id)));
+            panel('등록 관리', content);
+        } catch (err) {
+            if (version === revision) panel('등록 관리', el('p','web-error',errorText(err)));
+        }
+    }
+    async function registration(account) {
+        panel('등록 관리', el('p', '', '등록을 확인하고 있습니다.'));
+        const version = revision;
+        const back = button('계정 목록', () => registrations(), '');
+        try {
+            const data = await api('/registrations/' + account);
+            if (version !== revision) return;
+            const content = el('div', 'web-content', el('div', 'pair', el('strong', '', '계정 ' + data.account), back));
+            const action = (target, label) => button(label, () => reviewRegistration(data.account, target, label), '');
             for (const pc of data.owned) {
                 const item = el('div', 'web-row', el('strong', '', pc.name), el('code', '', pc.device_id),
                     action({kind:'pc', device_id:pc.device_id}, testKinds.pc));
@@ -193,23 +221,22 @@
                 else content.append(el('p', 'web-error', data.blocked === 'review_commands' ?
                     '진행 중이거나 결과가 미확인인 명령을 먼저 확인하세요.' : '인증 이력이 있는 계정은 전체 초기화할 수 없습니다.'));
             }
-            if (data.history.length) content.append(el('strong', '', '내 최근 작업'));
-            for (const op of data.history) content.append(el('div', 'web-row', kst(op.at_ms) + ' · ' + testKinds[op.kind],
-                el('strong', '', {removed:'완료',changed:'변경 취소',failed:'실패'}[op.result]), el('code', '', op.operation_id)));
-            panel('내 테스트 관리', content);
+            panel('등록 관리', content);
         } catch (err) {
-            if (version === revision) panel('내 테스트 관리', el('p','web-error',errorText(err)));
+            if (version === revision) panel('등록 관리', el('p','web-error',err.message === '404' ?
+                '등록이 변경됐거나 계정을 식별할 수 없습니다. 목록을 다시 확인하세요.' : errorText(err)), back);
         }
     }
-    async function reviewTest(target, label) {
+    async function reviewRegistration(account, target, label) {
+        const path = '/registrations/' + account;
         panel(label, el('p', '', '영향을 확인하고 있습니다.'));
         const version = revision;
-        const back = button('다시 조회', () => testLinks(), '');
+        const back = button('다시 조회', () => registration(account), '');
         try {
-            const {preview:p,confirmation_id:id,expires_in:ttl} = await api('/my-test/prepare',{target});
+            const {preview:p,confirmation_id:id,expires_in:ttl} = await api(path + '/prepare',{target});
             if (version !== revision) return;
             const expected = p.application_id?.slice(-8) || p.device_id?.slice(-8) || p.phone || p.account;
-            const summary = el('div','web-content');
+            const summary = el('div','web-content',el('strong','','선택한 계정 ' + account));
             if (target.kind === 'account') {
                 summary.append(el('strong','','이 계정의 모든 Link 등록이 해제됩니다.'),
                     el('p','',p.account + ' · 휴대폰 ' + p.phones.join(', ') + ' · 공유 PC ' + p.shared.length + '대 · 대기 ' + p.pending.length + '건'));
@@ -234,16 +261,16 @@
                 apply.disabled = typed.disabled = back.disabled = true;
                 let result;
                 try {
-                    await api('/my-test/reset',{target,confirmation_id:id,confirm:expected});
-                    result = label + ' 완료';
+                    await api(path + '/reset',{target,confirmation_id:id,confirm:expected});
+                    result = account + ' · ' + label + ' 완료';
                 } catch (err) {
                     result = err.message === '409' ? '확인이 만료되거나 등록이 바뀌었습니다.' :
                         '처리 결과를 확인하세요. 같은 작업을 반복하지 마세요. 작업 ID ' + id;
                 }
-                if (review === revision) { void refresh(); await testLinks(result); }
+                if (review === revision) { void refresh(); await registrations(result); }
             };
         } catch (err) {
-            if (version === revision) panel(label, el('p','web-error',err.message === '409' ?
+            if (version === revision) panel(label, el('p','web-error',['404','409'].includes(err.message) ?
                 '등록 상태가 바뀌었거나 미완료 명령이 있습니다. 다시 조회하세요.' : errorText(err)), back);
         }
     }

@@ -428,7 +428,7 @@ impl Admin {
                 .readers
                 .as_ref()
                 .and_then(|r| r.web.as_ref())
-                .is_some_and(|w| w.has_test_accounts())
+                .is_some_and(|w| w.registration_resets_enabled())
     }
 
     pub async fn load(

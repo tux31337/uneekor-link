@@ -429,6 +429,7 @@ function show(row) {
                 el('div', 'pair', accountLink(member.account), seoul ? '' : button('해제 영향 보기',
                     () => openPreview({ device_id: row.device_id, owner: row.owner, member }), '')))),
             el('div', 'actions', historyButton(row.device_id),
+                webLogin && window.manageRegistration ? button('등록 관리', () => window.manageRegistration(row.owner), '') :
                 seoul ? '' : button('등록 초기화 영향 보기', () => openPreview({ device_id: row.device_id }), '')));
         if (seoul) showSessions(row, version, position);
         return;
@@ -436,6 +437,7 @@ function show(row) {
     if (view === 'accounts') {
         const pcs = devices.filter(pc => role(pc, row.account));
         detail.replaceChildren(el('div', 'pair', el('h2', '', row.account), historyButton(row.account)),
+            webLogin && window.manageRegistration ? button('등록 관리', () => window.manageRegistration(row.account), '') :
             seoul ? '' : el('div', 'actions', button('Link 등록 초기화 영향 보기',
                 () => openPreview({ kind: 'account', account: row.account }), '')),
             el('h3', '', '등록 휴대폰 · ' + row.phones.length),

@@ -51,8 +51,6 @@ struct Config {
     origin: String,
     addresses: Vec<Ipv4Addr>,
     key_file: PathBuf,
-    #[serde(default)]
-    test_accounts: Vec<test_links::Assignment>,
 }
 
 pub(in crate::admin) struct Web {
@@ -106,7 +104,6 @@ impl Web {
         let key = aead::UnboundKey::new(&aead::AES_256_GCM, &bytes)
             .map_err(|_| anyhow::anyhow!("invalid web key"))?;
         let policy = Policy::load()?;
-        test_links::validate(&config.test_accounts, policy)?;
         Ok(Self {
             policy,
             config,
