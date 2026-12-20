@@ -10,16 +10,56 @@ pub struct SharedPc {
 
 #[derive(PartialEq)]
 pub struct UnlinkMember {
-    id: String,
+    pub id: String,
     pub account: String,
     pub approved: bool,
 }
 
 #[derive(PartialEq)]
+pub struct AccountPc {
+    pub device_id: String,
+    pub name: String,
+    pub owner: String,
+    // A withdrawn and resubmitted application may have the same role.
+    pub application: Option<String>,
+    pub role: &'static str,
+}
+
+#[derive(PartialEq)]
 pub struct UnlinkPreview {
-    device_id: String,
+    pub device_id: String,
+    pub owner: String,
+    installation: Vec<u8>,
     pub name: String,
     pub members: Vec<UnlinkMember>,
+}
+
+#[derive(Default)]
+pub struct ResetHistory {
+    pub commands: u64,
+    pub request_keys: u64,
+    pub review: Vec<Command>,
+}
+
+impl ResetHistory {
+    pub(super) fn unchanged_and_idle(&self, expected: &Self) -> bool {
+        self.review.is_empty()
+            && expected.review.is_empty()
+            && self.commands == expected.commands
+            && self.request_keys == expected.request_keys
+    }
+}
+
+pub struct ResetTarget {
+    pub registration: UnlinkPreview,
+    pub history: ResetHistory,
+}
+
+pub struct ResetAudit {
+    pub operation_id: Uuid,
+    pub actor: String,
+    pub name: String,
+    pub reason: &'static str,
 }
 
 pub enum UnlinkResult {
@@ -260,25 +300,165 @@ impl Store {
     }
 
     pub fn unlink_preview(&self, owner: &str, device: &str) -> Result<Option<UnlinkPreview>> {
-        Self::unlink_target(&self.0, owner, device)
+        Self::unlink_target(&self.0, Some(owner), device)
     }
 
-    fn unlink_target(db: &Connection, owner: &str, device: &str) -> Result<Option<UnlinkPreview>> {
-        let Some(name) = db
-            .query_row(
-                "SELECT r.name FROM devices d JOIN registrations r ON r.device_id=d.id
+    pub fn preview_reset_history(db: &Connection, device: &str) -> Result<ResetHistory> {
+        // Several distinct keys may have joined a single command.
+        let (commands, request_keys) = db.query_row(
+            "SELECT count(DISTINCT c.id), count(k.command_id) FROM commands c
+             LEFT JOIN request_keys k ON k.command_id=c.id WHERE c.device_id=?1",
+            [device],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let review = Self::review_commands(db, "device_id=?1", [device])?;
+        Ok(ResetHistory {
+            commands,
+            request_keys,
+            review,
+        })
+    }
+
+    pub fn account_phone_ids(db: &Connection, account: &str) -> Result<Vec<String>> {
+        let mut stmt = db.prepare("SELECT id FROM controllers WHERE owner=?1 ORDER BY rowid")?;
+        let ids = stmt.query_map([account], |row| row.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn account_pcs(db: &Connection, account: &str) -> Result<Vec<AccountPc>> {
+        let mut stmt = db.prepare(
+            "SELECT d.id,r.name,d.owner,m.id,m.approved
+             FROM devices d JOIN registrations r ON r.device_id=d.id
              JOIN shared_installations i ON i.device_id=d.id AND i.token_hash=r.token_hash
-             WHERE d.owner=?1 AND d.id=?2",
+             LEFT JOIN members m ON m.device_id=d.id AND m.account=?1
+             WHERE d.owner=?1 OR m.account IS NOT NULL ORDER BY d.rowid",
+        )?;
+        let pcs = stmt.query_map([account], |row| {
+            let owner: String = row.get(2)?;
+            let role = if owner == account {
+                "owner"
+            } else if row.get::<_, bool>(4)? {
+                "member"
+            } else {
+                "pending"
+            };
+            Ok(AccountPc {
+                device_id: row.get(0)?,
+                name: row.get(1)?,
+                owner,
+                application: row.get(3)?,
+                role,
+            })
+        })?;
+        Ok(pcs.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn preview_account_history(
+        db: &Connection,
+        account: &str,
+        device: Option<&str>,
+    ) -> Result<ResetHistory> {
+        // Keys identify the account, not the phone or the membership in effect at submission.
+        let (commands, request_keys) = db.query_row(
+            "SELECT count(DISTINCT k.command_id), count(*) FROM request_keys k
+             JOIN commands c ON c.id=k.command_id WHERE k.owner=?1 AND (?2 IS NULL OR c.device_id=?2)",
+            params![account, device],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let review = Self::review_commands(
+            db,
+            "id IN (SELECT command_id FROM request_keys WHERE owner=?1) AND (?2 IS NULL OR device_id=?2)",
+            params![account, device],
+        )?;
+        Ok(ResetHistory {
+            commands,
+            request_keys,
+            review,
+        })
+    }
+
+    // Account requests include former registrations. Only current owned PCs extend
+    // that scope to other requesters. Group before counting so joined keys and
+    // requests that match both scopes never duplicate a command or its warning.
+    pub fn preview_account_reset_history(
+        db: &Connection,
+        account: &str,
+        pcs: &[AccountPc],
+    ) -> Result<(ResetHistory, ResetHistory)> {
+        let owned: Vec<_> = pcs
+            .iter()
+            .filter(|pc| pc.role == "owner")
+            .map(|pc| &pc.device_id)
+            .collect();
+        let mut stmt = db.prepare(&format!(
+            "SELECT count(k.command_id), count(*) FILTER (WHERE k.owner=?1),
+                    CASE WHEN {} THEN c.data END
+             FROM commands c LEFT JOIN request_keys k ON k.command_id=c.id
+             WHERE k.owner=?1 OR c.device_id IN (SELECT value FROM json_each(?2))
+             GROUP BY c.rowid ORDER BY c.rowid DESC",
+            Self::review_filter()
+        ))?;
+        let mut rows = stmt.query(params![account, serde_json::to_string(&owned)?])?;
+        let mut requested = ResetHistory::default();
+        let mut others = ResetHistory::default();
+        while let Some(row) = rows.next()? {
+            let total_keys: u64 = row.get(0)?;
+            let account_keys: u64 = row.get(1)?;
+            requested.request_keys += account_keys;
+            others.request_keys += total_keys - account_keys;
+            let history = if account_keys > 0 {
+                &mut requested
+            } else {
+                &mut others
+            };
+            history.commands += 1;
+            if let Some(data) = row.get::<_, Option<String>>(2)? {
+                history.review.push(serde_json::from_str(&data)?);
+            }
+        }
+        Ok((requested, others))
+    }
+
+    fn review_filter() -> String {
+        format!("({ACTIVE} OR (granted_ms IS NOT NULL AND json_extract(data,'$.state')='unknown'))")
+    }
+
+    pub(super) fn review_commands(
+        db: &Connection,
+        scope: &'static str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<Command>> {
+        let mut stmt = db.prepare(&format!(
+            "SELECT data FROM commands WHERE {scope} AND {} ORDER BY rowid DESC",
+            Self::review_filter()
+        ))?;
+        let mut review = Vec::new();
+        for data in stmt.query_map(params, |row| row.get::<_, String>(0))? {
+            review.push(serde_json::from_str(&data?)?);
+        }
+        Ok(review)
+    }
+
+    pub(super) fn unlink_target(
+        db: &Connection,
+        owner: Option<&str>,
+        device: &str,
+    ) -> Result<Option<UnlinkPreview>> {
+        let Some((name, owner, installation)) = db
+            .query_row(
+                "SELECT r.name,d.owner,i.token_hash FROM devices d JOIN registrations r ON r.device_id=d.id
+             JOIN shared_installations i ON i.device_id=d.id AND i.token_hash=r.token_hash
+             WHERE (?1 IS NULL OR d.owner=?1) AND d.id=?2",
                 params![owner, device],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
         else {
             return Ok(None);
         };
         // Equal counts can hide a withdrawal followed by a different application.
-        let mut statement =
-            db.prepare("SELECT id,account,approved FROM members WHERE device_id=?1 ORDER BY id")?;
+        let mut statement = db
+            .prepare("SELECT id,account,approved FROM members WHERE device_id=?1 ORDER BY rowid")?;
         let members = statement
             .query_map([device], |r| {
                 Ok(UnlinkMember {
@@ -290,6 +470,8 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         Ok(Some(UnlinkPreview {
             device_id: device.into(),
+            owner,
+            installation,
             name,
             members,
         }))
@@ -305,13 +487,34 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some(current) = Self::unlink_target(&tx, owner, device)? else {
+        let Some(current) = Self::unlink_target(&tx, Some(owner), device)? else {
             return Ok(UnlinkResult::Missing);
         };
         if &current != expected {
             return Ok(UnlinkResult::Changed);
         }
-        Self::recover_commands(&tx, now, Some(device), |_| false)?;
+        // Unlink can still roll back on a deferred constraint at commit.
+        let mut transitions = Vec::new();
+        Self::recover_commands(
+            &tx,
+            now,
+            Some(device),
+            |_| false,
+            |cmd, stage| transitions.push((cmd.clone(), stage)),
+        )?;
+        Self::remove_registration(&tx, &current)?;
+        tx.commit()?;
+        for (cmd, stage) in transitions {
+            self.log().transition(&cmd, stage);
+        }
+        Ok(UnlinkResult::Removed)
+    }
+
+    pub(super) fn remove_registration(
+        tx: &rusqlite::Transaction,
+        current: &UnlinkPreview,
+    ) -> Result<()> {
+        let device = &current.device_id;
         let removed = tx.execute("DELETE FROM members WHERE device_id=?1", [device])?;
         ensure!(removed == current.members.len());
         ensure!(tx.execute(
@@ -319,8 +522,115 @@ impl Store {
             [device],
         )? == 1);
         ensure!(tx.execute("DELETE FROM registrations WHERE device_id=?1", [device])? == 1);
-        tx.commit()?;
-        Ok(UnlinkResult::Removed)
+        Ok(())
+    }
+
+    pub fn enable_admin_resets(&self) -> Result<()> {
+        ensure!(self.shared());
+        self.0.execute_batch(
+            "CREATE TABLE IF NOT EXISTS admin_resets (
+                operation_id TEXT PRIMARY KEY NOT NULL, at_ms INTEGER NOT NULL,
+                actor TEXT NOT NULL, device_id TEXT NOT NULL, name TEXT NOT NULL,
+                reason TEXT NOT NULL, result TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS admin_phone_resets (
+                operation_id TEXT PRIMARY KEY NOT NULL, at_ms INTEGER NOT NULL,
+                actor TEXT NOT NULL, phone TEXT NOT NULL, account TEXT NOT NULL,
+                reason TEXT NOT NULL, result TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS admin_account_resets (
+                operation_id TEXT PRIMARY KEY NOT NULL, at_ms INTEGER NOT NULL,
+                actor TEXT NOT NULL, account TEXT NOT NULL, phones INTEGER NOT NULL,
+                owned INTEGER NOT NULL, memberships INTEGER NOT NULL,
+                reason TEXT NOT NULL, result TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS admin_trial_resets (
+                operation_id TEXT PRIMARY KEY NOT NULL, at_ms INTEGER NOT NULL,
+                actor TEXT NOT NULL, trial TEXT NOT NULL, accounts INTEGER NOT NULL,
+                phones INTEGER NOT NULL, pcs INTEGER NOT NULL, approved INTEGER NOT NULL,
+                pending INTEGER NOT NULL, reason TEXT NOT NULL, result TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS admin_member_resets (
+                operation_id TEXT PRIMARY KEY NOT NULL, at_ms INTEGER NOT NULL,
+                actor TEXT NOT NULL, device_id TEXT NOT NULL, name TEXT NOT NULL,
+                application_id TEXT NOT NULL, account TEXT NOT NULL, role TEXT NOT NULL,
+                reason TEXT NOT NULL, result TEXT NOT NULL
+            )",
+        )?;
+        Ok(())
+    }
+
+    pub fn prepare_reset(&mut self, device: &str) -> Result<Option<ResetTarget>> {
+        let tx = self.0.transaction()?;
+        let Some(registration) = Self::unlink_target(&tx, None, device)? else {
+            return Ok(None);
+        };
+        let history = Self::preview_reset_history(&tx, device)?;
+        Ok(Some(ResetTarget {
+            registration,
+            history,
+        }))
+    }
+
+    pub fn admin_reset(
+        &mut self,
+        expected: &ResetTarget,
+        audit: &ResetAudit,
+        still_valid: impl FnOnce() -> bool,
+    ) -> Result<bool> {
+        let device = &expected.registration.device_id;
+        let record = |db: &Connection, result: &str| -> Result<()> {
+            ensure!(db.execute(
+                "INSERT INTO admin_resets(operation_id,at_ms,actor,device_id,name,reason,result)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![audit.operation_id.to_string(), link_protocol::now_ms(), audit.actor, device,
+                    audit.name, audit.reason, result],
+            )? == 1);
+            Ok(())
+        };
+        self.audited_reset(record, |tx| {
+            let current = Self::unlink_target(tx, None, device)?;
+            let history = Self::preview_reset_history(tx, device)?;
+            if current.as_ref() != Some(&expected.registration)
+                || !history.unchanged_and_idle(&expected.history)
+                || !still_valid()
+            {
+                return Ok(None);
+            }
+            Self::remove_registration(tx, &expected.registration)?;
+            Ok(Some(()))
+        })
+        .map(|removed| removed.is_some())
+    }
+
+    pub(super) fn audited_reset<T>(
+        &mut self,
+        record: impl Fn(&Connection, &str) -> Result<()>,
+        change: impl FnOnce(&rusqlite::Transaction) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
+        let apply = || -> Result<Option<T>> {
+            let tx = self
+                .0
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let removed = change(&tx)?;
+            // A missing success record must roll the registration change back too.
+            record(
+                &tx,
+                if removed.is_some() {
+                    "removed"
+                } else {
+                    "changed"
+                },
+            )?;
+            tx.commit()?;
+            Ok(removed)
+        };
+        let result = apply();
+        if result.is_err() {
+            // A failed COMMIT already rolled back. The DB itself may still be unavailable.
+            let _ = record(&self.0, "failed");
+        }
+        result
     }
 
     pub fn decide(
@@ -467,6 +777,234 @@ mod tests {
         assert!(db.can_control("B", &fresh)?);
         assert!(!db.can_control("A", &fresh)?);
         assert!(db.command("A", &command.id)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn success_audit_failure_rolls_back_the_entire_reset() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        db.enable_admin_resets()?;
+        assert!(db.claim_pc(b"pc", "PC", "A", "A***", Phone::test(b"a"), true)?);
+        let pc = db.identify(b"pc")?.unwrap().0;
+        assert!(db.request_member(&pc, "B", "B***", Phone::test(b"b"))?);
+        let target = db.prepare_reset(&pc)?.unwrap();
+        let audit = ResetAudit {
+            operation_id: Uuid::new_v4(),
+            actor: "admin".into(),
+            name: "alias".into(),
+            reason: "test_cleanup",
+        };
+        db.0.execute_batch(
+            "CREATE TRIGGER no_success BEFORE INSERT ON admin_resets WHEN NEW.result='removed'
+             BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END;",
+        )?;
+        assert!(db.admin_reset(&target, &audit, || true).is_err());
+        assert!(db.unlink_preview("A", &pc)?.unwrap() == target.registration);
+        assert!(!db.was_unlinked(b"pc")?);
+        let outcome: String =
+            db.0.query_row("SELECT result FROM admin_resets", [], |row| row.get(0))?;
+        assert_eq!(outcome, "failed");
+        Ok(())
+    }
+
+    #[test]
+    fn account_history_separates_requesters_even_on_the_same_pc() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        assert!(db.claim_pc(b"pc", "PC", "A", "A***", Phone::test(b"a"), true)?);
+        let pc = db.identify(b"pc")?.unwrap().0;
+        assert!(db.request_member(&pc, "B", "B***", Phone::test(b"b"))?);
+        let request = db.access_list("B")?.remove(0);
+        db.decide("A", &request.id, Approve)?;
+        let mut submit = |account| db.accept(account, &pc, Uuid::new_v4(), Action::LauncherOpen, 0);
+        let (cmd, _) = submit("B")?.unwrap();
+        assert!(!submit("B")?.unwrap().1);
+        db.grant(&pc, &cmd.id, 1)?;
+        db.recover(2, |_| false)?;
+        let (next, _) = db
+            .accept("A", &pc, Uuid::new_v4(), Action::LauncherOpen, 3)?
+            .unwrap();
+        let member = Store::preview_account_history(&db.0, "B", None)?;
+        assert_eq!((member.commands, member.request_keys), (1, 2));
+        assert_eq!(member.review.len(), 1);
+        assert_eq!(member.review[0].id, cmd.id);
+        assert_eq!(member.review[0].state, CommandState::Unknown);
+        let owner = Store::preview_account_history(&db.0, "A", None)?;
+        assert_eq!((owner.commands, owner.request_keys), (1, 1));
+        assert_eq!(owner.review.len(), 1);
+        assert_eq!(owner.review[0].id, next.id);
+        db.finish(
+            &pc,
+            &cmd.id,
+            AgentResult::WindowVisible { observed_at_ms: 2 },
+            4,
+        )?;
+        assert!(Store::preview_account_history(&db.0, "B", None)?
+            .review
+            .is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn account_reset_counts_owned_and_requested_commands_once() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        for token in [b"home", b"work"] {
+            assert!(db.claim_pc(token, "PC", "A", "A***", Phone::test(b"a"), true)?);
+        }
+        assert!(db.claim_pc(b"other", "PC", "B", "B***", Phone::test(b"b"), true)?);
+        let home = db.identify(b"home")?.unwrap().0;
+        let work = db.identify(b"work")?.unwrap().0;
+        let other = db.identify(b"other")?.unwrap().0;
+        assert!(db.request_member(&home, "B", "B***", Phone::test(b"b"))?);
+        let application = db.access_list("B")?.remove(0).id;
+        db.decide("A", &application, Approve)?;
+        let submit = |db: &mut Store, account: &str, pc: &str, at| {
+            db.accept(account, pc, Uuid::new_v4(), Action::LauncherOpen, at)
+                .map(|result| result.unwrap().0)
+        };
+        let member = submit(&mut db, "B", &home, 0)?;
+        assert_eq!(submit(&mut db, "B", &home, 1)?.id, member.id);
+        db.grant(&home, &member.id, 2)?;
+        db.recover(3, |_| false)?;
+        db.decide("A", &application, Revoke)?;
+        let owner = submit(&mut db, "A", &home, 4)?;
+        assert_eq!(submit(&mut db, "A", &home, 5)?.id, owner.id);
+        let another = submit(&mut db, "A", &work, 6)?;
+        let unrelated = submit(&mut db, "B", &other, 7)?;
+
+        let history = |db: &Store, account: &str| {
+            let pcs = Store::account_pcs(&db.0, account)?;
+            Store::preview_account_reset_history(&db.0, account, &pcs)
+        };
+        let (mine, others) = history(&db, "A")?;
+        assert_eq!((mine.commands, mine.request_keys), (2, 3));
+        assert_eq!(mine.review.len(), 2);
+        assert_eq!(mine.review[0].id, another.id);
+        assert_eq!(mine.review[1].id, owner.id);
+        assert_eq!((others.commands, others.request_keys), (1, 2));
+        assert_eq!(others.review.len(), 1);
+        assert_eq!(others.review[0].id, member.id);
+        assert_eq!(others.review[0].state, CommandState::Unknown);
+        let (mine, others) = history(&db, "B")?;
+        assert_eq!((mine.commands, mine.request_keys), (2, 3));
+        assert_eq!(mine.review[0].id, unrelated.id);
+        assert_eq!(mine.review[1].id, member.id);
+        assert_eq!((others.commands, others.request_keys), (0, 0));
+
+        let current = db.unlink_preview("A", &home)?.unwrap();
+        assert!(matches!(
+            db.unlink_pc("A", &home, &current, 8)?,
+            UnlinkResult::Removed
+        ));
+        let (mine, others) = history(&db, "A")?;
+        assert_eq!((mine.commands, mine.request_keys), (2, 3));
+        assert_eq!(mine.review.len(), 1);
+        assert_eq!(mine.review[0].id, another.id);
+        assert_eq!((others.commands, others.request_keys), (0, 0));
+        assert!(others.review.is_empty());
+        assert_eq!(history(&db, "B")?.0.review[1].id, member.id);
+        Ok(())
+    }
+
+    #[test]
+    fn member_history_is_scoped_to_the_account_and_registration() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        assert!(db.claim_pc(b"shared", "PC", "A", "A***", Phone::test(b"a"), true)?);
+        assert!(db.claim_pc(b"own", "PC", "B", "B***", Phone::test(b"b"), true)?);
+        let shared = db.identify(b"shared")?.unwrap().0;
+        let own = db.identify(b"own")?.unwrap().0;
+        assert!(db.request_member(&shared, "B", "B***", Phone::test(b"b"))?);
+        let application = db.access_list("B")?.remove(0).id;
+        db.decide("A", &application, Approve)?;
+        let submit = |db: &mut Store, account: &str, pc: &str| {
+            db.accept(account, pc, Uuid::new_v4(), Action::LauncherOpen, 0)
+        };
+        let (cmd, _) = submit(&mut db, "B", &shared)?.unwrap();
+        assert!(!submit(&mut db, "B", &shared)?.unwrap().1);
+        db.grant(&shared, &cmd.id, 1)?;
+        db.recover(2, |_| false)?;
+        submit(&mut db, "A", &shared)?.unwrap();
+        submit(&mut db, "B", &own)?.unwrap();
+
+        let history = Store::preview_account_history(&db.0, "B", Some(&shared))?;
+        assert_eq!((history.commands, history.request_keys), (1, 2));
+        assert_eq!(history.review.len(), 1);
+        assert_eq!(history.review[0].id, cmd.id);
+        assert_eq!(history.review[0].state, CommandState::Unknown);
+        db.finish(
+            &shared,
+            &cmd.id,
+            AgentResult::WindowVisible { observed_at_ms: 2 },
+            3,
+        )?;
+        assert!(Store::preview_account_history(&db.0, "B", Some(&shared))?
+            .review
+            .is_empty());
+        assert_eq!(
+            Store::preview_account_history(&db.0, "B", None)?
+                .review
+                .len(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reset_history_counts_joined_keys_and_tracks_unresolved_grants() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        for pc in [b"home", b"work"] {
+            assert!(db.claim_pc(pc, "PC", "A", "A***", Phone::test(b"a"), true)?);
+        }
+        let home = db.identify(b"home")?.unwrap().0;
+        let work = db.identify(b"work")?.unwrap().0;
+        let key = Uuid::new_v4();
+        let (cmd, _) = db
+            .accept("A", &home, key, Action::LauncherOpen, 0)?
+            .unwrap();
+        let (_, fresh) = db
+            .accept("A", &home, Uuid::new_v4(), Action::LauncherOpen, 1)?
+            .unwrap();
+        assert!(!fresh);
+        let (other, _) = db
+            .accept("A", &work, Uuid::new_v4(), Action::LauncherOpen, 1)?
+            .unwrap();
+        let history = Store::preview_reset_history(&db.0, &home)?;
+        assert_eq!((history.commands, history.request_keys), (1, 2));
+        assert_eq!(history.review.len(), 1);
+        assert_eq!(history.review[0].id, cmd.id);
+        assert_eq!(history.review[0].state, CommandState::Accepted);
+        db.grant(&home, &cmd.id, 2)?;
+        db.started(&home, &cmd.id, 3)?;
+        let running = Store::preview_reset_history(&db.0, &home)?;
+        assert_eq!(running.review[0].state, CommandState::Running);
+        db.recover(4, |id| id == work)?;
+        let (next, _) = db
+            .accept("A", &home, Uuid::new_v4(), Action::LauncherOpen, 5)?
+            .unwrap();
+        db.grant(&home, &next.id, 6)?;
+        let history = Store::preview_reset_history(&db.0, &home)?;
+        assert_eq!((history.commands, history.request_keys), (2, 3));
+        assert_eq!(history.review.len(), 2);
+        assert_eq!(history.review[0].state, CommandState::Delivered);
+        assert_eq!(history.review[1].state, CommandState::Unknown);
+        assert_eq!(history.review[1].id, cmd.id);
+        db.finish(
+            &home,
+            &cmd.id,
+            AgentResult::WindowVisible { observed_at_ms: 3 },
+            7,
+        )?;
+        let recovered = Store::preview_reset_history(&db.0, &home)?;
+        assert_eq!((recovered.commands, recovered.request_keys), (2, 3));
+        assert_eq!(recovered.review.len(), 1);
+        assert_eq!(recovered.review[0].id, next.id);
+        assert_eq!(
+            db.prior_request("A", key)?.unwrap().state,
+            CommandState::Succeeded
+        );
+        assert_eq!(
+            Store::preview_reset_history(&db.0, &work)?.review[0].id,
+            other.id
+        );
         Ok(())
     }
 

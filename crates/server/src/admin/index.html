@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Link · 요청 진단</title>
+<link rel="stylesheet" href="/admin.css">
+<script src="/system.js" defer></script>
+<script src="/admin.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M13 10l3-3a7 7 0 0 1 10 10l-4 4m-3 1-3 3A7 7 0 0 1 6 15l4-4m1 10 10-10"/></svg> Link <span>Admin</span></div>
+  <span class="env">로컬 시험</span><span class="readonly" id="access">읽기 전용</span>
+  <div class="sync"><span id="status" role="status">로그인 대기</span><button id="pause" hidden>갱신 정지</button><button id="logout" hidden>나가기</button></div>
+</header>
+<form id="login">
+  <small>UNEEKOR LINK</small>
+  <h1>요청 진단</h1>
+  <p>이 환경에 발급된 관리자 키를 입력하세요.</p>
+  <label>관리자 키<input id="key" required type="password" autocomplete="off" spellcheck="false"></label>
+  <button class="primary">열기</button>
+  <div id="error" role="alert"></div>
+</form>
+<main hidden>
+  <div id="notice" role="alert" hidden></div>
+  <nav aria-label="보기">
+    <button data-view="requests">요청 기록</button>
+    <button data-view="devices">PC</button>
+    <button data-view="accounts">계정과 휴대폰</button>
+    <button data-view="resets" hidden>초기화 이력</button>
+    <button data-view="system">서버 상태</button>
+    <span id="since"></span>
+  </nav>
+  <section id="system" hidden aria-labelledby="system-title">
+    <div class="pair">
+      <h1 id="system-title">서버 상태</h1>
+      <div class="pair">
+        <label>집계 간격
+          <select id="bucket"><option value="10s">10초</option><option value="5m">5분</option></select>
+        </label>
+        <button id="check-system">다시 조회</button>
+      </div>
+    </div>
+    <div id="report"></div>
+  </section>
+  <div class="workspace">
+    <section class="list">
+      <div class="heading">
+        <h1 id="title">요청 기록</h1><span id="count"></span>
+        <button id="trial-preview" hidden>전체 시험 초기화 영향 보기</button>
+      </div>
+      <form id="filters">
+        <input id="search" type="search" aria-label="검색" placeholder="PC · 계정 · 휴대폰 · 동작 · 오류 코드 · ID 검색">
+        <div id="options">
+          <select id="range" aria-label="시간 범위"><option value="0">전체 시간</option><option value="5">최근 5분</option><option value="30">최근 30분</option><option value="60">최근 1시간</option><option value="1440">최근 24시간</option></select>
+          <label id="until-label" hidden>종료 시각 · KST <input type="datetime-local" id="until"></label>
+          <select id="state" aria-label="상태"><option value="">모든 상태</option></select>
+          <label><input id="hide" type="checkbox"> 상태 조회 숨기기</label>
+        </div>
+        <button type="reset">초기화</button>
+      </form>
+      <div class="scroll"><table><thead></thead><tbody></tbody></table><p id="empty" hidden></p></div>
+      <div id="pages" hidden>
+        <button id="newer">이전 페이지</button><span id="page"></span><button id="older">다음 페이지</button>
+      </div>
+    </section>
+    <aside aria-label="상세 정보"><div id="detail"></div></aside>
+  </div>
+</main>
+<dialog id="preview" aria-labelledby="preview-title">
+  <div class="pair">
+    <h2 id="preview-title">등록 초기화 영향 미리보기</h2>
+    <span class="badge" id="preview-access">읽기 전용</span>
+  </div>
+  <p id="preview-note">선택한 PC 한 대의 등록을 해제할 경우를 보여 줍니다.</p>
+  <div id="impact"></div>
+  <div id="reset-controls" hidden>
+    <label>변경 사유
+      <select id="reason">
+        <option value="">사유 선택</option>
+        <option value="reregister">재등록 시험</option>
+        <option value="reapply" hidden>공유 재신청 시험</option>
+        <option value="owner_change">소유자 변경 시험</option>
+        <option value="test_cleanup">시험 종료 후 정리</option>
+      </select>
+    </label>
+    <button id="prepare-reset" disabled>최종 확인으로</button>
+  </div>
+  <div id="confirmation" class="hint" hidden>
+    <strong id="confirm-reason"></strong>
+    <p id="confirm-note"></p>
+    <label id="confirm-label" for="confirm-input"></label>
+    <input id="confirm-input" maxlength="8" autocomplete="off" spellcheck="false" autocapitalize="off">
+    <button class="danger" id="execute-reset" disabled>이 PC 등록 초기화</button>
+  </div>
+  <p id="reset-message" role="status"></p>
+  <div class="actions">
+    <small id="checked"></small>
+    <button hidden id="show-resets">이력 확인</button>
+    <button id="recheck">다시 조회</button>
+    <button id="close-preview" autofocus>닫기</button>
+  </div>
+</dialog>
+</body></html>

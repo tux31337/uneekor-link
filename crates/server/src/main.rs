@@ -1,3 +1,4 @@
+mod admin;
 mod auth;
 mod controllers;
 mod first_pc;
@@ -126,7 +127,11 @@ impl Hub {
             {
                 s.pending_start = None;
             }
-            s.last_seen.elapsed() < Duration::from_secs(OFFLINE_SECS)
+            let online = s.last_seen.elapsed() < Duration::from_secs(OFFLINE_SECS);
+            if !online {
+                self.store.log().closed(s.id, "timeout");
+            }
+            online
         });
         self.pairings.expire();
         self.registrations.expire(Instant::now());
@@ -152,6 +157,7 @@ impl Hub {
         owner: &str,
         req: SubmitCommand,
         controller: Option<first_pc::Controller>,
+        attempt: admin::Attempt,
     ) -> ApiResult<Command> {
         if let Some(phone) = &controller {
             phone.authorize_action(&self.store, &req.device_id, req.action)?;
@@ -163,6 +169,7 @@ impl Hub {
             if prior.device_id != req.device_id || prior.action != req.action {
                 return Err(ApiError::new(StatusCode::CONFLICT, "request_key_conflict"));
             }
+            attempt.link(&prior, "retry", None);
             return Ok(prior);
         }
         if !self.store.can_control(owner, &req.device_id)? {
@@ -220,6 +227,11 @@ impl Hub {
             .store
             .accept(owner, &req.device_id, req.request_key, req.action, now)?
             .ok_or(ApiError::new(StatusCode::CONFLICT, "command_in_progress"))?;
+        attempt.link(
+            &command,
+            if fresh { "new" } else { "joined" },
+            Some(session.id),
+        );
         if fresh {
             let software = query.map(|q| {
                 let mut offer = q.offer(&command.id, owner);
@@ -229,14 +241,20 @@ impl Hub {
             });
             let sent = session
                 .outbound
-                .try_send(FromServer::Offer {
-                    command_id: command.id.clone(),
-                    action: command.action,
-                    exit_instance,
-                    software,
+                .try_reserve()
+                .map(|slot| {
+                    self.store.log().stage(&command.id, "offer_queued");
+                    slot.send(FromServer::Offer {
+                        command_id: command.id.clone(),
+                        action: command.action,
+                        exit_instance,
+                        software,
+                    });
                 })
                 .is_ok();
             if !sent {
+                self.store.log().stage(&command.id, "queue_failed");
+                self.store.log().closed(session.id, "queue_failed");
                 self.sessions.remove(&req.device_id);
                 self.maintain(now)?;
                 return self
@@ -261,6 +279,7 @@ impl Hub {
 
 #[derive(Clone)]
 struct App {
+    log: admin::Log,
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
     app_sockets: Arc<Semaphore>,
@@ -400,6 +419,9 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut response =
             (self.status, Json(serde_json::json!({ "error": self.code }))).into_response();
+        response
+            .extensions_mut()
+            .insert(admin::ErrorCode(self.code));
         if let Some(seconds) = self.retry_after {
             response
                 .headers_mut()
@@ -471,11 +493,13 @@ async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Respon
 
 async fn submit(
     State(app): State<App>,
+    axum::Extension(attempt): axum::Extension<admin::Attempt>,
     headers: HeaderMap,
     Json(req): Json<SubmitCommand>,
 ) -> ApiResult<(StatusCode, Json<Command>)> {
     let owner = app.auth.owner(&headers).await?;
     let version = app_version(&headers);
+    attempt.identity(&owner, &req, version);
     if req.action.start_product().is_some()
         && app.auth.shared_pc()
         && (!app.game_start || app.window_controls_only || version < GAME_START_VERSION)
@@ -491,12 +515,12 @@ async fn submit(
         return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
     }
     let controller = if app.auth.first_pc() || app.auth.shared_pc() {
-        Some(first_pc::Controller::verify(&app, &headers, &owner, &req).await?)
+        Some(first_pc::Controller::verify(&app, &headers, &owner, &req, &attempt).await?)
     } else {
         None
     };
     let result = app
-        .with_hub(move |hub| hub.submit(&owner, req, controller))
+        .with_hub(move |hub| hub.submit(&owner, req, controller, attempt))
         .await;
     let mut cmd = result?;
     app_command(&mut cmd, version, app.auth.shared_pc());
@@ -566,16 +590,23 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let db = Connection::open(db_path)?;
-    let store = if auth.shared_pc() {
+    let db = Connection::open(&db_path)?;
+    let mut store = if auth.shared_pc() {
         store::Store::open_shared(db)?
     } else if auth.first_pc() {
         store::Store::open_first_pc(db)?
     } else {
         store::Store::open(db, dev_mode)?
     };
+    let admin = admin::Admin::load(&auth, bind, &db_path).await?;
+    if admin.as_ref().is_some_and(admin::Admin::resets_enabled) {
+        store.enable_admin_resets()?;
+    }
+    let log = admin.as_ref().map(|a| a.log.clone()).unwrap_or_default();
+    store.set_log(log.clone());
     store.recover(now_ms(), |_| false)?;
     let app = App {
+        log,
         hub: Arc::new(Mutex::new(Hub {
             store,
             sessions: HashMap::new(),
@@ -620,7 +651,12 @@ async fn main() -> anyhow::Result<()> {
     }
     .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
     .route("/v1/devices", limits.route(Group::Read, get(devices)))
-    .route("/v1/commands", limits.route(Group::Submit, post(submit)))
+    .route(
+        "/v1/commands",
+        limits.route(Group::Submit, post(submit)).route_layer(
+            axum::middleware::from_fn_with_state(app.log.clone(), admin::trace),
+        ),
+    )
     .route("/v1/commands/{id}", limits.route(Group::Read, get(command)))
     .route(
         "/v1/app/events",
@@ -634,6 +670,9 @@ async fn main() -> anyhow::Result<()> {
     .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     println!("Link server listening on http://{}", listener.local_addr()?);
+    if let Some(admin) = admin {
+        admin.serve(app.clone(), db_path, listener.local_addr()?.port())?;
+    }
     if app.auth.controller_key().is_some() {
         tokio::spawn(controllers::notify(app.clone()));
     }

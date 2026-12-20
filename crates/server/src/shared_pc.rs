@@ -76,7 +76,7 @@ struct Ticket {
     claim: Option<Uuid>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct ControllerActor {
     account: String,
     phone: Hash,
@@ -94,18 +94,89 @@ struct UnlinkConfirmation {
 pub struct Registrations {
     tickets: HashMap<Hash, Ticket>,
     unlinks: HashMap<String, UnlinkConfirmation>,
+    pub resets: HashMap<String, admin::Confirmation>,
+    pub phone_resets: HashMap<String, admin::PhoneConfirmation>,
+    pub member_resets: HashMap<(Uuid, Uuid), admin::MemberConfirmation>,
+    pub account_resets: HashMap<String, admin::AccountConfirmation>,
+    pub trial_reset: Option<admin::TrialConfirmation>,
+}
+
+#[derive(Default, PartialEq)]
+pub struct TrialActivity {
+    pub qrs: usize,
+    pub claims: usize,
+    pub unlinks: usize,
+}
+
+impl TrialActivity {
+    pub fn has_tickets(&self) -> bool {
+        self.qrs + self.claims > 0
+    }
 }
 
 impl Registrations {
+    pub fn trial_activity(&self) -> TrialActivity {
+        let now = Instant::now();
+        let mut activity = TrialActivity {
+            unlinks: self.unlinks.values().filter(|c| c.expires > now).count(),
+            ..Default::default()
+        };
+        // Include first-time setup tickets and frozen claims, which have no device ID.
+        for ticket in self.tickets.values().filter(|t| t.expires > now) {
+            if ticket.claim.is_some() {
+                activity.claims += 1;
+            } else {
+                activity.qrs += 1;
+            }
+        }
+        activity
+    }
+
+    fn invalidate_trial(&mut self) {
+        if let Some(c) = &mut self.trial_reset {
+            c.invalidated = true;
+        }
+    }
+
+    pub fn membership_changed(&mut self, device: &str) {
+        self.unlinks.remove(device);
+        self.invalidate_reset(device);
+    }
+
+    pub fn invalidate_reset(&mut self, device: &str) {
+        self.invalidate_trial();
+        for confirmation in self.account_resets.values_mut() {
+            confirmation.invalidate(device);
+        }
+        if let Some(reset) = self.resets.get_mut(device) {
+            reset.invalidated = true;
+        }
+    }
+
+    pub fn has_active_qr(&self, device: &str) -> bool {
+        self.active_qr_devices().any(|target| target == device)
+    }
+
+    pub fn active_qr_devices(&self) -> impl Iterator<Item = &str> {
+        let now = Instant::now();
+        self.tickets
+            .values()
+            .filter(move |ticket| ticket.claim.is_none() && ticket.expires > now)
+            .filter_map(|ticket| ticket.target.as_deref())
+    }
+
     pub fn forget_controller(&mut self, account: &str, hash: &[u8]) {
-        self.unlinks
-            .retain(|_, c| c.actor.account != account || c.actor.phone != hash);
+        self.forget_previews(account, Some(hash));
+    }
+
+    pub fn forget_previews(&mut self, account: &str, phone: Option<&[u8]>) {
+        self.unlinks.retain(|_, c| {
+            c.actor.account != account || phone.is_some_and(|hash| c.actor.phone != hash)
+        });
         self.tickets.retain(|_, ticket| {
-            if ticket
-                .preview
-                .as_ref()
-                .is_some_and(|p| p.identity.account == account && p.phone == hash)
-            {
+            if ticket.preview.as_ref().is_some_and(|p| {
+                p.identity.account == account && phone.is_none_or(|hash| p.phone == hash)
+            }) {
                 // A frozen claim must disappear from the PC before another applicant can scan.
                 ticket.preview = None;
                 return ticket.claim.is_none();
@@ -118,6 +189,13 @@ impl Registrations {
         let now = Instant::now();
         self.tickets.retain(|_, v| v.expires > now);
         self.unlinks.retain(|_, v| v.expires > now);
+        self.resets.retain(|_, v| v.expires > now);
+        self.phone_resets.retain(|_, v| v.expires > now);
+        self.member_resets.retain(|_, v| v.expires > now);
+        self.account_resets.retain(|_, v| v.expires > now);
+        if self.trial_reset.as_ref().is_some_and(|c| c.expires <= now) {
+            self.trial_reset = None;
+        }
     }
     fn ticket(&mut self, qr: &Hash) -> ApiResult<&mut Ticket> {
         self.expire();
@@ -268,6 +346,7 @@ async fn issue(
             return Err(ApiError::busy());
         }
         let qr = format!("uneekor-link:register:v2:{}", secret());
+        let device = target.device_id.clone();
         tickets.insert(
             digest(&qr),
             Ticket {
@@ -279,6 +358,11 @@ async fn issue(
                 claim: None,
             },
         );
+        if let Some(device) = device {
+            hub.shared.invalidate_reset(&device);
+        } else {
+            hub.shared.invalidate_trial();
+        }
         Ok(Json(json!({"qr":qr,"expires_in":TTL.as_secs()})))
     })
     .await
@@ -344,6 +428,8 @@ async fn preview(
             issued = Some(token);
             hash
         };
+        let response = json!({"name":t.name,"intent":intent,"device_id":t.target,
+            "owner_hint":current.map(|p|p.hint),"controller_token":issued});
         if matches!(intent, "claim" | "request") {
             t.preview = Some(Preview {
                 identity,
@@ -351,11 +437,9 @@ async fn preview(
                 phone,
                 name,
             });
+            hub.shared.invalidate_trial();
         }
-        Ok(Json(
-            json!({"name":t.name,"intent":intent,"device_id":t.target,
-            "owner_hint":current.map(|p|p.hint),"controller_token":issued}),
-        ))
+        Ok(Json(response))
     })
     .await
 }
@@ -391,7 +475,7 @@ async fn request(
             }
             // Even an application withdrawn before confirmation changed the group.
             let device = device.clone();
-            hub.shared.unlinks.remove(&device);
+            hub.shared.membership_changed(&device);
             hub.shared.tickets.remove(&qr);
             hub.changed(&owner);
             hub.changed(&account);
@@ -528,6 +612,7 @@ impl Hub {
                 expires: Instant::now() + TTL,
             },
         );
+        self.shared.invalidate_trial();
         Ok(Json(response))
     }
 
@@ -554,17 +639,26 @@ impl Hub {
             }
             store::UnlinkResult::Removed => {}
         }
-        // Keep live sessions, QRs and confirmation intact if SQLite fails to commit.
-        self.sessions.remove(device);
+        let confirmation = self.shared.unlinks.remove(device).unwrap();
+        self.registration_removed(&confirmation.preview);
+        Ok(StatusCode::NO_CONTENT)
+    }
+
+    // Both Owner unlink and local admin reset must commit before touching live state.
+    pub fn registration_removed(&mut self, registration: &store::UnlinkPreview) {
+        let device = &registration.device_id;
+        if let Some(session) = self.sessions.remove(device) {
+            self.store.log().closed(session.id, "registration_removed");
+        }
         self.shared
             .tickets
             .retain(|_, t| t.target.as_deref() != Some(device));
-        self.changed(&actor.account);
-        for member in &confirmation.preview.members {
+        self.changed(&registration.owner);
+        for member in &registration.members {
             self.changed(&member.account);
         }
         self.shared.unlinks.remove(device);
-        Ok(StatusCode::NO_CONTENT)
+        self.shared.resets.remove(device);
     }
 }
 
@@ -623,6 +717,31 @@ pub fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_qr_is_scoped_and_does_not_consume_or_expire_tickets() {
+        let mut registrations = Registrations::default();
+        let qr = digest("qr");
+        registrations.tickets.insert(
+            qr,
+            Ticket {
+                agent: PcKey {
+                    hash: digest("agent"),
+                    setup: false,
+                },
+                name: "PC".into(),
+                target: Some("home".into()),
+                expires: Instant::now() + TTL,
+                preview: None,
+                claim: None,
+            },
+        );
+        assert!(!registrations.has_active_qr("work"));
+        assert!(registrations.has_active_qr("home"));
+        registrations.tickets.get_mut(&qr).unwrap().expires = Instant::now();
+        assert!(!registrations.has_active_qr("home"));
+        assert!(registrations.tickets.contains_key(&qr));
+    }
 
     #[test]
     fn offline_unlink_is_owner_only_scoped_and_expires() -> anyhow::Result<()> {

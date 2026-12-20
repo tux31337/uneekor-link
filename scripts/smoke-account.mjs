@@ -8,8 +8,6 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createLinkClient } from '../packages/mobile-client/src/index.ts';
-import { checkAccount } from './check-account.mjs';
-import { consoleServer } from './console/server.mjs';
 import { run as runLauncherTest } from './launcher-test.mjs';
 import { createCertificates, host, listen, root, startAccountServer, startProxy } from './local-tls.mjs';
 import { cleanup, launch, scratch, stop, waitFor } from './processes.mjs';
@@ -19,7 +17,8 @@ const wpfFirstPc = process.argv.includes('--wpf-first-pc');
 const sharedKit = process.argv.includes('--shared-kit');
 const sharedWpf = sharedKit || process.argv.includes('--shared-wpf');
 const controllers = process.argv[2] === '--controllers';
-const sharedPc = controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
+const seoul = process.argv[2] === '--seoul-admin';
+const sharedPc = seoul || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
 const firstPc = wpfFirstPc || process.argv.includes('--first-pc');
 const waitRestart = remote && process.argv.includes('--wait-restart');
 const app = { access_token: randomUUID(), client_id: randomUUID() };
@@ -29,23 +28,50 @@ const accounts = new Map([app, launcher, other].map(session => [session.access_t
 const rejected = new Map();
 const apiKey = randomUUID();
 const keyFile = join(scratch, 'key.txt');
+const admin = (process.argv[2] === '--shared-pc' || controllers) && ['--admin', '--admin-preview'].includes(process.argv[3])
+    ? { port: '0', file: join(scratch, 'admin.key'), token: randomBytes(32).toString('hex'),
+        preview: process.argv[3] === '--admin-preview' } : undefined;
+if (admin && process.argv[2] === '--shared-pc' && process.argv[4] === '--allow-reset') {
+    admin.reset = { file: join(scratch, 'admin-reset.key'), token: randomBytes(32).toString('hex') };
+}
+if (admin && process.argv[2] === '--shared-pc' && process.argv[4] === '--allow-member-reset') {
+    admin.memberReset = { file: join(scratch, 'admin-member-reset.key'), token: randomBytes(32).toString('hex') };
+}
+if (admin && controllers && process.argv[4] === '--allow-phone-reset') {
+    admin.phoneReset = { file: join(scratch, 'admin-phone-reset.key'), token: randomBytes(32).toString('hex') };
+}
+if (admin && controllers && process.argv[4] === '--allow-account-reset') {
+    admin.accountReset = { file: join(scratch, 'admin-account-reset.key'), token: randomBytes(32).toString('hex') };
+}
+if (admin && controllers && process.argv[4] === '--allow-trial-reset') {
+    admin.trialReset = { file: join(scratch, 'admin-trial-reset.key'), token: randomBytes(32).toString('hex') };
+}
 const mockKey = controllers ? join(scratch, 'controller.key') : undefined;
-const mail = controllers ? (await import('./account-qr/controllers.mjs')).mockMail(accounts) : undefined;
+const mail = mockKey ? (await import('./account-qr/controllers.mjs')).mockMail(accounts) : undefined;
 const held = [];
 let holdOther = false;
 let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, launcherId, client;
 
-async function startServer(binary, windowControlsOnly = false) {
+async function startServer(binary, windowControlsOnly = false, diagnostics = admin) {
     ({ server, port } = await startAccountServer({
         mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root, mockKey, windowControlsOnly,
         gameStart: sharedPc && !remote && process.argv.includes('--game-start'),
+        admin: diagnostics,
         endpoint: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
     }));
+    if (diagnostics) {
+        diagnostics.port = await waitFor(() => server.output.text.match(/Link admin listening on http:\/\/127\.0\.0\.1:(\d+)/)?.[1], 'admin listener', 3000);
+    } else {
+        assert.ok(!server.output.text.includes('Link admin listening'));
+    }
 }
 
 async function localTLS(agentRoute = '') {
     await createCertificates();
     await writeFile(keyFile, apiKey);
+    for (const key of [admin, admin?.reset, admin?.phoneReset, admin?.memberReset, admin?.accountReset, admin?.trialReset]) {
+        if (key) await writeFile(key.file, key.token, { mode: 0o600 });
+    }
     if (mockKey) await writeFile(mockKey, randomBytes(32));
     authServer = https.createServer({
         cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')),
@@ -55,7 +81,7 @@ async function localTLS(agentRoute = '') {
         }
         const token = req.headers['access-token'];
         const id = accounts.get(token);
-        if (!id || req.url !== '/accounts/info' || req.method !== 'POST' || req.headers['api-key'] !== apiKey) {
+        if (!id || req.url !== (seoul ? '/v2/accounts/info' : '/accounts/info') || req.method !== 'POST' || req.headers['api-key'] !== apiKey) {
             res.writeHead(403).end();
             return;
         }
@@ -73,12 +99,13 @@ async function localTLS(agentRoute = '') {
         else respond();
     });
     await listen(authServer);
-    if (sharedKit) return;
+    if (sharedKit || seoul) return;
     await startServer();
-    origin = await startProxy(port, agentRoute);
+    origin = await startProxy(port, typeof agentRoute === 'function' ? await agentRoute(port) : agentRoute);
 }
 
 async function checkLocalSessions() {
+    const { checkAccount } = await import('./check-account.mjs');
     const endpoint = 'https://' + host + ':' + authServer.address().port + '/accounts/info';
     const sessions = { endpoint, key: apiKey, app, launcher, other };
     const pc = createLinkClient(origin, () => launcher);
@@ -381,6 +408,7 @@ async function wpfLocal() {
         await localTLS('\n\treverse_proxy /v1/agent 127.0.0.1:' + counterPort);
         client = createLinkClient(origin, () => app);
         assert.deepEqual((await client.devices()).devices, []);
+        const { consoleServer } = await import('./console/server.mjs');
         const page = consoleServer(client);
         const pagePort = await listen(page);
         console.log('로컬 시험 페이지 http://127.0.0.1:%d/ · Enter 또는 15분 후 종료', pagePort);
@@ -525,10 +553,18 @@ async function smoke() {
 }
 
 try {
-    if (sharedPc) {
+    if (seoul) {
+        assert.equal(process.argv.length, 3, 'Seoul admin checks are local only');
+        await localTLS();
+        const { checkSeoul } = await import('./account-qr/admin-seoul.mjs');
+        await checkSeoul({ app, other, keyFile, endpoint: 'https://' + host + ':' + authServer.address().port + '/v2/accounts/info' });
+    } else if (sharedPc) {
         const autoSetup = ['--shared-pc', '--shared-agent', '--shared-wpf', '--controllers'].includes(process.argv[2]) && process.argv[3] === '--auto-setup';
         const games = ['--shared-pc', '--shared-agent', '--shared-wpf'].includes(process.argv[2]) && process.argv.at(-1) === '--game-start';
-        assert.equal(process.argv.length, 3 + Number(autoSetup) + Number(games), 'PC sharing tests are local only');
+        const changeKey = admin?.reset || admin?.phoneReset || admin?.memberReset || admin?.accountReset || admin?.trialReset;
+        assert.equal(process.argv.length, 3 + Number(autoSetup) + Number(games) + Number(!!admin) + Number(!!changeKey),
+            'PC sharing tests are local only');
+        assert.ok(!admin || !remote);
         await localTLS();
         const { checkSharedPc } = sharedWpf
             ? await import('./account-qr/shared-wpf.mjs')
@@ -554,10 +590,10 @@ try {
         } else {
             const signedInAgain = { ...other, access_token: randomUUID() };
             accounts.set(signedInAgain.access_token, signedInAgain.client_id);
-            await checkSharedPc({ origin, ...sharedAccounts, signedInAgain, mail, restart: async (whileOffline, { windowControlsOnly } = {}) => {
+            await checkSharedPc({ origin, ...sharedAccounts, signedInAgain, mail, admin, restart: async (whileOffline, { windowControlsOnly, disableAdmin } = {}) => {
                 await stop(server.child);
                 await whileOffline?.();
-                await startServer(undefined, windowControlsOnly);
+                await startServer(undefined, windowControlsOnly, disableAdmin ? null : admin);
             } });
         }
     } else if (wpfFirstPc) {

@@ -1,5 +1,7 @@
 # Uneekor Link
 
+[개발자 테스트와 재등록](docs/work/023-developer-reset.md) · 앱의 PC 해제, Admin의 전용 계정 배정, 휴대폰 초기화와 새 QR 등록 절차를 확인한다. Admin의 **내 테스트 관리**는 서울 배포 전이다.
+
 휴대폰에서 등록한 Windows PC의 런처를 제어하고 장비·제품 상태를 확인한다. [서울 개발 서버 019 v7](docs/work/019-launcher-software.md#서울-v7-배포-결과)에서는 등록된 Owner가 지원 PC에 [GameDay, VIEW, Refine+, AIMY 실행](docs/integration/mobile.md#게임-실행-v7-api)을 요청할 수 있다. [Pixel과 PC에서 네 제품의 실행 가능 여부](docs/work/019-launcher-software.md#pixel-제품-판정)를 대조했다. 실제 게임 창과 장비 연결 해제 검수는 남아 있다.
 
 [팀 공유용 구조도](docs/architecture.html)는 브라우저에서 오프라인으로 열 수 있다. 서비스 개요부터 명령 처리, 권한, 연결 복구와 기술 선택까지 여섯 장으로 정리했다. 갱신할 때는 [구조도 스킬](.agents/skills/link-architecture/SKILL.md)을 사용한다.

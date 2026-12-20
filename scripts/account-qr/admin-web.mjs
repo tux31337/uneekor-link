@@ -1,0 +1,511 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHmac, createHash, pbkdf2Sync, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import net from 'node:net';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { listen, startProxy } from '../local-tls.mjs';
+import { createLinkClient } from '../../packages/mobile-client/src/index.ts';
+import { pcRequest } from './shared-pc.mjs';
+import { launch, scratch, stop, waitFor } from '../processes.mjs';
+
+function otp(secret, offset = 0) {
+    const bits = [...secret].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
+    const key = Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b,2)));
+    const step = Buffer.alloc(8);
+    step.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000) + offset));
+    const hash = createHmac('sha1',key).update(step).digest();
+    return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1000000).padStart(6,'0');
+}
+
+async function freePort() {
+    const server = net.createServer();
+    const port = await listen(server);
+    await new Promise(resolve => server.close(resolve));
+    return port;
+}
+const files = name => fileURLToPath(new URL('../../deploy/shared/' + name, import.meta.url));
+
+async function proxy(base, port, allowed, expected=403) {
+    const origin = 'https://127.0.0.1:' + port;
+    const config = await readFile(files('admin-web.caddy'), 'utf8');
+    const routes = config.replaceAll('127.0.0.1:18790', new URL(base).host);
+    const file = 'Caddyfile-' + port;
+    await writeFile(join(scratch, file), `{
+    admin off
+    auto_https off
+    persist_config off
+}
+${origin} {
+    bind 127.0.0.1
+    tls test.pem test.key
+    route {
+        ${routes}
+        respond 404
+    }
+}`);
+    const proc = launch('caddy',['run','--adapter','caddyfile','--config',file],{
+        ADMIN_HOST:'127.0.0.1', ADMIN_OFFICE:allowed ? '127.0.0.1' : '192.0.2.1', ADMIN_DEPLOYMENT:'192.0.2.2',
+        APPDATA:scratch, XDG_DATA_HOME:scratch, XDG_CONFIG_HOME:scratch,
+    }, process.env.CADDY ?? 'caddy');
+    await waitFor(async () => {
+        if (proc.child.exitCode !== null) throw new Error(proc.output.text);
+        return (await fetch(origin+'/admin/').catch(()=>null))?.status === expected;
+    }, 'admin path '+expected);
+    return {child:proc.child, origin};
+}
+
+export async function checkWeb({mode,start,configure,database,makeKey,app:mobile,other}) {
+    const primary = database + '.web-test', path = primary + '.admin-web';
+    const config = join(scratch, 'web.json'), key = await makeKey('web.key');
+    const port = await freePort();
+    const origin = 'https://127.0.0.1:' + port;
+    await writeFile(config, JSON.stringify({origin, addresses:['127.0.0.1','192.0.2.2'],key_file:key.file}));
+    const name = 'web-owner', password = randomBytes(6).toString('hex'), id = randomUUID();
+    const grant = {name,grant_id:id,scope:'link-shared',invite_sha256:randomBytes(32).toString('hex'),expires_ms:0};
+    await configure([grant]);
+    const source = primary + '.admin-access';
+    const old = new DatabaseSync(source);
+    old.exec('CREATE TABLE admin_passwords(grant_id TEXT,salt BLOB,verifier BLOB,failures INTEGER,blocked_until_ms INTEGER)');
+    for (const gid of [randomUUID(),id]) {
+        const salt = randomBytes(16);
+        old.prepare('INSERT INTO admin_passwords VALUES(?,?,?,0,0)').run(gid,salt,pbkdf2Sync(password,salt,600000,32,'sha256'));
+    }
+    old.close();
+    function migrate() {
+        execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-I',files('admin_web.py'),'--source',source,
+            '--registry',mode.LINK_ADMIN_READERS,'--config',config,'--destination',path,'--first-id',id], {windowsHide:true});
+    }
+    migrate();
+    migrate();
+    const db = new DatabaseSync(path);
+    const options = {LINK_SERVER_DB:primary,LINK_ADMIN_MODE:'seoul-web',LINK_ADMIN_WEB_CONFIG:config,
+        LINK_ADMIN_PORT:'0',LINK_ADMIN_ALIAS_KEY_FILE:mode.LINK_ADMIN_ALIAS_KEY_FILE};
+    await start({...options,LINK_ADMIN_READERS:mode.LINK_ADMIN_READERS},true);
+    await start({...options,LINK_ADMIN_WEB_POLICY:'unknown'},true);
+    await start({...mode,LINK_ADMIN_WEB_POLICY:'development'},true);
+    let proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development'});
+    const url = () => proc.output.text.match(/Link admin listening on (http:\/\/127\.0\.0\.1:\d+)/)[1];
+    try {
+        const bootstrap = await fetch(url()+'/login',{method:'POST',headers:{Origin:url(),'Content-Type':'application/json'},
+            body:JSON.stringify({name,password})});
+        assert.equal(bootstrap.status,200);
+        const result = await bootstrap.json();
+        assert.ok(result.challenge && result.qr && !result.session);
+    } finally {
+        await stop(proc.child);
+    }
+    proc = await start(options);
+    const app = proc.output.text.match(/Link server listening on (http:\/\/127\.0\.0\.1:\d+)/)[1];
+    const base = url(), web = origin + '/admin';
+    const yes = await proxy(base,port,true), no = await proxy(base,await freePort(),false);
+    const call = async (path,status=200,body,session,via=web,method=body?'POST':'GET') => {
+        const result = await fetch(via+path,{method,headers:{
+            ...(session && {Authorization:'LinkAdmin '+session}),
+            ...(body && {'Content-Type':'application/json',Origin:new URL(via).origin}),
+        },body:JSON.stringify(body),redirect:'manual'});
+        assert.equal(result.status,status,method+' '+path+' got '+result.status);
+        if ([200,201].includes(status)) return result.json();
+        await result.arrayBuffer();
+    };
+    const tunnel = (path,status,body,session) => call(path,status,body,session,base);
+    const row = sql => db.prepare(sql).get();
+    const resetStep = user => db.prepare('UPDATE admins SET last_step=-1 WHERE name=?').run(user);
+    try {
+        assert.equal(row('SELECT count(*) n FROM admins').n,1);
+        for (const path of ['', '/', '/admin.css','/web.js','/login','/admins','/enrollment/start','/audit','/access-rules']) {
+            const res=await fetch(no.origin+'/admin'+path,{headers:{'X-Link-Admin-IP':'127.0.0.1','X-Forwarded-For':'127.0.0.1'},redirect:'manual'});
+            assert.equal(res.status,403);
+            assert.equal(await res.text(),'');
+        }
+        await call('/login',403,{name,password});
+        await tunnel('/login',401,{name,password:password.slice(1)});
+        const setup = await tunnel('/login',200,{name,password});
+        assert.ok(setup.secret && setup.qr && !setup.session);
+        await tunnel('/accounts',401,undefined,setup.challenge);
+        await tunnel('/login/otp',401,{challenge:setup.challenge,code:otp(setup.secret)});
+        const firstCode = otp(setup.secret);
+        const first = await tunnel('/enrollment/finish',200,{challenge:setup.challenge,code:firstCode});
+        assert.equal(first.expires_in,3600);
+        assert.equal(first.role,'super');
+        assert.equal(first.recovery.length,6);
+        assert.equal((await fetch(web,{redirect:'manual'})).status,308);
+        for(const path of ['/','/admin.css','/admin.js','/system.js','/web.js']) {
+            const res = await fetch(web+path);
+            assert.equal(res.status,200,path);
+            assert.equal(res.headers.get('cache-control'),'no-store');
+            assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+        }
+        for (const bad of [{},{Origin:base},{Origin:'https://example.invalid'}]) {
+            const res=await fetch(web+'/login',{method:'POST',headers:{...bad,'Content-Type':'application/json'},body:'{}'});
+            assert.equal(res.status,403);
+        }
+        await call('/login',401,{name,password:'x'.repeat(129)});
+        const prompt = await call('/login',200,{name,password});
+        assert.ok(!prompt.secret && !prompt.session);
+        await call('/login/otp',401,{challenge:prompt.challenge,code:firstCode});
+        resetStep(name);
+        const logged = await call('/login/otp',200,{challenge:prompt.challenge,code:otp(setup.secret)});
+        const owner = logged.session;
+        await tunnel('/admins',401,undefined,first.session);
+        const admin = (path,status,body,method) => call(path,status,body,owner,web,method);
+        const change = body => {
+            resetStep(name);
+            return {...body,request_id:randomUUID(),reason:'access_review',code:otp(setup.secret)};
+        };
+        await admin('/admins/'+id,403,change({version:2,enabled:false}),'PATCH');
+        for(const addresses of [[],['192.0.2.2'],['127.0.0.1','203.0.113.3']]) {
+            await admin('/access-rules',403,change({version:1,addresses}),'PUT');
+        }
+        await admin('/access-rules',200,change({version:1,addresses:['127.0.0.1']}),'PUT');
+        assert.deepEqual((await admin('/access-rules')).enabled,['127.0.0.1']);
+        assert.equal((await fetch(base+'/admin.js',{headers:{'X-Link-Admin-IP':'192.0.2.2','X-Link-Admin-Origin':origin}})).status,403);
+        assert.equal((await fetch(base+'/admin.js',{headers:{'X-Link-Admin-IP':'127.0.0.1','X-Link-Admin-Origin':'https://wrong.invalid'}})).status,403);
+        const invite = {name:'staff',request_id:randomUUID()};
+        const issued = await admin('/admins/invitations',201,invite);
+        assert.equal((await admin('/admins/invitations',200,invite)).link,undefined);
+        await admin('/admins/invitations',409,{...invite,name:'different'});
+        await admin('/admins/invitations',409,{...invite,request_id:randomUUID()});
+        const invitation = new URLSearchParams(new URL(issued.link).hash.slice(1)).get('invite');
+        const join = {name:'staff',password:randomBytes(6).toString('hex'),invitation};
+        await call('/enrollment/start',401,{...join,password:'x'.repeat(11)});
+        await call('/enrollment/start',401,{...join,name:'someone-else'});
+        const expired = await call('/enrollment/start',200,join);
+        db.exec("UPDATE admins SET expires=0 WHERE name='staff'");
+        await call('/enrollment/finish',401,{challenge:expired.challenge,code:otp(expired.secret)});
+        assert.equal((await admin('/admins')).find(u=>u.name==='staff').status,'expired');
+        const pending = (await admin('/admins')).find(u=>u.name==='staff');
+        const reissued = await admin('/admins/'+pending.id+'/reset',201,change({version:pending.version}));
+        await call('/enrollment/start',401,join);
+        join.invitation = new URLSearchParams(new URL(reissued.link).hash.slice(1)).get('invite');
+        const registration=await call('/enrollment/start',200,join);
+        const finish=()=>fetch(web+'/enrollment/finish',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+            body:JSON.stringify({challenge:registration.challenge,code:otp(registration.secret)})});
+        const results=await Promise.all([finish(),finish()]);
+        assert.deepEqual(results.map(r=>r.status).sort(),[200,401]);
+        const staff=await results.find(r=>r.ok).json();
+        assert.equal(staff.role,'viewer');
+        await call('/enrollment/start',401,join);
+        await call('/accounts',200,undefined,staff.session);
+        for (const path of ['/admins','/access-rules','/audit']) await call(path,403,undefined,staff.session);
+        await call('/admins/invitations',403,invite,staff.session);
+        const user=(await admin('/admins')).find(u=>u.name==='staff');
+        const route='/admins/'+user.id;
+        await admin(route,400,{version:user.version,role:'super',request_id:randomUUID()},'PATCH');
+        await admin(route,200,change({role:'admin',version:user.version}),'PATCH');
+        await call('/accounts',401,undefined,staff.session);
+        await admin(route,409,change({enabled:false,version:user.version}),'PATCH');
+        const next=await admin(route+'/reset',201,change({version:user.version+1}));
+        join.invitation=new URLSearchParams(new URL(next.link).hash.slice(1)).get('invite');
+        const reset=await call('/enrollment/start',200,join);
+        assert.ok(!reset.secret);
+        resetStep('staff');
+        const regular=await call('/enrollment/finish',200,{challenge:reset.challenge,code:otp(registration.secret)});
+        assert.equal(regular.role,'admin');
+        await call('/admins',403,undefined,regular.session);
+        await admin(route,200,change({role:'super',version:user.version+3}),'PATCH');
+        await call('/accounts',401,undefined,regular.session);
+        await admin(route,200,change({enabled:false,version:user.version+4}),'PATCH');
+        migrate();
+        assert.equal(row("SELECT enabled FROM admins WHERE name='staff'").enabled,0);
+        db.exec("CREATE TRIGGER abort_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'unavailable'); END");
+        await admin('/admins/invitations',503,{name:'cancelled',request_id:randomUUID()});
+        await admin('/accounts',503);
+        assert.equal((await fetch(app+'/healthz')).status,204);
+        assert.ok(!row("SELECT 1 FROM admins WHERE name='cancelled'"));
+        db.exec('DROP TRIGGER abort_audit');
+        const audit=JSON.stringify(await admin('/audit'));
+        for(const value of [password,owner,setup.secret,first.recovery[0],join.invitation,invitation,key.token]) assert.ok(!audit.includes(value));
+        assert.ok(audit.includes('role admin → super') && audit.includes('disable'));
+        const recovery=await admin('/recovery',200,change({}));
+        const auth=await call('/login',200,{name,password});
+        await call('/login/otp',401,{challenge:auth.challenge,code:first.recovery[0]});
+        const recover=await call('/login/otp',200,{challenge:auth.challenge,code:recovery.recovery[0]});
+        assert.ok(recover.secret && !recover.session);
+        await admin('/accounts',401);
+        const renewed=await call('/enrollment/finish',200,{challenge:recover.challenge,code:otp(recover.secret)});
+        const locked=await call('/login',200,{name,password});
+        for(let i=0;i<5;i++) await call('/login/otp',i===4?429:401,{challenge:locked.challenge,code:'wrong'});
+        assert.ok(row("SELECT blocked FROM admins WHERE name='web-owner'").blocked>Date.now());
+        db.exec('UPDATE admins SET blocked=0, last_step=-1, until_ms=0');
+        await call('/devices',401,undefined,renewed.session);
+        console.log('PASS: web migration, local TLS proxy, MFA, invite race, roles, networks, recovery, expiry and audit rollback');
+        if (process.env.LINK_ADMIN_BROWSER) await browserCheck(web,name,password,recover.secret,resetStep);
+        await stop(yes.child);
+        await stop(no.child);
+        const before=await tunnel('/login',200,{name,password});
+        resetStep(name);
+        const active=await tunnel('/login/otp',200,{challenge:before.challenge,code:otp(recover.secret)});
+        await stop(proc.child);
+        proc=await start(options);
+        await call('/devices',401,undefined,active.session,url());
+        await stop(proc.child);
+        const code=randomBytes(32).toString('hex');
+        execFileSync(process.platform === 'win32' ? 'python' : 'python3',
+            ['-B','-c','from recover_web import recover,Path,sys; recover(Path(sys.argv[1]),sys.argv[2],sys.stdin.read())',path,id],
+            {cwd:files('.'),input:createHash('sha256').update(code).digest('hex'),windowsHide:true});
+        proc=await start(options);
+        await call('/login',401,{name,password},undefined,url());
+        const rescue=await call('/enrollment/start',200,{name,password,invitation:code},undefined,url());
+        const restored=await call('/enrollment/finish',200,{challenge:rescue.challenge,code:otp(rescue.secret)},undefined,url());
+        assert.equal(restored.role,'super');
+        assert.ok(row("SELECT 1 FROM audit WHERE action='recover_super'"));
+        console.log('PASS: restart, offline last-super recovery, new MFA and audit');
+        await call('/my-test',404,undefined,restored.session,url());
+        await stop(proc.child);
+        const settings = JSON.parse(await readFile(config,'utf8'));
+        const assignment = {admin_id:id,account_uid:'one'};
+        await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment,assignment]}));
+        await start({...options,LINK_ADMIN_WEB_POLICY:'development'},true);
+        await writeFile(config, JSON.stringify({...settings,test_accounts:[assignment]}));
+        await start(options,true);
+        proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development'});
+        const devBase = url();
+        const devProxy = await proxy(devBase,port,true,200);
+        try {
+            const appPort = proc.output.text.match(/Link server listening on http:\/\/127\.0\.0\.1:(\d+)/)[1];
+            const appOrigin = await startProxy(appPort);
+            await developmentCheck({web,name,password,secret:rescue.secret,call,db,resetStep,appOrigin,mobile,other});
+        } finally {
+            await stop(devProxy.child);
+        }
+    } finally {
+        db.close();
+        await stop(proc.child);
+        await stop(yes.child);
+        await stop(no.child);
+    }
+}
+
+async function checkTestLinks(admin,origin,mobile,other) {
+    const [owner, peer] = [mobile,other].map(user => createLinkClient(origin, () => user));
+    async function installation(client) {
+        const {agent_token} = await pcRequest(origin, undefined, '/enroll', {}, 201);
+        const pc = (path,body) => pcRequest(origin,'Bearer ' + agent_token,path,body);
+        const claim = async (saved) => {
+            const {qr} = await pc('/qr',{name:'Test',device_id:null});
+            const {controller_token} = await client.previewAccess(qr,saved);
+            const token = controller_token || saved;
+            await client.requestAccess(qr,token);
+            const {device_id} = await pc('/confirm',{claim_id:(await pc()).claim_id});
+            return {device_id,token};
+        };
+        return {pc,claim,...await claim()};
+    }
+    const mine = await installation(owner), theirs = await installation(peer);
+    const list = () => admin('/my-test',200);
+    const prepare = (target,status=200) => admin('/my-test/prepare',status,{target});
+    const apply = (target,confirmation_id,confirm,status=200) =>
+        admin('/my-test/reset',status,{target,confirmation_id,confirm});
+    const initial = await list();
+    assert.deepEqual(initial.owned.map(pc=>pc.device_id),[mine.device_id]);
+    await prepare({kind:'pc',device_id:theirs.device_id},404);
+    await prepare({kind:'phone',phone:initial.phones[0]},409);
+    await prepare({kind:'account',account:'two'},400);
+    // Two enrollments and their QRs fill the 4-request creation window on loopback.
+    await delay(10100);
+    const pc = {kind:'pc',device_id:mine.device_id};
+    const stale = await prepare(pc);
+    const {qr} = await mine.pc('/qr',{name:'Test',device_id:mine.device_id});
+    await peer.previewAccess(qr,theirs.token);
+    await peer.requestAccess(qr,theirs.token);
+    await apply(pc,stale.confirmation_id,pc.device_id.slice(-8),409);
+    const application_id = (await list()).owned[0].members[0].application_id;
+    const member = {...pc,kind:'member',application_id,approved:false};
+    const pending = await prepare(member);
+    await owner.decideAccess(application_id,'approve',mine.token);
+    await apply(member,pending.confirmation_id,application_id.slice(-8),409);
+    member.approved = true;
+    await apply(member,(await prepare(member)).confirmation_id,application_id.slice(-8));
+    assert.equal((await list()).owned[0].members.length,0);
+    const unlink = await prepare(pc);
+    await apply(pc,unlink.confirmation_id,'wrong',400);
+    await apply(pc,unlink.confirmation_id,pc.device_id.slice(-8));
+    assert.deepEqual((await list()).phones,initial.phones);
+    const newPc = await mine.claim(mine.token);
+    assert.notEqual(newPc.device_id,mine.device_id);
+    const account = {kind:'account'};
+    const reset = await prepare(account);
+    await apply(account,reset.confirmation_id,initial.account);
+    const empty = await list();
+    assert.equal(empty.history[0].operation_id,reset.confirmation_id);
+    assert.deepEqual([empty.phones,empty.owned],[[],[]]);
+    assert.equal((await peer.devices()).devices[0].id,theirs.device_id);
+    const fresh = await mine.claim();
+    assert.notEqual(fresh.token,mine.token);
+    assert.notEqual(fresh.device_id,newPc.device_id);
+    await apply(account,reset.confirmation_id,initial.account,409);
+    assert.equal((await list()).owned[0].device_id,fresh.device_id);
+    await assert.rejects(owner.previewUnlink(fresh.device_id,mine.token),{status:403});
+    console.log('PASS: assigned test PC, peer isolation, stale approval, revoke, unlink, full reset and fresh QR');
+}
+
+async function developmentCheck({web,name,password,secret,call,db,resetStep,appOrigin,mobile,other}) {
+    const auth = await call('/login',200,{name,password});
+    assert.ok(auth.challenge && !auth.session && !auth.qr);
+    resetStep(name);
+    const owner = await call('/login/otp',200,{challenge:auth.challenge,code:otp(secret)});
+    assert.equal(owner.expires_in,43200);
+    assert.ok(owner.mfa);
+    const admin = (path,status,body,method) => call(path,status,body,owner.session,web,method);
+    assert.equal(owner.test_links, true);
+    await checkTestLinks(admin,appOrigin,mobile,other);
+    const staff = {name:'dev-staff',password:randomBytes(4).toString('hex')};
+    const invite = await admin('/admins/invitations',201,{name:staff.name,role:'admin',request_id:randomUUID()});
+    const join = {...staff,invitation:new URLSearchParams(new URL(invite.link).hash.slice(1)).get('invite')};
+    for (const password of ['a'.repeat(7),' '.repeat(8),'x'.repeat(129)]) {
+        await call('/enrollment/start',401,{...join,password});
+    }
+    const registered = await call('/enrollment/start',200,join);
+    assert.equal(registered.role,'admin');
+    assert.ok(registered.session && !registered.challenge && !registered.recovery && !registered.mfa);
+    assert.equal(registered.expires_in,43200);
+    await call('/enrollment/start',401,join);
+    await call('/accounts',200,undefined,registered.session);
+    const logged = await call('/login',200,staff);
+    assert.ok(logged.session && !logged.challenge);
+    await call('/devices',401,undefined,registered.session);
+    await call('/devices',200,undefined,logged.session);
+    assert.ok(!logged.test_links);
+    await call('/my-test',403,undefined,logged.session);
+    await call('/my-test/prepare',403,{target:{kind:'account'}},logged.session);
+    await call('/admins',403,undefined,logged.session);
+    await call('/recovery',403,{request_id:randomUUID()},logged.session);
+    const user = async () => (await admin('/admins')).find(u=>u.name === staff.name);
+    const target = await user();
+    assert.equal(target.status,'active');
+    const route = '/admins/'+target.id;
+    const edit = async (role) => {
+        const {version} = await user();
+        resetStep(name);
+        await admin(route,200,{role,version,code:otp(secret),request_id:randomUUID(),reason:'staff_change'},'PATCH');
+    };
+    await admin(route,400,{role:'super',version:target.version,request_id:randomUUID(),reason:'staff_change'},'PATCH');
+    await edit('super');
+    await call('/devices',401,undefined,logged.session);
+    assert.equal((await user()).status,'setup');
+    const setup = await call('/login',200,staff);
+    assert.ok(setup.qr && !setup.session);
+    await call('/admins',401,undefined,setup.challenge);
+    const promoted = await call('/enrollment/finish',200,{challenge:setup.challenge,code:otp(setup.secret)});
+    assert.equal(promoted.role,'super');
+    await call('/admins',200,undefined,promoted.session);
+    await edit('viewer');
+    await call('/admins',401,undefined,promoted.session);
+    const viewer = await call('/login',200,staff);
+    assert.ok(viewer.session && !viewer.mfa);
+    await call('/recovery',403,{request_id:randomUUID()},viewer.session);
+    const expiry = db.prepare('SELECT until_ms-last_login AS lifetime FROM admins WHERE name=?').get(staff.name);
+    assert.equal(expiry.lifetime,43200000);
+    db.prepare('UPDATE admins SET until_ms=0 WHERE name=?').run(staff.name);
+    await call('/devices',401,undefined,viewer.session);
+    if (process.env.LINK_ADMIN_BROWSER) {
+        resetStep(name);
+        await browserCheck(web,name,password,secret,resetStep,true);
+    }
+    console.log('PASS: development 8-128, 12h, no staff OTP, OTP on promotion, demotion, recovery gate, expiry');
+}
+
+async function browserCheck(web,name,password,secret,resetStep,development=false) {
+    const {chromium}=createRequire(import.meta.url)(process.env.LINK_ADMIN_BROWSER);
+    const certificate=new X509Certificate(await readFile(join(scratch,'test.pem')));
+    const pin=createHash('sha256').update(certificate.publicKey.export({type:'spki',format:'der'})).digest('base64');
+    const browser=await chromium.launch({headless:true,args:['--ignore-certificate-errors-spki-list='+pin]});
+    try {
+        const errors=[];
+        async function open(url,width) {
+            const page=await browser.newPage({viewport:{width,height:900}});
+            page.setDefaultTimeout(10000);
+            page.on('pageerror',err=>errors.push(err.message));
+            page.on('request',r=>{if (!r.url().startsWith(web+'/') || r.url().includes('#')) errors.push('unexpected URL')});
+            await page.goto(url);
+            return page;
+        }
+        const owner=await open(web+'/',1440);
+        await owner.fill('#reader-name',name);
+        await owner.fill('#key',password);
+        await owner.click('#login .primary');
+        await owner.fill('#otp',otp(secret));
+        await owner.click('#login .primary');
+        await owner.locator('main').waitFor();
+        const [cookie]=await owner.context().cookies(web+'/');
+        assert.ok(cookie && cookie.httpOnly && cookie.secure && cookie.sameSite==='Strict' && cookie.path==='/admin/');
+        const until=cookie.expires;
+        assert.ok(Math.abs(until-Date.now()/1000-(development?43200:3600))<15);
+        assert.equal(await owner.evaluate(()=>document.cookie),'');
+        await owner.reload();
+        await owner.locator('main').waitFor();
+        assert.equal((await owner.context().cookies(web+'/'))[0].expires,until);
+        const session=await owner.evaluate(async()=> (await fetch('session',{headers:{'X-Link-Browser':'1'}})).json());
+        assert.ok(session.session.startsWith('web.') && session.session!==cookie.value && !session.recovery);
+        assert.equal((await fetch(web+'/admins',{headers:{Authorization:'LinkAdmin '+session.session}})).status,401);
+        assert.equal(await owner.evaluate(async()=> (await fetch('admins')).status),401);
+        assert.equal(await owner.evaluate(async()=> (await fetch('admins',{headers:{Authorization:'LinkAdmin web.wrong'}})).status),401);
+        const manage=owner.locator('.web-menu').getByText('관리자 관리');
+        const tests=owner.locator('.web-menu').getByText('내 테스트 관리');
+        if (development) {
+            await tests.click();
+            const panel = owner.locator('dialog[open]');
+            await panel.getByRole('button',{name:'처음부터 다시 등록'}).click();
+            const confirm = panel.getByRole('button',{name:'해제 확정'});
+            assert.ok(await confirm.isDisabled());
+            const alias=(await panel.locator('label').innerText()).match(/A-[0-9A-F]+/)[0];
+            await panel.locator('input').fill(alias);
+            await confirm.click();
+            await panel.getByText('처음부터 다시 등록 완료').waitFor();
+            await panel.getByRole('button',{name:'닫기'}).click();
+        } else assert.equal(await tests.count(),0);
+        await manage.click();
+        const qa=development?'dev-browser':'browser-qa';
+        await owner.locator('.web-form input').fill(qa);
+        await owner.getByText('초대 링크 만들기').click();
+        const link=await owner.inputValue('textarea');
+        await owner.locator('dialog[open]').getByText('닫기').click();
+        const viewer=await open(link,390);
+        assert.ok(!viewer.url().includes('#'));
+        const pwd=randomBytes(development?4:6).toString('hex');
+        assert.ok((await viewer.textContent('#login-help')).includes(pwd.length+'~128'));
+        await viewer.fill('#key',pwd.slice(1));
+        await viewer.fill('#confirm-password',pwd.slice(1));
+        await viewer.click('#login .primary');
+        assert.ok((await viewer.textContent('#error')).includes(pwd.length+'~128'));
+        await viewer.fill('#key',pwd);
+        await viewer.fill('#confirm-password',pwd);
+        await viewer.click('#login .primary');
+        if (!development) {
+            await viewer.locator('#factor').waitFor();
+            assert.ok(await viewer.locator('canvas').evaluate(node=>node.width>100));
+            await viewer.fill('#otp',otp(await viewer.locator('#factor code').textContent()));
+            await viewer.click('#login .primary');
+            await viewer.locator('dialog[open]').getByRole('button',{name:'닫기'}).click();
+        }
+        await viewer.locator('main').waitFor();
+        await viewer.reload();
+        await viewer.locator('main').waitFor();
+        assert.equal(await viewer.locator('.web-menu').getByText('복구 코드').count(),development?0:1);
+        assert.equal(await viewer.getByText('관리자 관리').count(),0);
+        assert.ok(await viewer.locator('body').evaluate(node=>node.scrollWidth<=node.clientWidth));
+        await manage.click();
+        await owner.locator('.web-row').filter({hasText:qa}).getByText('회수').click();
+        resetStep(name);
+        await owner.locator('.web-form input').fill(otp(secret));
+        await owner.getByText('변경 확인').click();
+        await owner.getByText(qa+' · 정지').waitFor();
+        await viewer.locator('#reader-name').waitFor();
+        await viewer.reload();
+        await viewer.locator('#reader-name').waitFor();
+        await owner.getByRole('button',{name:'감사 이력'}).click();
+        await owner.locator('.web-row').first().waitFor();
+        await owner.locator('dialog[open]').getByText('닫기').click();
+        await Promise.all([owner.waitForResponse(r=>r.url()===web+'/logout' && r.status()===204),owner.click('#logout')]);
+        await owner.reload();
+        await owner.locator('#reader-name').waitFor();
+        assert.equal((await owner.context().cookies(web+'/')).length,0);
+        assert.deepEqual(errors,[]);
+        console.log('PASS: HTTPS Chromium 1440/390, enrollment, revocation, audit and logout');
+    } finally {await browser.close()}
+}

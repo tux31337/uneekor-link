@@ -9,8 +9,7 @@ import { createLinkClient } from '../../packages/mobile-client/src/index.ts';
 import { scratch, waitFor } from '../processes.mjs';
 
 // Only this process knows the mailbox. There is no endpoint that reads a code.
-export function mockMail(accounts) {
-    let verified = false;
+export function mockMail(accounts, verified = false) {
     let fail = false;
     const codes = new Map();
     const notices = new Map();
@@ -22,7 +21,8 @@ export function mockMail(accounts) {
         for await (const part of req) chunks.push(part);
         const mail = JSON.parse(Buffer.concat(chunks));
         assert.equal(req.headers['access-token'], undefined);
-        assert.equal(mail.account_uid, 'one');
+        assert.ok(mail.account_uid === 'one' || (mail.account_uid === 'two' &&
+            (process.argv.includes('--allow-trial-reset'))));
         if (mail.type === 'otp') {
             if (fail) return res.writeHead(503).end();
             const expected = createHash('sha256').update(recipient(mail.account_uid)).digest();
@@ -40,7 +40,7 @@ export function mockMail(accounts) {
         res.writeHead(204).end();
     }
 
-    async function check({ origin, owner, member, a, b, device_id, credential, issue, restart, access }) {
+    async function check({ origin, owner, member, a, b, device_id, credential, issue, restart, access, diagnostics }) {
         const session = { access_token: randomUUID(), client_id: randomUUID() };
         accounts.set(session.access_token, session.client_id);
         const phone = createLinkClient(origin, () => session);
@@ -51,6 +51,22 @@ export function mockMail(accounts) {
         assert.equal(old.current_id, old.controllers[0].id);
         assert.equal((await phone.controllers(a)).current_id, null);
         assert.equal((await phone.devices()).devices[0].role, 'owner');
+        const ownerAccount = async () => {
+            const { devices } = await diagnostics.read('/devices');
+            const { accounts } = await diagnostics.read('/accounts');
+            return accounts.find(account => account.account === devices[0].owner);
+        };
+        let originalAlias;
+        if (diagnostics) {
+            originalAlias = (await ownerAccount()).phones[0].phone;
+            const preview = await diagnostics.phoneImpact(originalAlias);
+            assert.ok(preview.otp_configured && !(await phone.controllers()).otp_available);
+            assert.deepEqual(preview.remaining_phones, []);
+            assert.deepEqual(preview.devices.map(pc => [pc.device_id, pc.role]), [[device_id, 'owner']]);
+            for (const value of [old.current_id, 'Original', session.client_id, a, b]) {
+                assert.ok(!JSON.stringify(preview).includes(value));
+            }
+        }
         assert.equal(codes.size, 0);
         const replace = { purpose: 'replace', target_id: old.current_id, name: 'New phone' };
         const request = () => phone.requestControllerChallenge(replace);
@@ -136,6 +152,7 @@ export function mockMail(accounts) {
             headers: { Authorization: 'Bearer ' + credential, 'Link-Device-Id': device_id, 'Link-Protocol': '6' },
         });
         const frames = [];
+        const key = randomUUID();
         socket.on('message', data => frames.push(JSON.parse(data)));
         try {
             await once(socket, 'open');
@@ -162,7 +179,6 @@ export function mockMail(accounts) {
             assert.deepEqual((await owner.command(report.id, a)).software.products, products);
             await assert.rejects(owner.command(report.id), { status: 403 });
             await assert.rejects(phone.command(report.id, a), { status: 403 });
-            const key = randomUUID();
             const offer = await owner.openLauncher(device_id, key, a);
             await waitFor(() => frames.length, 'offer pending before phone replacement');
             assert.equal(frames.shift().command_id, offer.id);
@@ -220,12 +236,30 @@ export function mockMail(accounts) {
         await nextWindow();
         const unlink = await phone.requestControllerChallenge({ purpose: 'unlink', target_id: receipt.controller_id });
         assert.equal(unlink.controller_token, null);
+        let replacedAlias;
+        if (diagnostics) {
+            await diagnostics.missingPhone(originalAlias);
+            replacedAlias = (await ownerAccount()).phones[0].phone;
+            const preview = await diagnostics.phoneImpact(replacedAlias);
+            assert.deepEqual(preview.remaining_phones, []);
+            assert.ok(!JSON.stringify(preview).includes(unlink.challenge_id));
+            assert.equal((await phone.controllerChallenge(unlink.challenge_id)).confirmed, false);
+        }
         await phone.confirmControllerChallenge(unlink.challenge_id, codes.get(unlink.challenge_id), null);
         const empty = await phone.controllers(token);
         assert.ok(empty.registered_before && empty.controllers.length === 0);
         await assert.rejects(phone.previewAccess(await issue()), { status: 403 });
         await assert.rejects(phone.previewAccess(await issue(), token), { status: 403 });
         assert.equal((await phone.devices()).devices[0].id, device_id);
+        if (diagnostics) {
+            await diagnostics.missingPhone(replacedAlias);
+            const account = await ownerAccount();
+            assert.deepEqual(account.phones, []);
+            const impact = await diagnostics.accountImpact(account.account);
+            assert.deepEqual(impact.phones, []);
+            assert.deepEqual(impact.owned.map(pc => pc.device_id), [device_id]);
+            assert.deepEqual(impact.preserved, { commands: 2, request_keys: 2 });
+        }
         await nextWindow();
         const back = await phone.requestControllerChallenge({ purpose: 'register', name: 'New phone' });
         await phone.confirmControllerChallenge(back.challenge_id, codes.get(back.challenge_id), back.controller_token);
@@ -237,6 +271,48 @@ export function mockMail(accounts) {
         assert.equal(deliveries.get(id), 1);
         assert.equal(deliveries.get(back.challenge_id), 1);
         console.log('PASS: last unlink, QR bypass refused, re-registration, durable notifications');
+        if (diagnostics) {
+            const kept = (await ownerAccount()).phones[0].phone;
+            assert.notEqual(kept, replacedAlias);
+            await nextWindow();
+            const extra = await owner.requestControllerChallenge({ purpose: 'register', name: 'New phone' });
+            await owner.confirmControllerChallenge(extra.challenge_id, codes.get(extra.challenge_id), extra.controller_token);
+            const before = await ownerAccount();
+            assert.equal(before.phones.length, 2);
+            const impact = await diagnostics.accountImpact(before.account);
+            assert.deepEqual(impact.phones, before.phones.map(p => p.phone));
+            assert.deepEqual(impact.owned[0].members.map(m => m.application_id), [access]);
+            assert.deepEqual(impact.account_history, { commands: 2, request_keys: 2, review_commands: [] });
+            for (const value of [key, a, b, extra.controller_token, extra.challenge_id, 'New phone', receipt.controller_id]) {
+                assert.ok(!JSON.stringify(impact).includes(value));
+            }
+            console.log('PASS: account preview follows zero and two phones, preserving PC and member registration');
+            const added = before.phones.find(p => p.phone !== kept).phone;
+            for (const [target, remaining] of [[kept, added], [added, kept]]) {
+                const preview = await diagnostics.phoneImpact(target);
+                assert.deepEqual(preview.remaining_phones, [remaining]);
+                assert.equal(preview.account, before.account);
+                assert.deepEqual(preview.devices.map(pc => [pc.device_id, pc.role]), [[device_id, 'owner']]);
+                assert.deepEqual(preview.account_history, { commands: 2, request_keys: 2, review_commands: [] });
+                assert.ok(preview.otp_configured && !JSON.stringify(preview).includes('New phone'));
+            }
+            assert.deepEqual(await ownerAccount(), before);
+            assert.ok((await owner.controllers(extra.controller_token)).current_id);
+            assert.ok((await phone.controllers(back.controller_token)).current_id);
+            assert.ok((await member.controllers(b)).current_id);
+            console.log('PASS: phone preview before verification, retired aliases, OTP re-enrollment and two intact phones');
+            await diagnostics.phoneTrial({
+                owner, phone, member, device: device_id, agent: credential, pending, restart, nextWindow, ownerAccount, issue,
+                kept, added, key, memberToken: b, keptToken: back.controller_token, extraToken: extra.controller_token,
+                async enroll(operation, client = owner) {
+                    const challenge = await client.requestControllerChallenge({ ...operation, name: 'New phone' });
+                    const { challenge_id: id, controller_token: token } = challenge;
+                    await client.confirmControllerChallenge(id, codes.get(id), token);
+                    await waitFor(() => notices.has(id), 'registration notice');
+                    return token;
+                },
+            });
+        }
     }
     return { check, receive, recipient };
 }

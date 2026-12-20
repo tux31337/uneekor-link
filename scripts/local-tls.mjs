@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { join } from 'node:path';
@@ -28,12 +29,21 @@ export async function createCertificates() {
 }
 
 export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary, trustProxy = true, mockKey, windowControlsOnly, gameStart,
-    database = join(scratch, 'link.sqlite3') }) {
+    admin, database = join(scratch, 'link.sqlite3') }) {
     const server = launch('link-server', [], {
         LINK_MODE: mode, LINK_BIND: host, LINK_PORT: String(port), LINK_TRUST_PROXY: trustProxy ? '1' : '0',
         LINK_ACCOUNT_URL: endpoint,
         ...(windowControlsOnly ? { LINK_WINDOW_CONTROLS_ONLY: '1' } : {}),
         ...(gameStart ? { LINK_GAME_START: '1' } : {}),
+        ...(admin ? {
+            LINK_ADMIN_PORT: admin.port, LINK_ADMIN_TOKEN_FILE: admin.file,
+            LINK_ADMIN_TEST_CERT_EXPIRES_MS: String(new X509Certificate(await readFile(join(scratch, 'test.pem'))).validToDate.getTime()),
+        } : {}),
+        ...(admin?.reset ? { LINK_ADMIN_RESET_TOKEN_FILE: admin.reset.file } : {}),
+        ...(admin?.phoneReset ? { LINK_ADMIN_PHONE_RESET_TOKEN_FILE: admin.phoneReset.file } : {}),
+        ...(admin?.memberReset ? { LINK_ADMIN_MEMBER_RESET_TOKEN_FILE: admin.memberReset.file } : {}),
+        ...(admin?.accountReset ? { LINK_ADMIN_ACCOUNT_RESET_TOKEN_FILE: admin.accountReset.file } : {}),
+        ...(admin?.trialReset ? { LINK_ADMIN_TRIAL_RESET_TOKEN_FILE: admin.trialReset.file } : {}),
         ...(mockKey ? { LINK_CONTROLLER_MOCK_KEY_FILE: mockKey } : {}),
         ...(ca ? { LINK_ACCOUNT_CA: ca } : {}), LINK_API_KEY_FILE: keyFile, LINK_SERVER_DB: database,
     }, binary);

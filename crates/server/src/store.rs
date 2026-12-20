@@ -5,16 +5,27 @@ use link_protocol::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
+mod account_reset;
 mod controllers;
+mod member_reset;
 pub mod otp;
+mod phone_reset;
 mod shared;
+mod trial_reset;
+pub use account_reset::AccountTarget;
 pub use controllers::Phone;
-pub use shared::{SharedPc, UnlinkPreview, UnlinkResult};
+pub use member_reset::MemberTarget;
+pub use phone_reset::PhoneTarget;
+pub use shared::{
+    AccountPc, ResetAudit, ResetHistory, ResetTarget, SharedPc, UnlinkMember, UnlinkPreview,
+    UnlinkResult,
+};
+pub use trial_reset::TrialTarget;
 
 pub const DEV_OWNER: &str = "local-dev";
 const ACTIVE: &str = "json_extract(data, '$.state') IN ('accepted','delivered','running')";
 
-pub struct Store(Connection, bool);
+pub struct Store(Connection, bool, crate::admin::Log);
 
 fn device_mode(is_launcher: bool) -> AgentMode {
     if is_launcher {
@@ -25,6 +36,30 @@ fn device_mode(is_launcher: bool) -> AgentMode {
 }
 
 impl Store {
+    pub fn set_log(&mut self, log: crate::admin::Log) {
+        self.2 = log;
+    }
+
+    pub fn log(&self) -> &crate::admin::Log {
+        &self.2
+    }
+
+    pub fn diagnostic_target(
+        &self,
+        account: &str,
+        token: &[u8],
+        client: &str,
+        device: &str,
+    ) -> Result<(Option<String>, Option<String>)> {
+        Ok(self.0.query_row(
+            "SELECT (SELECT id FROM controllers WHERE owner=?1 AND token_hash=?2
+                     AND (client_hash IS NULL OR client_hash=?3)),
+                    (SELECT device_id FROM registrations WHERE device_id=?4)",
+            params![account, token, crate::pairing::digest(client), device],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
     pub fn open(db: Connection, dev_mode: Option<AgentMode>) -> Result<Self> {
         ensure!(
             !db.table_exists(None, "controllers")?,
@@ -100,7 +135,7 @@ impl Store {
         db.execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS active_commands ON commands(device_id) WHERE {ACTIVE}"
         ))?;
-        let store = Self(db, false);
+        let store = Self(db, false, Default::default());
         if let Some(mode) = dev_mode {
             ensure!(
                 store.mode(DEV_DEVICE)? == mode,
@@ -445,6 +480,7 @@ impl Store {
                 now,
                 None,
             )?;
+            self.log().transition(&cmd, "expired");
             return Ok(None);
         }
         // Commit the permission before it can reach the wire. Disconnect is now ambiguous.
@@ -456,13 +492,16 @@ impl Store {
             now,
             Some(now),
         )?;
+        self.log().transition(&cmd, "granted");
         Ok(Some(cmd.start_by_ms))
     }
 
     pub fn started(&self, device: &str, id: &str, now: i64) -> Result<()> {
         if let Some(mut cmd) = self.device_command(device, id)? {
+            self.log().stage(id, "started");
             if cmd.state == CommandState::Delivered {
                 Self::record(&self.0, &mut cmd, CommandState::Running, None, now, None)?;
+                self.log().transition(&cmd, "running");
             }
         }
         Ok(())
@@ -472,10 +511,12 @@ impl Store {
         let mut cmd = self
             .device_command(device, id)?
             .context("unknown result id")?;
+        self.log().stage(id, "finished");
         let (state, outcome, observed_at_ms) = result
             .resolve(self.mode(device)?, cmd.action)
             .context("invalid result for device mode or action")?;
         if cmd.outcome == Some(outcome) && cmd.observed_at_ms == observed_at_ms {
+            self.log().stage(id, "duplicate");
             return Ok(());
         }
         ensure!(
@@ -485,13 +526,19 @@ impl Store {
             ),
             "command has no outstanding execution permission"
         );
+        let late = cmd.state == CommandState::Unknown;
         cmd.observed_at_ms = observed_at_ms;
-        Self::record(&self.0, &mut cmd, state, Some(outcome), now, None)
+        Self::record(&self.0, &mut cmd, state, Some(outcome), now, None)?;
+        self.log()
+            .transition(&cmd, if late { "recovered" } else { "saved" });
+        Ok(())
     }
 
     // A crash can interrupt recovery; each persisted transition is independently retryable.
     pub fn recover(&self, now: i64, connected: impl Fn(&str) -> bool) -> Result<bool> {
-        Self::recover_commands(&self.0, now, None, connected)
+        Self::recover_commands(&self.0, now, None, connected, |cmd, stage| {
+            self.log().transition(cmd, stage)
+        })
     }
 
     fn recover_commands(
@@ -499,6 +546,7 @@ impl Store {
         now: i64,
         device: Option<&str>,
         connected: impl Fn(&str) -> bool,
+        mut recorded: impl FnMut(&Command, &'static str),
     ) -> Result<bool> {
         let mut stmt = db.prepare(&format!(
             "SELECT data,granted_ms FROM commands WHERE {ACTIVE} AND (?1 IS NULL OR device_id=?1)"
@@ -523,6 +571,16 @@ impl Store {
                 _ => continue,
             };
             Self::record(db, &mut cmd, state, Some(outcome), now, None)?;
+            recorded(
+                &cmd,
+                if state == CommandState::Expired {
+                    "expired"
+                } else if disconnected {
+                    "disconnected"
+                } else {
+                    "observation_timeout"
+                },
+            );
             changed = true;
         }
         Ok(changed)

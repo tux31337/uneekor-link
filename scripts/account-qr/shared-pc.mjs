@@ -36,14 +36,14 @@ async function failUnlinkCommit(device, unlink) {
     try {
         db.exec('CREATE TABLE hold_pc (id TEXT REFERENCES registrations(device_id) DEFERRABLE INITIALLY DEFERRED)');
         db.prepare('INSERT INTO hold_pc VALUES (?)').run(device);
-        await assert.rejects(unlink(), { status: 500, code: 'internal_error' });
+        await unlink();
         db.exec('DROP TABLE hold_pc');
     } finally {
         db.close();
     }
 }
 
-async function checkWithdrawal({ owner, member, applicant, wrongLogin, a, b, issue, pending }) {
+async function checkWithdrawal({ owner, member, applicant, wrongLogin, a, b, issue, pending, diagnostics }) {
     let managing, own;
     const stopOwner = owner.subscribe(s => { managing = s; });
     const stopApplicant = applicant.subscribe(s => { own = s; });
@@ -60,19 +60,22 @@ async function checkWithdrawal({ owner, member, applicant, wrongLogin, a, b, iss
         assert.equal(request.can_manage, false);
         assert.equal(request.approved, false);
         await waitFor(() => managing?.access.some(r => r.id === request.id && r.can_manage), 'pending on owner socket');
-        return { id: request.id, token };
+        return { id: request.id, device_id: request.device_id, token };
     }
     try {
         await waitFor(removed, 'other pending application');
-        const { id, token } = await apply();
+        const { id, device_id, token } = await apply();
         await assert.rejects(wrongLogin.decideAccess(id, 'withdraw', token), { status: 401 });
         await assert.rejects(applicant.decideAccess(id, 'withdraw', b), { status: 403 });
         await assert.rejects(member.decideAccess(id, 'withdraw', b), { status: 404 });
         await assert.rejects(applicant.decideAccess(id, 'leave', token), { status: 404 });
+        const preview = await diagnostics?.memberImpact(device_id, id);
         await applicant.decideAccess(id, 'withdraw', token);
         await waitFor(removed, 'withdrawal on both sockets');
+        if (diagnostics) await diagnostics.checkRemovedMember(preview);
         const next = await apply(token);
         assert.notEqual(next.id, id);
+        if (diagnostics) await diagnostics.missingMember(device_id, id);
         await assert.rejects(applicant.decideAccess(id, 'withdraw', token), { status: 404 });
         const withdrawn = await competingDecisions(
             applicant.decideAccess(next.id, 'withdraw', token),
@@ -94,7 +97,25 @@ async function checkWithdrawal({ owner, member, applicant, wrongLogin, a, b, iss
     }
 }
 
-export async function checkSharedPc({ origin, app, other, launcher, rejected, signedInAgain, restart, mail }) {
+export async function pcRequest(origin, authorization, path = '', body, status = 200) {
+    const res = await fetch(origin + '/v1/pc' + path, {
+        method: body ? 'POST' : 'GET', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', ...(authorization && { Authorization: authorization }) },
+        body: JSON.stringify(body),
+    });
+    if (res.status !== status) throw Object.assign(new Error('Agent ' + path + ' HTTP ' + res.status), { status: res.status });
+    if (status !== 204) return res.json();
+}
+
+export function agentSocket(origin, credential, device, version) {
+    return new WebSocket(origin.replace('https:', 'wss:') + '/v1/agent', {
+        headers: { Authorization: 'Bearer ' + credential, ...(device && { 'Link-Device-Id': device }),
+            ...(version >= 6 && { 'Link-Protocol': String(version) }) },
+        handshakeTimeout: 5000,
+    });
+}
+
+export async function checkSharedPc({ origin, app, other, launcher, rejected, signedInAgain, restart, mail, admin }) {
     const [owner, member, stranger] = [app, other, launcher].map(user => createLinkClient(origin, () => user));
     if (process.argv.includes('--shared-agent')) {
         const { checkAgent } = await import('./shared-agent.mjs');
@@ -103,13 +124,7 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
     let credential;
     let scheme = 'Bearer ';
     async function pc(path = '', body, status = 200, authorization = credential && scheme + credential) {
-        const res = await fetch(origin + '/v1/pc' + path, {
-            method: body ? 'POST' : 'GET', redirect: 'error',
-            headers: { 'Content-Type': 'application/json', ...(authorization && { Authorization: authorization }) },
-            body: JSON.stringify(body),
-        });
-        assert.equal(res.status, status, 'Agent ' + path);
-        if (status !== 204) return res.json();
+        return pcRequest(origin, authorization, path, body, status);
     }
     const name = '연습실 PC';
     let device_id = null;
@@ -193,16 +208,17 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
     await member.requestAccess(repeat, b);
     await restart();
     const second = (await owner.devices()).access[0];
+    const diagnostics = admin && (await import('./admin.mjs')).diagnostics(admin, origin);
     if (mail) {
         await owner.decideAccess(second.id, 'approve', a);
-        return mail.check({ origin, owner, member, a, b, device_id, credential, issue, restart, access: second.id });
+        return mail.check({ origin, owner, member, a, b, device_id, credential, issue, restart, access: second.id, diagnostics });
     }
     assert.equal((await owner.controllers(a)).otp_available, false);
     await assert.rejects(owner.requestControllerChallenge({ purpose: 'register', name: 'Phone' }),
         { code: 'otp_unavailable', status: 503 });
     assert.notEqual(first.id, second.id);
     const c = await checkWithdrawal({
-        owner, member, applicant: stranger, a, b, issue, pending: second.id,
+        owner, member, applicant: stranger, a, b, issue, pending: second.id, diagnostics,
         wrongLogin: createLinkClient(origin, () => ({ ...launcher, client_id: other.client_id })),
     });
     await restart();
@@ -213,18 +229,41 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
     const frames = [];
     const send = data => ws.send(JSON.stringify(data));
     function socket(device, version) {
-        return new WebSocket(origin.replace('https:', 'wss:') + '/v1/agent', {
-            headers: { Authorization: 'Bearer ' + credential, ...(device && { 'Link-Device-Id': device }),
-                ...(version >= 6 && { 'Link-Protocol': String(version) }) },
-            handshakeTimeout: 5000,
-        });
+        return agentSocket(origin, credential, device, version);
     }
     async function connectAgent(device, version = 4) {
         ws = socket(device, version);
         ws.on('upgrade', response => assert.equal(response.headers['link-protocol'], String(Math.max(5, version))));
-        ws.on('message', data => frames.push(JSON.parse(data)));
+        ws.on('message', data => {
+            const frame = JSON.parse(data);
+            if (!admin?.preview || frame.type !== 'heartbeat_ack') frames.push(frame);
+        });
         await once(ws, 'open');
         send({ type: 'hello', mode: 'launcher', version });
+    }
+    async function checkAttempts() {
+        const before = await diagnostics.read('/attempts');
+        const key = randomUUID();
+        const { id: command_id } = await owner.openLauncher(device_id, key, a);
+        await waitFor(() => frames.length, 'admin offer');
+        assert.deepEqual(frames.shift(), { type: 'offer', command_id, action: 'launcher.open' });
+        send({ type: 'received', command_id });
+        await waitFor(() => frames.length, 'admin start');
+        assert.equal(frames.shift().type, 'start');
+        send({ type: 'started', command_id });
+        send({ type: 'finished', command_id, result: { kind: 'window_visible', observed_at_ms: Date.now() } });
+        await waitFor(() => frames.length, 'admin result ack');
+        assert.deepEqual(frames.shift(), { type: 'result_ack', command_id });
+        assert.equal((await owner.openLauncher(device_id, key, a)).id, command_id);
+        ws.close();
+        await waitFor(() => !snapshot.devices[0].online, 'admin offline');
+        await assert.rejects(owner.openLauncher(device_id, randomUUID(), a), { status: 409, code: 'device_offline' });
+        assert.deepEqual(frames, []);
+        await diagnostics.trio(before.cursor, command_id, key, a, credential);
+        await diagnostics.rejections(device_id, app, credential);
+        await restart();
+        await connectAgent();
+        await waitFor(() => snapshot?.devices[0]?.online, 'Agent back after admin check');
     }
     async function checkExit(device) {
         const headers = { Authorization: 'Bearer ' + app.access_token, 'Client-Id': app.client_id };
@@ -452,9 +491,25 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             const unknown = await start('gameday', lostKey);
             assert.equal(unknown.id, lost.id);
             assert.equal(unknown.state, 'unknown');
+            if (diagnostics) {
+                const impact = await diagnostics.impact(device_id);
+                assert.deepEqual(impact.review_commands, [
+                    { command_id: lost.id, action: 'gameday.start', state: 'unknown', code: 'interrupted' },
+                ]);
+                assert.ok(!impact.agent_session);
+                await diagnostics.checkPhoneReview(impact.owner, device_id, impact.review_commands);
+            }
             await connectAgent(device_id, 7);
             send({ type: 'finished', command_id: lost.id, result: { kind: 'gameday_running', observed_at_ms: observed } });
             await next('result_ack', lost.id);
+            if (diagnostics) {
+                send({ type: 'finished', command_id: lost.id, result: { kind: 'gameday_running', observed_at_ms: observed } });
+                await next('result_ack', lost.id);
+                await diagnostics.recovery(lost.id, stale.id);
+                const impact = await diagnostics.impact(device_id);
+                assert.deepEqual(impact.review_commands, []);
+                await diagnostics.checkPhoneReview(impact.owner, device_id, []);
+            }
             const recovered = await owner.command(lost.id, a);
             assert.equal(recovered.outcome, 'gameday_running');
             assert.equal(recovered.observed_at_ms, observed);
@@ -513,8 +568,13 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             send({ type: 'received', command_id });
             await waitFor(() => frames.length, 'start before leave');
             assert.equal(frames.shift().type, 'start');
+            const preview = await diagnostics?.memberImpact(device_id, id);
+            if (preview) assert.deepEqual(preview.review_commands, [
+                { command_id, action: 'launcher.open', state: 'delivered', code: null },
+            ]);
             await competingDecisions(member.decideAccess(id, 'leave', b), member.decideAccess(id, 'leave', b));
             await waitFor(left, 'leave on both sockets');
+            if (diagnostics) await diagnostics.checkRemovedMember(preview);
             assert.equal(managing.devices[0].role, 'owner');
             assert.equal(snapshot.devices[0].role, 'owner');
             assert.deepEqual(snapshot.recent_commands, []);
@@ -551,7 +611,7 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             stopOwner();
         }
     }
-    async function checkUnlink() {
+    async function checkUnlink(previousKey, previousCommand) {
         rejected.clear();
         await restart();
         const kept = (await member.devices()).devices.find(d => d.id !== device_id);
@@ -570,7 +630,7 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
         assert.equal((await stranger.previewAccess(invite, c)).intent, 'request');
         await stranger.requestAccess(invite, c);
         await assert.rejects(owner.unlinkDevice(device_id, before.confirmation_id, a), { code: 'registration_changed' });
-        const stale = await issue();
+        let stale = await issue();
         let own, joined, waiting;
         const subscriptions = [
             owner.subscribe(s => { own = s; }), member.subscribe(s => { joined = s; }),
@@ -580,31 +640,108 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             await connectAgent(device_id);
             await waitFor(() => own?.devices[0]?.online && joined?.devices.some(d => d.id === device_id && d.online)
                 && waiting?.access.length === 1, 'all three before unlink');
+            let originalPhones;
+            if (diagnostics) {
+                originalPhones = await diagnostics.relations(device_id, kept.id, own.access,
+                    [a, b, c, credential, app.access_token, invite, stale]);
+                if (admin.preview) {
+                    await diagnostics.preview(send);
+                    return;
+                }
+                if (admin.memberReset) {
+                    await diagnostics.memberTrial({
+                        device: device_id, other: kept.id, owner, member, stranger, a, b, c, issue, stale,
+                        previousKey, previousCommand, snapshots: () => ({ own, joined, waiting }),
+                        restart: () => restart(() => { own = joined = waiting = undefined; }),
+                    });
+                    await connectAgent(device_id);
+                    await waitFor(() => own?.devices[0]?.online && joined?.devices.some(d => d.id === device_id && d.online)
+                        && waiting?.access.length === 1, 'all three after member trial');
+                    stale = await issue();
+                }
+            }
+            let pendingReset, resetHistory;
+            if (admin?.reset) {
+                stale = await diagnostics.checkChanges(device_id, kept.id, issue, async () => {
+                    ws.close();
+                    await waitFor(() => !own.devices[0].online, 'old session gone');
+                    await connectAgent(device_id);
+                    await waitFor(() => own.devices[0].online, 'replacement session');
+                });
+                pendingReset = await diagnostics.prepare(device_id);
+            }
             const key = randomUUID();
             const { id: command_id } = await owner.openLauncher(device_id, key, a);
             await waitFor(() => frames.length, 'offer before unlink');
             assert.equal(frames.shift().command_id, command_id);
+            if (diagnostics) {
+                const impact = await diagnostics.impact(device_id);
+                assert.deepEqual(impact.review_commands, [
+                    { command_id, action: 'launcher.open', state: 'accepted', code: null },
+                ]);
+                await diagnostics.checkPhoneReview(impact.owner, device_id, impact.review_commands);
+                for (const m of impact.members) {
+                    assert.deepEqual((await diagnostics.memberImpact(device_id, m.application_id)).review_commands, []);
+                }
+                if (admin.reset) {
+                    await diagnostics.execute(device_id, pendingReset, 409);
+                    await diagnostics.prepare(device_id, 409);
+                }
+            }
             send({ type: 'received', command_id });
             await waitFor(() => frames.length, 'permission before unlink');
             assert.equal(frames.shift().type, 'start');
             const preview = await owner.previewUnlink(device_id, a);
             assert.equal(preview.pending_count, 1);
             assert.equal(preview.member_count, 1);
+            const counts = diagnostics?.historyCounts(device_id);
+            if (diagnostics) {
+                const impact = await diagnostics.impact(device_id);
+                assert.deepEqual(impact.preserved, counts);
+                assert.deepEqual(impact.review_commands, [
+                    { command_id, action: 'launcher.open', state: 'delivered', code: null },
+                ]);
+                await diagnostics.checkPhoneReview(impact.owner, device_id, impact.review_commands);
+            }
             const unlink = () => owner.unlinkDevice(device_id, preview.confirmation_id, a);
-            await failUnlinkCommit(device_id, unlink);
+            await failUnlinkCommit(device_id, () => assert.rejects(unlink(), { status: 500, code: 'internal_error' }));
+            if (diagnostics) {
+                assert.ok(!(await diagnostics.read('/commands/' + command_id + '/events')).events.some(e => e.stage === 'disconnected'));
+                const impact = await diagnostics.impact(device_id);
+                assert.ok(impact.qr_active && impact.agent_session && impact.members.length === 2);
+                assert.deepEqual(impact.preserved, counts);
+            }
             assert.equal((await owner.command(command_id)).state, 'delivered');
             assert.equal((await owner.previewAccess(stale, a)).intent, 'owner');
             assert.equal((await owner.devices()).access.length, 2);
             send({ type: 'heartbeat' });
             await waitFor(() => frames.length, 'original socket after failed commit');
             assert.equal(frames.shift().type, 'heartbeat_ack');
-            const closed = once(ws, 'close', { signal: AbortSignal.timeout(5000) });
-            await loseDecisionReply(unlink);
+            if (admin?.reset) {
+                await diagnostics.prepare(device_id, 409);
+                send({ type: 'finished', command_id, result: { kind: 'window_visible', observed_at_ms: Date.now() } });
+                await waitFor(() => frames.length, 'result before admin reset');
+                assert.equal(frames.shift().type, 'result_ack');
+                const failed = await diagnostics.prepare(device_id);
+                await failUnlinkCommit(device_id, () => diagnostics.execute(device_id, failed, 503));
+                await diagnostics.execute(device_id, failed, 409);
+                assert.equal((await owner.previewAccess(stale, a)).intent, 'owner');
+                const impact = await diagnostics.impact(device_id);
+                assert.ok(impact.qr_active && impact.agent_session && impact.members.length === 2);
+                assert.deepEqual(impact.preserved, counts);
+            }
+            const closed = once(ws, 'close', { signal: AbortSignal.timeout(30000) });
+            const applications = own.access.map(r => r.id);
+            if (admin?.reset) resetHistory = await diagnostics.commitReset(device_id);
+            else await loseDecisionReply(unlink);
             await closed;
             const gone = () => own?.devices.length === 0 && own.access.length === 0 && own.recent_commands.length === 0
                 && joined?.devices.length === 1 && joined.devices[0].id === kept.id && joined.access.length === 0
                 && joined.recent_commands.length === 0 && waiting?.access.length === 0;
             await waitFor(gone, 'owner, member and pending subscriber after lost response');
+            if (diagnostics) {
+                for (const id of applications) await diagnostics.missingMember(device_id, id);
+            }
             assert.deepEqual(await owner.devices(), own);
             await assert.rejects(unlink(), { status: 404 });
             await assert.rejects(owner.command(command_id), { status: 404 });
@@ -616,6 +753,7 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             await pc('/qr', { name, device_id }, 409);
             await restart(() => { own = joined = waiting = undefined; });
             await waitFor(gone, 'unlinked state after server and subscription restart');
+            if (resetHistory) assert.deepEqual((await diagnostics.read('/resets')).resets, resetHistory);
             assert.equal((await pc()).device_id, null);
             const setup = 'LinkSetup ' + credential;
             if (process.argv.includes('--auto-setup')) {
@@ -626,7 +764,8 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
                 await pc('', undefined, 401, setup);
             }
             await pc('/qr', { name, device_id: null }, 401, setup);
-            console.log('PASS: owner-only unlink, changed confirmation, three subscriptions, socket closure, lost reply and restart');
+            console.log(resetHistory ? 'PASS: admin reset, rollback, three subscriptions, socket closure, replay denied and audit after restart'
+                : 'PASS: owner-only unlink, changed confirmation, three subscriptions, socket closure, lost reply and restart');
 
             const fresh = (await pc('/qr', { name, device_id: null })).qr;
             const claim = await member.previewAccess(fresh, b);
@@ -637,6 +776,33 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             const next = (await pc('/confirm', { claim_id })).device_id;
             assert.ok(next && next !== device_id && next !== kept.id);
             await waitFor(() => joined.devices.some(d => d.id === next && d.role === 'owner'), 'new owner');
+            if (diagnostics) {
+                const { devices } = await diagnostics.read('/devices');
+                assert.ok(!devices.some(d => d.device_id === device_id));
+                await diagnostics.missing(device_id);
+                assert.deepEqual(diagnostics.historyCounts(device_id), counts);
+                assert.deepEqual((await diagnostics.impact(next)).preserved, { commands: 0, request_keys: 0 });
+                console.log('PASS: retired ID rejected and history isolated on re-registration');
+                assert.equal(devices.find(d => d.device_id === next).owner, devices.find(d => d.device_id === kept.id).owner);
+                const former = await diagnostics.phoneImpact(originalPhones.owned.phone);
+                assert.deepEqual(former.devices, []);
+                assert.equal(former.account_history.commands, originalPhones.owned.account_history.commands + 1);
+                const current = await diagnostics.phoneImpact(originalPhones.shared.phone);
+                assert.deepEqual(current.devices.map(d => [d.device_id, d.role]), [[kept.id, 'owner'], [next, 'owner']]);
+                assert.deepEqual(current.account_history, originalPhones.shared.account_history);
+                assert.deepEqual((await diagnostics.phoneImpact(originalPhones.waiting.phone)).pending, []);
+                for (const phone of [former, current]) {
+                    const account = await diagnostics.accountImpact(phone.account);
+                    assert.deepEqual(account.owned.map(d => d.device_id), phone.devices.map(d => d.device_id));
+                    assert.deepEqual([...account.shared, ...account.pending], []);
+                    assert.deepEqual(account.account_history, phone.account_history);
+                    assert.deepEqual(account.other_history, { commands: 0, request_keys: 0, review_commands: [] });
+                }
+                assert.deepEqual((await diagnostics.accountImpact(originalPhones.waiting.account)).pending, []);
+                console.log('PASS: phone preview follows new PC registrations without losing account command history');
+                const { events } = await diagnostics.read('/commands/' + command_id + '/events');
+                assert.equal(events.filter(e => e.stage === 'disconnected').length, resetHistory ? 0 : 1);
+            }
             assert.deepEqual(joined.recent_commands, []);
             assert.deepEqual((await owner.devices()).devices, []);
             await assert.rejects(owner.openLauncher(next, randomUUID(), a), { status: 404 });
@@ -691,8 +857,16 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
     try {
         await connectAgent();
         await waitFor(() => snapshot?.access[0]?.approved === false, 'pending on member socket');
+        if (diagnostics) {
+            await diagnostics.missingMember(device_id, first.id);
+            assert.equal((await diagnostics.memberImpact(device_id, second.id)).role, 'pending');
+        }
         await owner.decideAccess(second.id, 'approve', a);
         await waitFor(() => snapshot?.devices[0]?.online, 'live approval');
+        if (diagnostics) {
+            assert.equal((await diagnostics.memberImpact(device_id, second.id)).role, 'member');
+            await checkAttempts();
+        }
         assert.equal(snapshot.devices[0].role, 'member');
         assert.equal((await member.previewAccess(await issue(), b)).intent, 'member');
         send({ type: 'launcher_status', state: 'tray', observed_at_ms: Date.now() });
@@ -712,10 +886,22 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
         await waitFor(() => snapshot.recent_commands[0]?.outcome === 'window_visible', 'member result');
         assert.equal((await member.openLauncher(device_id, key, b)).id, command_id);
         await assert.rejects(owner.command(command_id), { status: 404 });
-        assert.equal((await owner.devices()).recent_commands.length, 0);
+        assert.equal((await owner.devices()).recent_commands.length, diagnostics ? 1 : 0);
         const next = await member.openLauncher(device_id, randomUUID(), b);
         await waitFor(() => frames.length, 'second offer');
         assert.equal(frames.shift().command_id, next.id);
+        if (diagnostics) {
+            const preview = await diagnostics.memberImpact(device_id, second.id);
+            assert.deepEqual(preview.review_commands, [
+                { command_id: next.id, action: 'launcher.open', state: 'accepted', code: null },
+            ]);
+            const requested = await diagnostics.accountImpact(preview.account);
+            const owned = await diagnostics.accountImpact(preview.owner);
+            const review = [{ ...preview.review_commands[0], device_id }];
+            assert.deepEqual(requested.account_history.review_commands, review);
+            assert.deepEqual(owned.other_history.review_commands, review);
+            assert.deepEqual([...owned.account_history.review_commands, ...requested.other_history.review_commands], []);
+        }
         await owner.decideAccess(second.id, 'revoke', a);
         await waitFor(() => snapshot?.devices.length === 0, 'revoked subscription');
         assert.equal(snapshot.recent_commands.length, 0);
@@ -725,6 +911,16 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
         assert.equal((await member.previewAccess(renewed, b)).intent, 'request');
         await member.requestAccess(renewed, b);
         const replacement = (await owner.devices()).access[0];
+        if (diagnostics) {
+            await diagnostics.missingMember(device_id, second.id);
+            const pending = await diagnostics.memberImpact(device_id, replacement.id);
+            assert.equal(pending.role, 'pending');
+            assert.deepEqual(pending.preserved, { commands: 2, request_keys: 2 });
+            const updated = await diagnostics.accountImpact(pending.account);
+            assert.deepEqual(updated.shared, []);
+            assert.deepEqual(updated.pending.map(item => item.application_id), [replacement.id]);
+            assert.deepEqual(updated.account_history.review_commands.map(cmd => cmd.command_id), [next.id]);
+        }
         await owner.decideAccess(replacement.id, 'approve', a);
         await waitFor(() => snapshot?.devices[0]?.online, 'reapproved');
         // A later grant must not authorize the previous membership's outstanding offer.
@@ -758,9 +954,37 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
         assert.equal((await resumed.devices()).devices.find(d => d.id === device_id)?.role, 'member');
         await assert.rejects(resumed.openLauncher(device_id, randomUUID(), b), { code: 'device_offline' });
         console.log('PASS: app logout before start blocked execution, new login recovered the same failed command and membership');
-        await checkUnlink();
+        await checkUnlink(logoutKey, offered.id);
+        if (admin?.preview) return;
         await restart();
-        await checkExit((await pc()).device_id);
+        const current = (await pc()).device_id;
+        await checkExit(current);
+        if (diagnostics) {
+            await waitFor(() => frames.length, 'previous result ack');
+            assert.equal(frames.shift().type, 'result_ack');
+            const key = randomUUID();
+            const submit = () => owner.openLauncher(current, key, a);
+            const completed = await diagnostics.verify(async () => {
+                const { id: command_id } = await submit();
+                await waitFor(() => frames.length, 'offer during diagnostic failure');
+                assert.deepEqual(frames.shift(), { type: 'offer', command_id, action: 'launcher.open' });
+                send({ type: 'received', command_id });
+                await waitFor(() => frames.length, 'start during diagnostic failure');
+                assert.equal(frames.shift().type, 'start');
+                send({ type: 'finished', command_id, result: { kind: 'window_visible', observed_at_ms: Date.now() } });
+                await waitFor(() => frames.length, 'ack during diagnostic failure');
+                assert.deepEqual(frames.shift(), { type: 'result_ack', command_id });
+                const result = await submit();
+                assert.equal(result.id, command_id);
+                assert.equal(result.outcome, 'window_visible');
+                assert.deepEqual(frames, []);
+                return result;
+            });
+            await restart(undefined, { disableAdmin: true });
+            await assert.rejects(diagnostics.read('/attempts'), TypeError);
+            assert.deepEqual(await submit(), completed);
+            console.log('PASS: same registrations and request key with admin disabled after restart');
+        }
     } finally {
         unsubscribe();
         ws?.terminate();

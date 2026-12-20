@@ -33,6 +33,7 @@ impl Controller {
         headers: &HeaderMap,
         owner: &str,
         req: &SubmitCommand,
+        attempt: &admin::Attempt,
     ) -> ApiResult<Self> {
         let token = headers
             .get("link-controller-token")
@@ -50,8 +51,11 @@ impl Controller {
             session_id: None,
         };
         if app.auth.shared_pc() {
+            let attempt = attempt.clone();
+            let client = phone.login.client_id.clone();
             (phone.session_id, phone.membership) = app
                 .with_hub(move |hub| {
+                    attempt.controller(&hub.store, &account, &token, &client, &device);
                     Ok((
                         hub.sessions.get(&device).map(|s| s.id),
                         hub.store.membership_id(&account, &device)?,
@@ -150,15 +154,21 @@ pub async fn verify_start(
                 .take()
                 .filter(|p| p.id == command_id)
                 .ok_or_else(auth::unauthorized)?;
+            hub.store.log().stage(&pending.id, "received");
             let login = session.launcher.clone();
             Ok((login, session.owner.clone(), pending))
         })
         .await?;
     let phone = &pending.phone;
     if app.auth.shared_pc() {
-        if phone.login.owner(&app.auth).await? != phone.account {
-            return Err(auth::unauthorized());
-        }
+        let owner = phone.login.owner(&app.auth).await.and_then(|owner| {
+            if owner == phone.account {
+                Ok(())
+            } else {
+                Err(auth::unauthorized())
+            }
+        });
+        owner.inspect_err(|err| app.log.authorization_failed(&pending.id, err))?;
         return Ok(pending);
     }
     let launcher = launcher.ok_or_else(auth::unauthorized)?;

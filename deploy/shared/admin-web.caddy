@@ -1,0 +1,26 @@
+# Import first inside the HTTPS route. Both addresses must be explicit, single IPv4 hosts.
+@adminPath path /admin /admin/*
+handle @adminPath {
+    route {
+        @adminPeer {
+            host {$ADMIN_HOST}
+            remote_ip {$ADMIN_OFFICE}/32 {$ADMIN_DEPLOYMENT}/32
+        }
+        handle @adminPeer {
+            route {
+                @bare path /admin
+                rewrite @bare /admin/canonical
+                uri strip_prefix /admin
+                reverse_proxy 127.0.0.1:18790 {
+                    header_up Host 127.0.0.1:18790
+                    header_up -Forwarded
+                    header_up -X-Forwarded-*
+                    header_up -X-Real-IP
+                    header_up X-Link-Admin-IP {remote_host}
+                    header_up X-Link-Admin-Origin https://{http.request.hostport}
+                }
+            }
+        }
+        respond 403
+    }
+}

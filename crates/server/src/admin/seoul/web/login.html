@@ -1,0 +1,17 @@
+<script defer src="web.js"></script>
+<form id="login" class="account-login" method="post" data-password-min="{{password_min}}">
+  <small>UNEEKOR LINK</small>
+  <h1>관리자 로그인</h1>
+  <p id="login-help">개인 아이디와 비밀번호를 입력하세요.</p>
+  <label>아이디<input id="reader-name" required maxlength="48" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+  <label>비밀번호<input id="key" type="password" required autocomplete="current-password" maxlength="256"></label>
+  <label hidden>비밀번호 확인<input id="confirm-password" type="password" autocomplete="new-password" disabled required></label>
+  <div id="factor" hidden>
+    <canvas aria-label="인증 앱 등록 QR"></canvas>
+    <details><summary>직접 등록할 키 보기</summary><code></code></details>
+  </div>
+  <label hidden>인증 앱 코드<input id="otp" inputmode="numeric" autocomplete="one-time-code" disabled required maxlength="32" spellcheck="false"></label>
+  <div id="error" role="alert"></div>
+  <button type="submit" class="primary">다음</button>
+  <button type="button" id="restart" hidden>로그인으로 돌아가기</button>
+</form>

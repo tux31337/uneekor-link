@@ -1,5 +1,7 @@
 # 작업 기록
 
+[023 개발자 테스트 등록 관리](023-developer-reset.md) · 전용 계정 배정과 회수, 등록 해제, 새 QR 등록 및 격리 검증
+
 [현재 인계 현황](../handoff.md) · [019~024 개발 순서](../remote-control.md#019-이후-개발-순서) · [모바일 연동](../integration/mobile.md) · [Windows 연동](../integration/launcher.md) · [API 문서](../api/README.md)
 
 ## 이번 인계

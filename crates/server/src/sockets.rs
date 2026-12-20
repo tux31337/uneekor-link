@@ -76,6 +76,7 @@ async fn app_session(app: App, mut socket: WebSocket, version: u8) {
     else {
         return;
     };
+    let mut subscription = app.log.subscribe(&owner, version);
     loop {
         if verified.elapsed() >= Duration::from_secs(30) {
             if verify().await.ok().as_ref() != Some(&owner) {
@@ -89,7 +90,11 @@ async fn app_session(app: App, mut socket: WebSocket, version: u8) {
         else {
             return;
         };
-        if send(&mut socket, &snapshot).await.is_err() {
+        let sent = send(&mut socket, &snapshot).await.is_ok();
+        if let Some(sub) = &mut subscription {
+            sub.sent(&snapshot, sent);
+        }
+        if !sent {
             return;
         }
         loop {
@@ -226,6 +231,9 @@ async fn agent_session(
             }
             hub.store.seen(&device, now_ms())?;
             hub.device_changed(&device, &owner)?;
+            // A connection opened and closed between two checks still changes the target.
+            hub.shared.invalidate_reset(&device);
+            hub.store.log().connected(id, &device, version);
             hub.sessions.insert(
                 device.clone(),
                 Session {
@@ -249,71 +257,73 @@ async fn agent_session(
     let Ok(device) = connected else {
         return;
     };
-    loop {
+    let reason = loop {
         tokio::select! {
             biased;
-            _ = &mut cancelled => break,
+            _ = &mut cancelled => break "cancelled",
             value = inbox.recv() => match value {
-                Some(value) => { if send(&mut socket, &value).await.is_err() { break; } }
-                None => break,
+                Some(value) => {
+                    let sent = send(&mut socket, &value).await.is_ok();
+                    app.log.sent(id, &value, sent);
+                    if !sent { break "send_failed"; }
+                }
+                None => break "cancelled",
             },
             frame = socket.recv() => {
                 let data = match frame {
                     Some(Ok(Message::Text(data))) => data,
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                    _ => break,
+                    Some(Ok(Message::Close(_))) => break "close_frame",
+                    Some(Ok(Message::Binary(_))) => break "invalid_frame",
+                    _ => break "transport_lost",
                 };
-                let Ok(frame) = serde_json::from_str(&data) else { break };
+                let Ok(frame) = serde_json::from_str(&data) else { break "invalid_frame" };
                 let mut controller = None;
                 if app.auth.shared_pc() || launcher.is_some() {
                     if let FromAgent::Received { command_id } = &frame {
-                        let Ok(phone) = first_pc::verify_start(&app, device.clone(), id, command_id.clone()).await else { break };
+                        let Ok(phone) = first_pc::verify_start(&app, device.clone(), id, command_id.clone()).await else { break "reauth_failed" };
                         controller = Some(phone);
                     } else if let Some((login, owner)) = &launcher {
                         if matches!(frame, FromAgent::Heartbeat) && login.owner(&app.auth).await.as_ref().ok() != Some(owner) {
-                            break;
+                            break "reauth_failed";
                         }
                     }
                 }
                 let target = device.clone();
                 let response = app.with_hub(move |hub| {
                     if let Some(pending) = controller {
-                        let session = hub.sessions.get(&target).ok_or_else(auth::unauthorized)?;
-                        pending.phone.authorize_action(&hub.store, &target, pending.action)?;
-                        let game = hub.store.shared() && pending.action.start_product().is_some();
-                        let now = now_ms();
-                        if (game || pending.action == Action::SoftwareStatus) && !session.ready_to_query(&pending.id, now) {
-                            return Err(auth::unauthorized());
-                        }
-                        if game && (pending.launcher_instance.is_none() || session.game_target(now) != pending.launcher_instance) {
-                            return Err(auth::unauthorized());
-                        }
-                        if pending.action == Action::LauncherExit {
-                            if let Some(current) = session.exit_target(now_ms())? {
-                                if Some(current) != pending.launcher_instance { return Err(auth::unauthorized()); }
-                            }
-                        }
-                        if !hub.store.owns(&session.owner, &target)? {
-                            return Err(auth::unauthorized());
-                        }
+                        authorize_start(hub, &target, &pending)
+                            .inspect_err(|err| hub.store.log().authorization_failed(&pending.id, err))?;
+                        hub.store.log().stage(&pending.id, "authorized");
                     }
                     process(hub, &target, id, frame)
                 }).await;
-                let Ok(response) = response else { break };
+                let response = match response {
+                    Ok(response) => response,
+                    Err(err) => break match err.code {
+                        "stale_session" => "timeout",
+                        "unauthorized" => "reauth_failed",
+                        "unsupported_frame" | "duplicate_hello" => "invalid_frame",
+                        _ => "processing_failed",
+                    },
+                };
                 if let Some(response) = response {
-                    tokio::select! {
+                    let sent = tokio::select! {
                         biased;
-                        _ = &mut cancelled => break,
-                        result = send(&mut socket, &response) => if result.is_err() { break; }
-                    }
+                        _ = &mut cancelled => false,
+                        result = send(&mut socket, &response) => result.is_ok(),
+                    };
+                    app.log.sent(id, &response, sent);
+                    if !sent { break "send_failed"; }
                 }
             }
         }
-    }
+    };
     let _ = app
         .with_hub(move |hub| {
             if hub.sessions.get(&device).is_some_and(|s| s.id == id) {
                 if let Some(old) = hub.sessions.remove(&device) {
+                    hub.store.log().closed(id, reason);
                     hub.device_changed(&device, &old.owner)?;
                 }
                 hub.maintain(now_ms())?;
@@ -321,6 +331,37 @@ async fn agent_session(
             Ok(())
         })
         .await;
+}
+
+fn authorize_start(hub: &Hub, target: &str, pending: &first_pc::PendingStart) -> ApiResult<()> {
+    let session = hub.sessions.get(target).ok_or_else(auth::unauthorized)?;
+    pending
+        .phone
+        .authorize_action(&hub.store, target, pending.action)?;
+    let game = hub.store.shared() && pending.action.start_product().is_some();
+    let now = now_ms();
+    if (game || pending.action == Action::SoftwareStatus)
+        && !session.ready_to_query(&pending.id, now)
+    {
+        return Err(auth::unauthorized());
+    }
+    if game
+        && (pending.launcher_instance.is_none()
+            || session.game_target(now) != pending.launcher_instance)
+    {
+        return Err(auth::unauthorized());
+    }
+    if pending.action == Action::LauncherExit {
+        if let Some(current) = session.exit_target(now_ms())? {
+            if Some(current) != pending.launcher_instance {
+                return Err(auth::unauthorized());
+            }
+        }
+    }
+    if !hub.store.owns(&session.owner, target)? {
+        return Err(auth::unauthorized());
+    }
+    Ok(())
 }
 
 fn process(
@@ -444,6 +485,7 @@ fn process(
         }
     };
     session.last_seen = Instant::now();
+    hub.store.log().seen(session_id, now);
     hub.store.seen(device, now)?;
     hub.device_changed(device, &owner)?;
     Ok(response)
