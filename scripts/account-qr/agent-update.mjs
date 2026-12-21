@@ -15,15 +15,26 @@ import { reservationRelay } from './agent-reservation-recovery.mjs';
 export async function startRelay(port) {
     const reservations = reservationRelay(port);
     const server = createServer(reservations.handle);
+    const relay = attachAgentSockets(server, port);
+    const upstream = host + ':' + await listen(server);
+    relay.route = '\n\treverse_proxy /v1/agent ' + upstream + '\n\treverse_proxy ' + reservations.path + ' ' + upstream;
+    relay.reservations = reservations;
+    return relay;
+}
+
+export function attachAgentSockets(server, port, observe) {
     const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
     const frames = [], devices = [];
-    let drop, blocked = false, hold, held;
+    let drop, blocked = false, hold, held, offline;
     sockets.on('headers', headers => headers.push('Link-Protocol: 6'));
     server.on('upgrade', (request, socket, head) => {
         socket.on('error', () => socket.destroy());
-        if (blocked || request.url !== '/v1/agent') return socket.destroy();
+        const device = request.headers['link-device-id'];
+        if (blocked || (offline && offline === device) || request.url !== '/v1/agent') return socket.destroy();
         const headers = { 'x-forwarded-for': host };
-        for (const name of ['authorization', 'link-device-id', 'link-protocol']) headers[name] = request.headers[name];
+        for (const name of ['authorization', 'link-device-id', 'link-protocol', 'link-policy-notifications']) {
+            if (request.headers[name]) headers[name] = request.headers[name];
+        }
         const upstream = new WebSocket('ws://' + host + ':' + port + '/v1/agent', {
             headers, handshakeTimeout: 5000, perMessageDeflate: false,
         });
@@ -32,10 +43,12 @@ export async function startRelay(port) {
         socket.on('close', () => upstream.terminate());
         upstream.on('upgrade', response => assert.equal(response.headers['link-protocol'], '6'));
         upstream.on('open', () => sockets.handleUpgrade(request, socket, head, agent => {
-            devices.push(headers['link-device-id']);
+            devices.push(device);
+            agent.device = device;
             agent.on('error', () => upstream.terminate());
             function forward(to, data) {
                 const frame = JSON.parse(data);
+                observe?.(device, frame);
                 if (frame.command_id) frames.push(frame);
                 if (drop === frame.type) {
                     drop = undefined;
@@ -51,16 +64,21 @@ export async function startRelay(port) {
             upstream.on('message', data => forward(agent, data));
         }));
     });
-    const upstream = host + ':' + await listen(server);
     return {
-        route: '\n\treverse_proxy /v1/agent ' + upstream + '\n\treverse_proxy ' + reservations.path + ' ' + upstream,
-        devices, frames, reservations,
+        devices, frames,
         dropNext(type) { drop = type; },
         get blocked() { return blocked; },
         pauseConnections() { blocked = true; },
+        disconnect(device) {
+            const clients = [...sockets.clients].filter(agent => agent.device === device);
+            assert.equal(clients.length, 1);
+            offline = device;
+            clients[0].terminate();
+        },
         resume(delayAck = false) {
             if (delayAck) this.holdNext('result_ack');
             blocked = false;
+            offline = undefined;
         },
         holdNext(type) {
             assert.equal(hold, undefined);

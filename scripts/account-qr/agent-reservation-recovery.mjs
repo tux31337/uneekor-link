@@ -11,7 +11,7 @@ import { scratch, stop, waitFor } from '../processes.mjs';
 import { observe } from './agent-activity.mjs';
 import { checkAdmission } from './agent-reservation.mjs';
 
-function confirmationDeadline(device, ticket) {
+export function confirmationDeadline(device, ticket) {
     const db = new DatabaseSync(join(scratch, 'link.sqlite3'), { readOnly: true });
     try {
         const row = db.prepare('SELECT session,attempt,until_ms FROM agent_fences WHERE device=?').get(device);

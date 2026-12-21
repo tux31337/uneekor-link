@@ -563,14 +563,24 @@ try {
         const { checkSeoul } = await import('./account-qr/admin-seoul.mjs');
         await checkSeoul({ app, other, keyFile, endpoint: 'https://' + host + ':' + authServer.address().port + '/v2/accounts/info' });
     } else if (deployments) {
-        assert.ok(admin && process.argv.length === 4, 'Expected --deployments --admin or --admin-preview');
-        const { prepareDeployments, checkDeployments } = await import('./account-qr/deployments.mjs');
+        const confirmationExpiry = !admin?.preview && process.argv[4] === '--confirmation-expiry';
+        assert.ok(admin && process.argv.length === 4 + Number(confirmationExpiry),
+            'Expected --deployments --admin [--confirmation-expiry] or --admin-preview');
+        const { prepareDeployments, checkDeployments, deploymentRelay } = await import('./account-qr/deployments.mjs');
         await prepareDeployments(admin);
-        await localTLS();
-        await checkDeployments({ origin, app, admin, owner: createLinkClient(origin, () => app), restart: async () => {
-            await stop(server.child);
-            await startServer();
-        } });
+        let relay;
+        try {
+            await localTLS(admin.preview ? '' : async port => {
+                relay = await deploymentRelay(port);
+                return relay.route;
+            });
+            await checkDeployments({ origin, app, admin, relay, confirmationExpiry, owner: createLinkClient(origin, () => app),
+                restart: async whileOffline => {
+                    await stop(server.child);
+                    await whileOffline?.();
+                    await startServer();
+                } });
+        } finally { relay?.close(); }
     } else if (process.argv[2] === '--shared-agent' && process.argv[3] === '--update') {
         const focus = process.argv[4];
         assert.equal(process.argv.length, 4 + Number(['--activity', '--commands'].includes(focus)), 'Agent update tests are local only');

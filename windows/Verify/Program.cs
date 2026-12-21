@@ -120,6 +120,15 @@ _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, canc
     await Task.Delay(200, cancellation);
     Environment.Exit(7);
 }));
+if (args is ["--registered-launcher"])
+{
+    // Reopen the mock window on an enrolled PC without starting another QR flow.
+    Check(countActions && new Uri(Required("LINK_TEST_ORIGIN")).IsLoopback &&
+        Required("UNEEKOR_LINK_AGENT_CONFIG") == AgentPipe.Config, "isolated registered PC");
+    Console.WriteLine("launcher ready");
+    Check(await Console.In.ReadLineAsync().WaitAsync(token) == "exit", "normal launcher exit");
+    return;
+}
 async Task<LinkSettings> Wait(string state)
 {
     while (true)

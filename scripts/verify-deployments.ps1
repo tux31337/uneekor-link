@@ -1,9 +1,11 @@
-param([switch]$Preview, [switch]$SkipBuild, [switch]$Release)
+param([switch]$Preview, [switch]$SkipBuild, [switch]$Release, [switch]$ConfirmationExpiry)
 $ErrorActionPreference = 'Stop'
+if ($Preview -and $ConfirmationExpiry) { throw 'Choose either -Preview or -ConfirmationExpiry' }
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $oldArtifacts = $env:LINK_TEST_ARTIFACTS
 $oldUpdater = $env:LINK_TEST_UPDATER
 $oldServer = $env:LINK_TEST_DEPLOYMENT_SERVER
+$oldRelease = $env:LINK_TEST_RELEASE
 try {
     $out = 'target/qa-023-managed'
     if (-not $SkipBuild) {
@@ -24,16 +26,20 @@ try {
     }
     $env:LINK_TEST_ARTIFACTS = (Resolve-Path -LiteralPath $out).Path
     $env:LINK_TEST_UPDATER = (Resolve-Path -LiteralPath "$out/bin/LinkUpdater/debug/LinkUpdater.exe").Path
+    $env:LINK_TEST_RELEASE = if ($Release) { '1' } else { $null }
     if ($Release) {
         $env:LINK_TEST_DEPLOYMENT_SERVER = (Resolve-Path -LiteralPath 'target/release/link-server.exe').Path
         $env:LINK_TEST_UPDATER = (Resolve-Path -LiteralPath 'target/release-023-deployments/windows/LinkUpdater.exe').Path
     } else { $env:LINK_TEST_DEPLOYMENT_SERVER = $null }
     $mode = if ($Preview) { '--admin-preview' } else { '--admin' }
-    node scripts/smoke-account.mjs --deployments $mode
+    $options = @('--deployments', $mode)
+    if ($ConfirmationExpiry) { $options += '--confirmation-expiry' }
+    node scripts/smoke-account.mjs @options
     if ($LASTEXITCODE -ne 0) { throw 'Deployment integration failed' }
 } finally {
     $env:LINK_TEST_ARTIFACTS = $oldArtifacts
     $env:LINK_TEST_UPDATER = $oldUpdater
     $env:LINK_TEST_DEPLOYMENT_SERVER = $oldServer
+    $env:LINK_TEST_RELEASE = $oldRelease
     Pop-Location
 }
