@@ -735,6 +735,9 @@ pub struct SoftwareRequest {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromServer {
+    PolicyChanged {
+        revision: i64,
+    },
     HeartbeatAck,
     Offer {
         command_id: String,

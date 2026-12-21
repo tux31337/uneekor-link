@@ -90,6 +90,7 @@ fn idle_timeout_removes_one_session_and_records_one_reason() -> anyhow::Result<(
         pending_start: None,
         software: Default::default(),
         outbound: mpsc::channel(1).0,
+        policy_changes: None,
         _cancel: tokio::sync::oneshot::channel().0,
     };
     log.connected(id, DEV_DEVICE, session.version);

@@ -107,9 +107,10 @@ export async function pcRequest(origin, authorization, path = '', body, status =
     if (status !== 204) return res.json();
 }
 
-export function agentSocket(origin, credential, device, version) {
+export function agentSocket(origin, credential, device, version, notifications = false) {
     return new WebSocket(origin.replace('https:', 'wss:') + '/v1/agent', {
         headers: { Authorization: 'Bearer ' + credential, ...(device && { 'Link-Device-Id': device }),
+            ...(notifications && { 'Link-Policy-Notifications': '1' }),
             ...(version >= 6 && { 'Link-Protocol': String(version) }) },
         handshakeTimeout: 5000,
     });

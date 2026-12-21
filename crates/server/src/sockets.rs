@@ -110,6 +110,12 @@ async fn app_session(app: App, mut socket: WebSocket, version: u8) {
     }
 }
 
+fn policy_notifications(headers: &HeaderMap) -> bool {
+    headers
+        .get(link_protocol::updates::NOTIFICATIONS_HEADER)
+        .is_some_and(|v| v == "1")
+}
+
 pub(super) async fn agent(
     State(app): State<App>,
     headers: HeaderMap,
@@ -154,6 +160,7 @@ pub(super) async fn agent(
         }
     };
     let extended = app.auth.shared_pc() && !app.window_controls_only;
+    let notify = app.deployments_enabled && app.auth.shared_pc() && policy_notifications(&headers);
     // Existing Agents look for an exact "5" and would silently drop back to v4.
     // The extra capability header keeps v6 support on a pre-v7 server.
     let wants_games = app_version(&headers) == GAME_START_VERSION
@@ -169,7 +176,9 @@ pub(super) async fn agent(
     let mut response = ws
         .max_frame_size(4096)
         .max_message_size(4096)
-        .on_upgrade(move |socket| agent_session(app, socket, registration, launcher, negotiated));
+        .on_upgrade(move |socket| {
+            agent_session(app, socket, registration, launcher, negotiated, notify)
+        });
     if extended {
         response
             .headers_mut()
@@ -184,6 +193,7 @@ async fn agent_session(
     registration: Option<([u8; 32], String)>,
     launcher: Option<(auth::Login, String)>,
     negotiated: u8,
+    notify: bool,
 ) {
     let Some(FromAgent::Hello { version, mode }) = first(&mut socket).await else {
         return;
@@ -209,6 +219,8 @@ async fn agent_session(
     }
     let id = Uuid::new_v4();
     let (outbound, mut inbox) = mpsc::channel(8);
+    // A burst of committed revisions must not consume the command offer slots.
+    let (changes, mut revisions) = mpsc::unbounded_channel();
     let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
     let login = launcher.as_ref().map(|(login, _)| login.clone());
     let connected = app
@@ -235,6 +247,12 @@ async fn agent_session(
             hub.shared.invalidate_reset(&device);
             hub.shared.transitions.connected(&device);
             hub.store.log().connected(id, &device, version);
+            // Register under the same Hub lock as the read so a commit cannot fall between them.
+            let policy_changes = notify.then(|| {
+                let mut notifications = deployments::Notifications::new(changes);
+                notifications.catch_up(&hub.store, &device);
+                notifications
+            });
             hub.sessions.insert(
                 device.clone(),
                 Session {
@@ -246,6 +264,7 @@ async fn agent_session(
                     _cancel: cancel,
                     id,
                     outbound,
+                    policy_changes,
                     last_seen: Instant::now(),
                     launcher: login,
                     pending_start: None,
@@ -270,6 +289,11 @@ async fn agent_session(
                 }
                 None => break "cancelled",
             },
+            Some(revision) = revisions.recv(), if notify => {
+                if send(&mut socket, &FromServer::PolicyChanged { revision }).await.is_err() {
+                    break "send_failed";
+                }
+            }
             frame = socket.recv() => {
                 let data = match frame {
                     Some(Ok(Message::Text(data))) => data,
@@ -385,7 +409,12 @@ fn process(
         FromAgent::Hello { .. } => {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, "duplicate_hello"))
         }
-        FromAgent::Heartbeat => Some(FromServer::HeartbeatAck),
+        FromAgent::Heartbeat => {
+            if let Some(notifications) = &mut session.policy_changes {
+                notifications.catch_up(&hub.store, device);
+            }
+            Some(FromServer::HeartbeatAck)
+        }
         FromAgent::MonitorStatus(status) => {
             if !matches!(
                 session.version,
@@ -505,6 +534,20 @@ mod tests {
     use link_protocol::{AgentResult, MonitorState, LAUNCHER_CONTROLS_VERSION};
 
     #[test]
+    fn policy_notifications_need_explicit_support_and_only_carry_a_revision() {
+        let mut headers = HeaderMap::new();
+        assert!(!policy_notifications(&headers));
+        headers.insert("link-policy-notifications", "2".parse().unwrap());
+        assert!(!policy_notifications(&headers));
+        headers.insert("link-policy-notifications", "1".parse().unwrap());
+        assert!(policy_notifications(&headers));
+        assert_eq!(
+            serde_json::to_value(FromServer::PolicyChanged { revision: 42 }).unwrap(),
+            serde_json::json!({"type":"policy_changed","revision":42})
+        );
+    }
+
+    #[test]
     fn monitor_frames_only_carry_the_state_and_observation_time() {
         assert!(supported_actions(MONITOR_VERSION, AgentMode::Simulator).is_none());
         assert_eq!(
@@ -534,12 +577,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn monitor_is_scoped_to_the_live_session_and_expires_without_a_command() {
-        let (tx, mut updates) = watch::channel(());
-        let (other_tx, other) = watch::channel(());
-        let id = Uuid::new_v4();
-        let session = Session {
+    fn test_session(id: Uuid) -> Session {
+        Session {
             id,
             owner: store::DEV_OWNER.into(),
             version: MONITOR_VERSION,
@@ -551,8 +590,98 @@ mod tests {
             pending_start: None,
             software: Default::default(),
             outbound: mpsc::channel(1).0,
+            policy_changes: None,
             _cancel: tokio::sync::oneshot::channel().0,
+        }
+    }
+
+    #[test]
+    fn heartbeat_recovers_a_missed_commit_once_without_acknowledging_it() -> anyhow::Result<()> {
+        use link_protocol::updates::Report;
+        use store::deployments::Change;
+
+        let mut store = store::Store::open_shared(Connection::open_in_memory()?)?;
+        store.enable_deployments()?;
+        let hash = pairing::digest("pc");
+        assert!(store.claim_pc(
+            &hash,
+            "pc",
+            "pc",
+            store::DEV_OWNER,
+            store::Phone::test(&hash),
+            true
+        )?);
+        let device = store.identify(&hash)?.unwrap().0;
+        let mut report = Report {
+            device_id: device.clone(),
+            channel: "DEV".into(),
+            counter: 1,
+            revision: 0,
+            running: Some("A".into()),
+            state: "ready".into(),
         };
+        assert!(store.report(&report)?);
+        let id = Uuid::new_v4();
+        let mut session = test_session(id);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        session.policy_changes = Some(deployments::Notifications::new(tx));
+        let mut hub = Hub {
+            store,
+            sessions: HashMap::from([(device.clone(), session)]),
+            updates: Default::default(),
+            pairings: Default::default(),
+            registrations: Default::default(),
+            shared: Default::default(),
+        };
+        // Commit directly to simulate missing the live notification on an open socket.
+        let mut change = Change {
+            request_id: Uuid::new_v4(),
+            channel: "DEV".into(),
+            action: "deploy".into(),
+            release: Some("B".into()),
+            revision: 0,
+            devices: vec![device.clone()],
+            reason: "test".into(),
+            required: false,
+        };
+        change.revision = hub.store.change_deployment("dev", &change).unwrap().0;
+        change.request_id = Uuid::new_v4();
+        change.action = "stop".into();
+        change.release = None;
+        let latest = hub.store.change_deployment("ops", &change).unwrap().0;
+        report.counter += 1;
+        assert!(hub.store.refresh_report(&report)?);
+        assert!(process(&mut hub, &device, Uuid::new_v4(), FromAgent::Heartbeat).is_err());
+        assert!(rx.is_empty());
+        for _ in 0..2 {
+            assert!(matches!(
+                process(&mut hub, &device, id, FromAgent::Heartbeat).unwrap(),
+                Some(FromServer::HeartbeatAck)
+            ));
+        }
+        assert_eq!(rx.try_recv(), Ok(latest));
+        assert!(rx.is_empty());
+
+        // A new socket can recover a lost notice until the PC reports the revision.
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        deployments::Notifications::new(tx).catch_up(&hub.store, &device);
+        assert_eq!(rx.try_recv(), Ok(latest));
+        report.counter += 1;
+        report.revision = latest;
+        report.state = "stopped".into();
+        assert!(hub.store.report(&report)?);
+        let (tx, rx) = mpsc::unbounded_channel();
+        deployments::Notifications::new(tx).catch_up(&hub.store, &device);
+        assert!(rx.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn monitor_is_scoped_to_the_live_session_and_expires_without_a_command() {
+        let (tx, mut updates) = watch::channel(());
+        let (other_tx, other) = watch::channel(());
+        let id = Uuid::new_v4();
+        let session = test_session(id);
         let mut hub = Hub {
             store: store::Store::open(
                 Connection::open_in_memory().unwrap(),

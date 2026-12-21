@@ -18,13 +18,29 @@ pub struct Change {
     pub revision: i64,
     pub devices: Vec<String>,
     pub reason: String,
+    #[serde(default)]
+    pub required: bool,
 }
 
 use link_protocol::updates::Report;
 
+#[derive(Default)]
 pub struct Policy {
     pub revision: i64,
     pub release: Option<String>,
+    pub action: Option<String>,
+    pub required: bool,
+}
+
+impl Policy {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            revision: row.get(0)?,
+            release: row.get(1)?,
+            action: row.get(2)?,
+            required: row.get::<_, Option<bool>>(3)?.unwrap_or_default(),
+        })
+    }
 }
 
 impl Store {
@@ -38,6 +54,7 @@ impl Store {
               revision INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL UNIQUE,
               actor TEXT NOT NULL, channel TEXT NOT NULL, release TEXT, at_ms INTEGER NOT NULL,
               change_json TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS agent_changes_by_channel ON agent_changes(channel,revision);
              CREATE TABLE IF NOT EXISTS agent_success (channel TEXT, release TEXT, PRIMARY KEY(channel,release));
              CREATE TABLE IF NOT EXISTS agent_packages (
               release TEXT PRIMARY KEY COLLATE NOCASE, metadata TEXT NOT NULL,
@@ -104,9 +121,12 @@ impl Store {
         )",[],|r|r.get(0))?)
     }
 
-    pub fn latest(&self, channel: &str) -> Result<(i64, Option<String>)> {
-        Ok(self.0.query_row("SELECT revision,release FROM agent_changes WHERE channel=?1 ORDER BY revision DESC LIMIT 1",
-                [channel],|r| Ok((r.get(0)?,r.get(1)?))).optional()?.unwrap_or_default())
+    pub fn latest(&self, channel: &str) -> Result<Policy> {
+        Ok(self.0.query_row(
+            "SELECT revision,release,json_extract(change_json,'$.action'),json_extract(change_json,'$.required')
+             FROM agent_changes WHERE channel=?1 ORDER BY revision DESC LIMIT 1",
+            [channel], Policy::from_row,
+        ).optional()?.unwrap_or_default())
     }
 
     pub fn pin_build(&self, id: &str, hash: &str) -> Result<()> {
@@ -135,39 +155,63 @@ impl Store {
             params![r.device_id,r.channel,r.counter,r.revision,r.running,r.state,now_ms()])? == 1)
     }
 
+    // Liveness may refresh a completed report, never enroll a PC, acknowledge
+    // a later deployment or change the build that was actually confirmed.
+    pub fn refresh_report(&self, r: &Report) -> Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE agent_reports SET counter=?3, at_ms=?7
+             WHERE device=?1 AND channel=?2 AND counter<?3 AND revision=?4
+             AND running=?5 AND state=?6 AND state IN ('ready','verified','stopped')",
+            params![
+                r.device_id,
+                r.channel,
+                r.counter,
+                r.revision,
+                r.running,
+                r.state,
+                now_ms()
+            ],
+        )? == 1)
+    }
+
     pub fn policy(&self, device: &str) -> Result<Policy> {
+        Ok(self
+            .assigned_policy(device, None)?
+            .map(|(_, policy)| policy)
+            .unwrap_or_default())
+    }
+
+    // Select the channel head before checking membership or notification eligibility.
+    // An ordinary QA deployment can supersede a missed required deployment.
+    pub fn assigned_policy(
+        &self,
+        device: &str,
+        notified: Option<i64>,
+    ) -> Result<Option<(String, Policy)>> {
         Ok(self
             .0
             .query_row(
-                "SELECT revision,release FROM agent_changes
-             WHERE revision=(SELECT max(revision) FROM agent_changes WHERE channel=
-                 (SELECT channel FROM agent_reports WHERE device=?1))
-             AND EXISTS (SELECT 1 FROM json_each(change_json,'$.devices') WHERE value=?1)",
-                [device],
-                |row| {
-                    Ok(Policy {
-                        revision: row.get(0)?,
-                        release: row.get(1)?,
-                    })
-                },
+                "SELECT c.revision,c.release,json_extract(c.change_json,'$.action'),
+                        json_extract(c.change_json,'$.required'),r.channel
+                 FROM agent_reports r JOIN agent_changes c ON c.revision=(
+                     SELECT max(revision) FROM agent_changes WHERE channel=r.channel)
+                 WHERE r.device=?1 AND (?2 IS NULL OR (c.revision>r.revision AND c.revision>?2))
+                 AND EXISTS (SELECT 1 FROM json_each(c.change_json,'$.devices') WHERE value=?1)",
+                params![device, notified],
+                |row| Ok((row.get(4)?, Policy::from_row(row)?)),
             )
-            .optional()?
-            .unwrap_or(Policy {
-                revision: 0,
-                release: None,
-            }))
+            .optional()?)
     }
 
-    pub fn change_deployment(&mut self, actor: &str, c: &Change) -> ApiResult<i64> {
+    pub fn change_deployment(&mut self, actor: &str, c: &Change) -> ApiResult<(i64, bool)> {
         self.commit_change(actor, c)
             .map_err(ApiError::from)?
             .ok_or_else(conflict)
     }
 
-    fn commit_change(&mut self, actor: &str, c: &Change) -> Result<Option<i64>> {
+    fn commit_change(&mut self, actor: &str, c: &Change) -> Result<Option<(i64, bool)>> {
         let tx = self.0.transaction()?;
         let request = c.request_id.to_string();
-        let body = serde_json::to_string(c)?;
         if let Some((id, user, prior)) = tx
             .query_row(
                 "SELECT revision,actor,change_json FROM agent_changes WHERE request_id=?1",
@@ -176,7 +220,12 @@ impl Store {
             )
             .optional()?
         {
-            return Ok((actor == user && body == prior).then_some(id));
+            // Older changes omitted required. Compare the decoded request so that
+            // an explicit false can replay it, but a required deployment cannot.
+            return Ok(
+                (actor == user && serde_json::from_str::<Change>(&prior)? == *c)
+                    .then_some((id, false)),
+            );
         }
         let revision: i64 = tx.query_row(
             "SELECT coalesce(max(revision),0) FROM agent_changes WHERE channel=?1",
@@ -227,6 +276,7 @@ impl Store {
                 }
             }
         }
+        let body = serde_json::to_string(c)?;
         tx.execute(
             "INSERT INTO agent_changes(request_id,actor,channel,release,at_ms,change_json)
              VALUES(?1,?2,?3,?4,?5,?6)",
@@ -234,7 +284,7 @@ impl Store {
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(Some(id))
+        Ok(Some((id, true)))
     }
 
     pub fn confirm_build(&self, channel: &str, release: &str) -> Result<()> {
@@ -243,6 +293,22 @@ impl Store {
             [channel, release],
         )?;
         Ok(())
+    }
+
+    fn deployment_history(&self) -> Result<Vec<Value>> {
+        let mut history = Vec::new();
+        let mut query = self.0.prepare(
+            "SELECT revision,actor,at_ms,change_json FROM agent_changes ORDER BY revision DESC LIMIT 50",
+        )?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let change: Change = serde_json::from_str(&row.get::<_, String>(3)?)?;
+            history.push(
+                json!({"revision":row.get::<_,i64>(0)?,"actor":row.get::<_,String>(1)?,
+                "at_ms":row.get::<_,i64>(2)?,"change":change}),
+            );
+        }
+        Ok(history)
     }
 
     pub fn deployment_view(&self, hub: &Hub, log: &Log) -> Result<Value> {
@@ -258,33 +324,30 @@ impl Store {
                 "online":hub.online(&device),"channel":row.get::<_,Option<String>>(2)?,
                 "revision":row.get::<_,Option<i64>>(4)?,"running":row.get::<_,Option<String>>(5)?,
                 "state":row.get::<_,Option<String>>(6)?,"at_ms":row.get::<_,Option<i64>>(7)?,
-                "target":policy.release,"target_revision":policy.revision}),
+                "target":policy.release,"target_revision":policy.revision,
+                "target_action":policy.action,"required":policy.required}),
             );
         }
-        let mut history = Vec::new();
-        let mut query=self.0.prepare("SELECT revision,actor,at_ms,change_json FROM agent_changes ORDER BY revision DESC LIMIT 50")?;
-        let mut rows = query.query([])?;
-        while let Some(row) = rows.next()? {
-            let change: Change = serde_json::from_str(&row.get::<_, String>(3)?)?;
-            history.push(
-                json!({"revision":row.get::<_,i64>(0)?,"actor":row.get::<_,String>(1)?,
-                "at_ms":row.get::<_,i64>(2)?,"change":change}),
-            );
-        }
+        let history = self.deployment_history()?;
         let mut channels = Vec::new();
         for channel in ["DEV", "QA"] {
-            let (revision, release) = self.latest(channel)?;
+            let policy = self.latest(channel)?;
             let confirmed = self
                 .0
                 .prepare("SELECT release FROM agent_success WHERE channel=?1 ORDER BY release")?
                 .query_map([channel], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            channels.push(json!({"channel":channel,"revision":revision,"release":release,"confirmed":confirmed}));
+            channels.push(
+                json!({"channel":channel,"revision":policy.revision,"release":policy.release,
+                "action":policy.action,"required":policy.required,"confirmed":confirmed}),
+            );
         }
         let mut downloads = Vec::new();
         for channel in ["download-user", "download-dev"] {
-            let (revision, release) = self.latest(channel)?;
-            downloads.push(json!({"channel":channel,"revision":revision,"release":release}));
+            let policy = self.latest(channel)?;
+            downloads.push(
+                json!({"channel":channel,"revision":policy.revision,"release":policy.release}),
+            );
         }
         let mut stmt = self
             .0
@@ -327,7 +390,85 @@ mod tests {
             revision: 0,
             devices: vec![pc.into()],
             reason: "test".into(),
+            required: false,
         }
+    }
+
+    #[test]
+    fn legacy_changes_are_ordinary_and_retries_cannot_change_the_requirement() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        db.enable_deployments()?;
+        enrollment(&db, "alpha", "DEV")?;
+        let old = r#"{"request_id":"3ef82e64-61ec-45ce-adb0-313af7540fd5","channel":"DEV","action":"deploy","release":"B","revision":0,"devices":["alpha"],"reason":"old"}"#;
+        let mut change: Change = serde_json::from_str(old)?;
+        db.0.execute(
+            "INSERT INTO agent_changes(request_id,actor,channel,release,at_ms,change_json)
+             VALUES(?1,'dev','DEV','B',0,?2)",
+            params![change.request_id.to_string(), old],
+        )?;
+        assert!(!change.required);
+        assert!(!db.policy("alpha")?.required);
+        assert_eq!(db.commit_change("dev", &change)?, Some((1, false)));
+        change.required = true;
+        assert_eq!(db.commit_change("dev", &change)?, None);
+        assert_eq!(db.policy("alpha")?.revision, 1);
+
+        change.request_id = Uuid::new_v4();
+        change.revision = 1;
+        assert_eq!(db.commit_change("dev", &change)?, Some((2, true)));
+        assert_eq!(db.commit_change("dev", &change)?, Some((2, false)));
+        change.required = false;
+        assert_eq!(db.commit_change("dev", &change)?, None);
+        assert!(db.policy("alpha")?.required);
+        enrollment(&db, "late", "DEV")?;
+        assert!(!db.policy("late")?.required);
+
+        let history = db.deployment_history()?;
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0]["change"]["required"], true);
+        assert_eq!(history[1]["change"]["required"], false);
+        assert!(db.latest("DEV")?.required);
+        assert!(!db.latest("QA")?.required);
+        Ok(())
+    }
+
+    #[test]
+    fn status_only_refresh_keeps_the_last_acknowledged_policy() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        db.enable_deployments()?;
+        let mut report = enrollment(&db, "alpha", "DEV")?;
+        let (next, _) = db.commit_change("dev", &deploy("DEV", "alpha"))?.unwrap();
+        db.0.execute("UPDATE agent_reports SET at_ms=0", [])?;
+        report.counter += 1;
+        assert!(db.refresh_report(&report)?);
+        assert!(!db.refresh_report(&report)?);
+        report.counter += 1;
+        report.revision = next;
+        assert!(!db.refresh_report(&report)?);
+        report.revision = 0;
+        report.channel = "QA".into();
+        assert!(!db.refresh_report(&report)?);
+        report.channel = "DEV".into();
+        report.running = Some("B".into());
+        assert!(!db.refresh_report(&report)?);
+        report.running = Some("A".into());
+        report.state = "verified".into();
+        assert!(!db.refresh_report(&report)?);
+        assert!(db.0.query_row(
+            "SELECT counter=2 AND revision=0 AND at_ms>0 AND running='A' AND state='ready'
+             FROM agent_reports WHERE device='alpha'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?);
+        assert_eq!(db.policy("alpha")?.revision, next);
+        report.state = "busy".into();
+        assert!(db.report(&report)?);
+        report.counter += 1;
+        assert!(!db.refresh_report(&report)?);
+        report.device_id = "unregistered".into();
+        report.state = "ready".into();
+        assert!(!db.refresh_report(&report)?);
+        Ok(())
     }
 
     #[test]
@@ -339,10 +480,10 @@ mod tests {
         let qa = deploy("QA", "beta");
         let dev = deploy("DEV", "alpha");
         assert_eq!(db.commit_change("qa", &qa)?, None);
-        let first = db.commit_change("dev", &dev)?.unwrap();
+        let (first, _) = db.commit_change("dev", &dev)?.unwrap();
         assert_eq!(db.policy("alpha")?.release.as_deref(), Some("B"));
         assert_eq!(db.policy("beta")?.revision, 0);
-        assert_eq!(db.commit_change("dev", &dev)?, Some(first));
+        assert_eq!(db.commit_change("dev", &dev)?, Some((first, false)));
         assert_eq!(db.commit_change("other", &dev)?, None);
         assert_eq!(db.commit_change("qa", &qa)?, None);
         db.confirm_build("DEV", "B")?;

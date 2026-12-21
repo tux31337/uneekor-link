@@ -8,15 +8,6 @@ use futures_util::{stream, StreamExt};
 use std::io::{Read, Seek};
 use tokio::io::AsyncWriteExt;
 
-#[derive(Deserialize, Serialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Package {
-    pub build: Build,
-    pub audience: String,
-    notes: String,
-    signature: String,
-}
-
 fn invalid() -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "invalid_package")
 }
@@ -252,11 +243,11 @@ pub(super) fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
 
 async fn published(app: App, dev: bool) -> ApiResult<Option<Package>> {
     app.with_hub(move |hub| {
-        let (_, release) = hub
+        let policy = hub
             .store
             .latest(if dev { "download-dev" } else { "download-user" })?;
         Ok(hub.store.packages()?.into_iter().find(|p| {
-            Some(&p.build.id) == release.as_ref()
+            Some(&p.build.id) == policy.release.as_ref()
                 && p.build.expires > now_ms()
                 && p.audience == if dev { "dev" } else { "user" }
         }))

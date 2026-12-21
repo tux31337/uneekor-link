@@ -85,6 +85,12 @@
     <h2 id="release-caption"></h2>
     <p id="release-scope"></p><p id="release-pcs"></p>
     <label>대상 버전<select id="release-id" required></select></label>
+    <label>배포 구분
+      <select id="release-kind">
+        <option value="normal">일반 배포</option>
+        <option value="required">필수 배포</option>
+      </select>
+    </label>
     <label>변경 사유<input id="release-reason" required maxlength="120" autocomplete="off" placeholder="개인정보나 인증 정보는 입력하지 마세요"></label>
     <p id="release-feedback" role="alert"></p>
     <div class="actions"><button type="button" id="release-cancel">닫기</button><button class="primary" id="release-apply">확정</button></div>

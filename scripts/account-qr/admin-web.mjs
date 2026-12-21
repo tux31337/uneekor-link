@@ -514,6 +514,7 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
             await owner.locator('#release-upload').waitFor();
             await owner.getByText('개발용 설치 파일').waitFor();
             await owner.getByRole('button',{name:'게시',exact:true}).last().click();
+            assert.ok(await owner.locator('#release-kind').isHidden());
             await owner.fill('#release-reason','browser publish');
             await owner.click('#release-apply');
             await owner.getByText('browser publish',{exact:true}).waitFor();
@@ -626,6 +627,7 @@ async function checkInstaller({call,web,appOrigin,privateKey,session}) {
     await upload(makePackage(privateKey,expires,'0.23.1-user',Buffer.from('general'),'user','User fixture'),200);
     const publish = {request_id:randomUUID(),channel:'download-dev',action:'publish',release:'0.23.0-dev',
         revision:0,devices:[],reason:'test publication'};
+    await admin({...publish,required:true},400);
     await admin({...publish,channel:'download-user'},409);
     const {revision} = await admin(publish);
     assert.equal((await admin(publish)).revision,revision);
@@ -647,15 +649,29 @@ async function checkInstaller({call,web,appOrigin,privateKey,session}) {
 async function checkWebDeployments(admin, staff, origin, first, devId, second, qaId) {
     const route = '/deployments';
     const dev = '0.23.0-dev', qa = '0.23.1-qa', user = '0.23.1-user';
-    const connect = async (pc, id) => {
-        const socket = agentSocket(origin,pc.agent_token,id,4);
+    const connect = async (pc, id, notifications, pending) => {
+        const socket = agentSocket(origin,pc.agent_token,id,4,notifications);
         await once(socket,'open');
+        const received = [];
+        const record = data => received.push(JSON.parse(data));
+        socket.on('message', record);
         socket.send(JSON.stringify({type:'hello',version:4,mode:'launcher'}));
-        socket.send(JSON.stringify({type:'heartbeat'}));
-        await once(socket,'message');
+        for (let i = 0; i < 2; i++) socket.send(JSON.stringify({type:'heartbeat'}));
+        await waitFor(() => received.filter(f => f.type === 'heartbeat_ack').length === 2, 'Agent heartbeats');
+        socket.off('message', record);
+        assert.deepEqual(received, [
+            ...(pending ? [{type:'policy_changed',revision:pending}] : []),
+            {type:'heartbeat_ack'}, {type:'heartbeat_ack'},
+        ]);
         return socket;
     };
-    const sockets = [await connect(first,devId),await connect(second,qaId)];
+    const sockets = [await connect(first,devId,true),await connect(second,qaId,false)];
+    const frames = [[],[]];
+    sockets.forEach((socket,i) => socket.on('message', data => frames[i].push(JSON.parse(data))));
+    const transition = (revision,operation,ticket=null,status=200) =>
+        pcRequest(origin,'Bearer ' + first.agent_token,'/transition',{
+            revision,release:qa,request:{device_id:devId,operation,ticket},
+        },status);
     const action = (channel,revision,release,action='deploy') => ({
         channel,revision,release,action,reason:'web release check',request_id:randomUUID(),
         devices:channel==='DEV'?[devId]:channel==='QA'?[qaId]:[],
@@ -668,16 +684,45 @@ async function checkWebDeployments(admin, staff, origin, first, devId, second, q
         await report('DEV',1,0,dev,'ready');
         await report('QA',1,0,qa,'ready');
         await admin(route,409,action('QA',0,qa));
-        const firstDeploy = await staff(route,200,action('DEV',0,qa));
-        await report('DEV',2,firstDeploy.revision,qa,'verified');
+        const required = {...action('DEV',0,qa),required:true};
+        const firstDeploy = await staff(route,200,required);
+        assert.equal(firstDeploy.required,true);
+        assert.deepEqual(await staff(route,200,required),firstDeploy);
+        await staff(route,409,{...required,required:false});
+        assert.equal((await first.pc('/updates')).required,true);
+        assert.equal((await report('DEV',2,firstDeploy.revision,qa,'verified')).required,true);
         const promoted = await admin(route,200,action('QA',0,qa));
-        await report('QA',2,promoted.revision,qa,'verified');
+        assert.equal(promoted.required,false);
+        assert.equal((await report('QA',2,promoted.revision,qa,'verified')).required,false);
+        await staff(route,400,{...action('DEV',firstDeploy.revision,null,'stop'),required:true});
+        const {ticket} = await transition(firstDeploy.revision,'reserve');
+        await transition(firstDeploy.revision,'check',ticket);
         const stop = await staff(route,200,action('DEV',firstDeploy.revision,null,'stop'));
+        assert.equal((await transition(firstDeploy.revision,'check',ticket,409)).error,'transition_changed');
+        await transition(firstDeploy.revision,'release',ticket);
+        const stopped = await first.pc('/updates');
+        assert.equal(stopped.target,null);
+        assert.equal(stopped.required,false);
+        await admin(route,400,{...action('DEV',stop.revision,dev,'rollback'),required:true});
+        await admin(route,409,action('DEV',stop.revision,user,'rollback'));
         const revert = await admin(route,200,action('DEV',stop.revision,dev,'rollback'));
+        await pcRequest(origin, undefined, '/updates', undefined, 401);
+        const preview = await first.pc('/updates');
+        assert.equal(preview.revision, revert.revision);
+        assert.equal(preview.required,false);
+        assert.deepEqual(preview.package.build, preview.target);
+        assert.equal(preview.package.notes, 'Fix <img> & restore');
+        assert.equal(preview.package.audience, 'dev');
+        assert.equal((await second.pc('/updates')).package.notes, 'QA only');
+        assert.equal((await admin(route)).devices.find(d=>d.channel==='DEV').revision, firstDeploy.revision);
+        console.log('PASS: authenticated preview returns only the assigned package notes and never acknowledges it');
         assert.equal((await report('DEV',3,revert.revision,qa,'launcher')).target.id,dev);
         const snapshot = await admin(route);
         assert.equal(snapshot.devices.find(d=>d.channel==='DEV').state,'launcher');
         assert.equal(snapshot.history[0].change.action,'rollback');
+        assert.equal(snapshot.history.find(h=>h.revision===firstDeploy.revision).change.required,true);
+        assert.equal(snapshot.channels.find(c=>c.channel==='DEV').action,'rollback');
+        console.log('PASS: required DEV policy on GET and POST, ordinary QA promotion, stop and rollback clear it');
         assert.notEqual(snapshot.history[0].actor,snapshot.history[1].actor);
         const publish = action('download-user',0,user,'publish');
         await admin(route,409,publish);
@@ -686,7 +731,46 @@ async function checkWebDeployments(admin, staff, origin, first, devId, second, q
         await admin(route,200,publish);
         assert.equal(await (await fetch(origin+'/download/latest.exe')).text(),'general');
         await admin(route,409,action('QA',promoted.revision,qa));
-        await staff(route,200,action('QA',promoted.revision,user));
+        const next = await staff(route,200,action('QA',promoted.revision,user));
+        const refresh = (pc, changes, status) => pcRequest(origin, 'Bearer ' + pc.agent_token,
+            '/updates?status_only=true', {
+                device_id:qaId, channel:'QA', counter:3, revision:promoted.revision,
+                running:qa, state:'verified', ...changes,
+            }, status);
+        await refresh(first, {}, 401);
+        await refresh(second, {revision:next.revision, running:user}, 409);
+        await refresh(second, {}, 204);
+        await refresh(second, {}, 409);
+        const waiting = (await admin(route)).devices.find(d => d.device_id === qaId);
+        assert.equal(waiting.revision, promoted.revision);
+        assert.equal(waiting.running, qa);
+        assert.equal(waiting.target_revision, next.revision);
+        assert.equal(waiting.target, user);
+        const urgent = await staff(route,200,{...action('QA',next.revision,user),required:true});
+        for (const socket of sockets) socket.send(JSON.stringify({type:'heartbeat'}));
+        await waitFor(() => frames.every(list => list.at(-1)?.type === 'heartbeat_ack'), 'both Agents still connected');
+        assert.deepEqual(frames[0], [
+            ...[firstDeploy,stop,revert,pilot].map(({revision}) => ({type:'policy_changed',revision})),
+            {type:'heartbeat_ack'},
+        ]);
+        assert.deepEqual(frames[1], [{type:'heartbeat_ack'}]);
+        console.log('PASS: one revision per DEV change, no replay, rejection, publication or legacy Agent notice');
+        const disconnectQA = async () => {
+            sockets[1].close();
+            await waitFor(async () => (await admin(route)).devices.some(d => d.device_id === qaId && !d.online),
+                'QA offline');
+        };
+        await disconnectQA();
+        await refresh(second, {counter:4}, 204);
+        sockets[1] = await connect(second,qaId,true,urgent.revision);
+        assert.equal((await admin(route)).devices.find(d => d.device_id === qaId).revision, promoted.revision);
+        await disconnectQA();
+        // No policy report yet. A newer ordinary QA assignment replaces the missed required one.
+        const ordinary = await staff(route,200,action('QA',urgent.revision,user));
+        sockets[1] = await connect(second,qaId,true);
+        assert.equal((await second.pc('/updates')).revision, ordinary.revision);
+        console.log('PASS: one missed QA requirement after status refresh, ordinary replacement waits for schedule');
+        console.log('PASS: status-only 204 without acknowledging a newer policy, wrong PC and stale reports rejected');
         console.log('PASS: Seoul web roles, DEV confirmation, QA promotion, stop, rollback and general download');
     } finally {
         for (const socket of sockets) socket.close();

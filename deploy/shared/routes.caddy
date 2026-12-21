@@ -14,7 +14,7 @@
             }
             @agentGet {
                 method GET HEAD
-                path_regexp ^/(download/(dev/)?(latest\.exe)?|v1/pc/updates/[A-Za-z0-9][A-Za-z0-9_.-]{0,47})$
+                path_regexp ^/(download/(dev/)?(latest\.exe)?|v1/pc/updates(/[A-Za-z0-9][A-Za-z0-9_.-]{0,47})?)$
             }
             handle @agentGet {
                 reverse_proxy 127.0.0.1:8789

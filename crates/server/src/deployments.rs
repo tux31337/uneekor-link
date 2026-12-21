@@ -1,9 +1,9 @@
 //! Opt-in internal release catalog. Operators can select an approved build, never a URL or command.
 use super::*;
 mod installers;
-use axum::{http::header, Extension};
-pub(crate) use installers::Package;
-use link_protocol::updates::{Build, Policy, Report};
+use axum::{extract::Query, http::header, Extension};
+pub(crate) use link_protocol::updates::Package;
+use link_protocol::updates::{Build, Policy, Report, ReportOptions};
 use ring::signature;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -198,7 +198,10 @@ impl Catalog {
 
 pub fn pc_routes(limits: &Arc<limits::Limits>, catalog: Arc<Catalog>) -> Router<App> {
     Router::new()
-        .route("/v1/pc/updates", limits.route(Group::Update, post(report)))
+        .route(
+            "/v1/pc/updates",
+            limits.route(Group::Update, get(preview).post(report)),
+        )
         .route(
             "/v1/pc/updates/{id}",
             limits.route(Group::Update, get(download)),
@@ -215,12 +218,52 @@ fn channel(s: &str) -> bool {
     matches!(s, "DEV" | "QA")
 }
 
-async fn report(
+fn policy(p: store::deployments::Policy, online: bool, builds: Vec<Build>) -> Policy {
+    let target = p
+        .release
+        .as_deref()
+        .and_then(|id| builds.iter().find(|b| b.id == id && b.expires > now_ms()))
+        .cloned();
+    Policy {
+        revision: p.revision,
+        required: target.is_some() && p.required,
+        target,
+        online,
+        builds,
+        package: None,
+    }
+}
+
+// Reading the tray must not enroll a channel, acknowledge a revision or refresh health.
+async fn preview(
     State(app): State<App>,
     Extension(catalog): Extension<Arc<Catalog>>,
     headers: HeaderMap,
+) -> ApiResult<Response> {
+    let hash = pairing::digest(auth::bearer(&headers)?);
+    app.with_hub(move |hub| {
+        let (id, _) = hub.store.identify(&hash)?.ok_or_else(auth::unauthorized)?;
+        let p = hub.store.policy(&id)?;
+        let mut result = policy(p, hub.online(&id), catalog.list(&hub.store)?);
+        if let (true, Some(target)) = (catalog.web, &result.target) {
+            result.package = hub
+                .store
+                .packages()?
+                .into_iter()
+                .find(|package| package.build.id == target.id);
+        }
+        Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response())
+    })
+    .await
+}
+
+async fn report(
+    State(app): State<App>,
+    Extension(catalog): Extension<Arc<Catalog>>,
+    Query(options): Query<ReportOptions>,
+    headers: HeaderMap,
     Json(r): Json<Report>,
-) -> ApiResult<Json<Policy>> {
+) -> ApiResult<Response> {
     let hash = pairing::digest(auth::bearer(&headers)?);
     if !channel(&r.channel)
         || r.counter <= 0
@@ -252,6 +295,12 @@ async fn report(
             .identify(&hash)?
             .filter(|(id, _)| *id == r.device_id)
             .ok_or_else(auth::unauthorized)?;
+        if options.status_only {
+            if !hub.store.refresh_report(&r)? {
+                return Err(ApiError::new(StatusCode::CONFLICT, "stale_report"));
+            }
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
         let builds = catalog.list(&hub.store)?;
         if r.running
             .as_ref()
@@ -273,16 +322,7 @@ async fn report(
                 hub.store.confirm_build(&r.channel, id)?;
             }
         }
-        let target = p
-            .release
-            .as_deref()
-            .and_then(|id| builds.iter().find(|b| b.id == id && b.expires > now_ms()));
-        Ok(Json(Policy {
-            revision: p.revision,
-            target: target.cloned(),
-            online,
-            builds,
-        }))
+        Ok(Json(policy(p, online, builds)).into_response())
     })
     .await
 }
@@ -358,6 +398,7 @@ async fn change(
         .filter(|a| a.role == permitted || a.role == "web")
         .ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "deployment_denied"))?;
     if (publication && !c.devices.is_empty())
+        || (c.required && c.action != "deploy")
         || c.request_id.is_nil()
         || c.reason.trim().is_empty()
         || c.reason.chars().count() > 120
@@ -390,8 +431,192 @@ async fn change(
                 }
             }
         }
-        let revision = hub.store.change_deployment(&actor.name, &c)?;
-        Ok(Json(json!({"revision":revision})))
+        let revision = apply_change(hub, &actor.name, &c)?;
+        Ok(Json(json!({"revision":revision,"required":c.required})))
     })
     .await
+}
+
+fn immediate(channel: &str, action: &str, required: bool) -> bool {
+    match action {
+        "deploy" => channel == "DEV" || required,
+        "stop" | "rollback" => true,
+        _ => false,
+    }
+}
+
+pub(super) struct Notifications {
+    changes: mpsc::UnboundedSender<i64>,
+    queued: i64,
+}
+
+impl Notifications {
+    pub(super) fn new(changes: mpsc::UnboundedSender<i64>) -> Self {
+        Self { changes, queued: 0 }
+    }
+
+    fn queue(&mut self, revision: i64) {
+        // A queued notice suppresses repeats only on this socket. Only a PC report
+        // can acknowledge the policy across connections.
+        if revision > self.queued && self.changes.send(revision).is_ok() {
+            self.queued = revision;
+        }
+    }
+
+    pub(super) fn catch_up(&mut self, store: &store::Store, device: &str) {
+        match store.assigned_policy(device, Some(self.queued)) {
+            Ok(Some((channel, policy))) => {
+                if immediate(
+                    &channel,
+                    policy.action.as_deref().unwrap_or_default(),
+                    policy.required,
+                ) {
+                    self.queue(policy.revision);
+                }
+            }
+            Ok(None) => {}
+            // Keep the command connection alive and retry at the next heartbeat.
+            Err(err) => eprintln!("Could not check pending Agent policy: {err}"),
+        }
+    }
+}
+
+fn apply_change(hub: &mut Hub, actor: &str, change: &Change) -> ApiResult<i64> {
+    // Queue only after commit, still under the Hub lock so concurrent changes stay ordered.
+    let (revision, created) = hub.store.change_deployment(actor, change)?;
+    if created && immediate(&change.channel, &change.action, change.required) {
+        for device in &change.devices {
+            if !hub.online(device) {
+                continue;
+            }
+            if let Some(notifications) = hub
+                .sessions
+                .get_mut(device)
+                .and_then(|s| s.policy_changes.as_mut())
+            {
+                notifications.queue(revision);
+            }
+        }
+    }
+    Ok(revision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use store::Store;
+
+    #[test]
+    fn only_new_committed_changes_notify_eligible_online_targets() -> anyhow::Result<()> {
+        let db = Connection::open_in_memory()?;
+        let mut store = Store::open_shared(db)?;
+        store.enable_deployments()?;
+        let mut sessions = HashMap::new();
+        let mut receivers = HashMap::new();
+        let mut devices = Vec::new();
+        let mut qa_devices = Vec::new();
+        for name in ["dev", "legacy", "offline", "qa"] {
+            let hash = pairing::digest(name);
+            assert!(store.claim_pc(&hash, name, name, "user", store::Phone::test(&hash), true)?);
+            let id = store.identify(&hash)?.unwrap().0;
+            let channel = if name == "qa" { "QA" } else { "DEV" };
+            if channel == "DEV" {
+                devices.push(id.clone());
+            } else {
+                qa_devices.push(id.clone());
+            }
+            assert!(store.report(&Report {
+                device_id: id.clone(),
+                channel: channel.into(),
+                counter: 1,
+                revision: 0,
+                running: Some("A".into()),
+                state: "ready".into(),
+            })?);
+            let (tx, rx) = mpsc::unbounded_channel();
+            receivers.insert(name, rx);
+            sessions.insert(
+                id,
+                Session {
+                    id: Uuid::new_v4(),
+                    owner: name.into(),
+                    version: GAME_START_VERSION,
+                    actions: &[],
+                    monitor: None,
+                    window: None,
+                    launcher: None,
+                    pending_start: None,
+                    last_seen: Instant::now()
+                        - Duration::from_secs(if name == "offline" { OFFLINE_SECS } else { 0 }),
+                    software: Default::default(),
+                    policy_changes: (name != "legacy").then(|| Notifications::new(tx)),
+                    outbound: mpsc::channel(1).0,
+                    _cancel: tokio::sync::oneshot::channel().0,
+                },
+            );
+        }
+        let mut hub = Hub {
+            store,
+            sessions,
+            updates: Default::default(),
+            pairings: Default::default(),
+            registrations: Default::default(),
+            shared: Default::default(),
+        };
+        devices.sort();
+        hub.store.confirm_build("DEV", "A")?;
+        let mut c = Change {
+            request_id: Uuid::new_v4(),
+            channel: "DEV".into(),
+            action: "deploy".into(),
+            release: Some("B".into()),
+            revision: 0,
+            devices,
+            reason: "test".into(),
+            required: false,
+        };
+        for (action, release, required) in [
+            ("deploy", Some("B"), false),
+            ("deploy", Some("B"), true),
+            ("stop", None, false),
+            ("rollback", Some("A"), false),
+        ] {
+            c.request_id = Uuid::new_v4();
+            c.action = action.into();
+            c.release = release.map(String::from);
+            c.required = required;
+            let revision = apply_change(&mut hub, "admin", &c).unwrap();
+            assert_eq!(receivers.get_mut("dev").unwrap().try_recv(), Ok(revision));
+            assert_eq!(apply_change(&mut hub, "admin", &c).unwrap(), revision);
+            assert!(apply_change(&mut hub, "other", &c).is_err());
+            assert!(receivers.values().all(|rx| rx.is_empty()));
+            c.revision = revision;
+        }
+        let publish = Change {
+            request_id: Uuid::new_v4(),
+            channel: "download-dev".into(),
+            action: "publish".into(),
+            devices: vec![],
+            revision: 0,
+            ..c
+        };
+        apply_change(&mut hub, "admin", &publish).unwrap();
+        assert!(receivers.values().all(|rx| rx.is_empty()));
+
+        let mut qa = Change {
+            request_id: Uuid::new_v4(),
+            channel: "QA".into(),
+            action: "deploy".into(),
+            devices: qa_devices,
+            ..publish
+        };
+        qa.revision = apply_change(&mut hub, "admin", &qa).unwrap();
+        assert!(receivers.values().all(|rx| rx.is_empty()));
+        qa.request_id = Uuid::new_v4();
+        qa.required = true;
+        let required = apply_change(&mut hub, "admin", &qa).unwrap();
+        assert_eq!(receivers.get_mut("qa").unwrap().try_recv(), Ok(required));
+        assert!(receivers.values().all(|rx| rx.is_empty()));
+        Ok(())
+    }
 }

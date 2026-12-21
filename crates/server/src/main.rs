@@ -45,6 +45,7 @@ struct Session {
     window: Option<LauncherStatus>,
     actions: &'static [Action],
     outbound: mpsc::Sender<FromServer>,
+    policy_changes: Option<deployments::Notifications>,
     last_seen: Instant,
     launcher: Option<auth::Login>,
     pending_start: Option<first_pc::PendingStart>,
@@ -286,6 +287,7 @@ struct App {
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
     app_sockets: Arc<Semaphore>,
+    deployments_enabled: bool,
     window_controls_only: bool,
     game_start: bool,
 }
@@ -626,6 +628,7 @@ async fn main() -> anyhow::Result<()> {
         })),
         auth: Arc::new(auth),
         app_sockets: Arc::new(Semaphore::new(8)),
+        deployments_enabled: catalog.is_some(),
         game_start: env::var("LINK_GAME_START").as_deref() == Ok("1"),
         window_controls_only: match env::var("LINK_WINDOW_CONTROLS_ONLY").as_deref() {
             Ok("1") => true,

@@ -226,6 +226,7 @@ mod tests {
             pending_start: None,
             software: Default::default(),
             outbound: mpsc::channel(1).0,
+            policy_changes: None,
             _cancel: tokio::sync::oneshot::channel().0,
         };
         Ok((

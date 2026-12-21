@@ -10,6 +10,11 @@ const releaseStates = {
 const releaseActions = { deploy: '배포', stop: '중지', rollback: '복귀', publish: '게시', withdraw: '게시 중지' };
 const releaseRoles = { web: '배포 관리', dev: 'DEV 게시', qa: 'QA 지정', recovery: '중지·복귀' };
 
+function releaseAction(action, required) {
+    if (action === 'deploy') return required ? '필수 배포' : '일반 배포';
+    return releaseActions[action];
+}
+
 function clearDeployments() {
     $('#release-upload').hidden = true;
     $('#release-upload').reset();
@@ -22,25 +27,34 @@ function clearDeployments() {
 function prepareDeployment(policy, targets, action, builds) {
     const dialog = $('#release-dialog');
     const select = $('#release-id');
+    const kind = $('#release-kind');
     const form = dialog.querySelector('form');
     const reason = $('#release-reason');
     const apply = $('#release-apply');
     const publication = policy.channel.startsWith('download-');
     const stop = action === 'stop' || action === 'withdraw';
-    const label = channelName(policy.channel) + ' ' + releaseActions[action];
-    $('#release-caption').textContent = label;
-    $('#release-scope').textContent = publication ?
-        (stop ? '고정 주소에서 설치 파일 제공을 중지합니다.' : '고정 주소의 설치 파일을 변경합니다. 기존 PC에는 자동 적용되지 않습니다.') :
-        targets.length + '대 · 오프라인 ' + targets.filter(d => !d.online).length +
-        '대 포함. ' + (action === 'stop' ? '새 교체를 중지합니다. 이미 적용한 PC는 유지합니다.' :
-            '대상 PC가 정책을 확인한 뒤 안전한 시점에 적용합니다.');
+    const label = required => channelName(policy.channel) + ' ' + releaseAction(action, required);
+    kind.value = 'normal';
+    kind.parentElement.hidden = kind.disabled = action !== 'deploy';
+    const audience = targets.length + '대 · 오프라인 ' + targets.filter(d => !d.online).length + '대 포함. ';
+    function preview() {
+        const required = kind.value === 'required';
+        $('#release-caption').textContent = label(required);
+        apply.textContent = label(required) + ' 확정';
+        $('#release-scope').textContent = publication ?
+            (stop ? '고정 주소에서 설치 파일 제공을 중지합니다.' : '고정 주소의 설치 파일을 변경합니다. 기존 PC에는 자동 적용되지 않습니다.') :
+            audience + (stop ? '새 교체를 중지합니다. 이미 적용한 PC는 유지합니다.' :
+                required ? '필수 배포도 런처나 게임을 사용하는 동안에는 교체를 보류합니다.' :
+                    '대상 PC가 정책을 확인한 뒤 안전한 시점에 적용합니다.');
+    }
+    kind.onchange = preview;
+    preview();
     $('#release-pcs').textContent = targets.map(d => d.name + ' (' + short(d.device_id) + ')').join(' · ');
     select.replaceChildren(...builds.map(b => new Option(b.id + ' · ' + b.sha256.slice(0, 12), b.id)));
     select.parentElement.hidden = select.disabled = stop;
     $('#release-feedback').textContent = '';
     reason.value = '';
     reason.disabled = apply.disabled = false;
-    apply.textContent = label + ' 확정';
     let change;
     form.onsubmit = async event => {
         event.preventDefault();
@@ -49,18 +63,19 @@ function prepareDeployment(policy, targets, action, builds) {
             request_id: crypto.randomUUID(), revision: policy.revision, channel: policy.channel,
             devices: targets.map(d => d.device_id), release: stop ? null : select.value,
             reason: reason.value.trim(), action,
+            ...(action === 'deploy' ? { required: kind.value === 'required' } : {}),
         };
-        select.disabled = reason.disabled = apply.disabled = true;
+        select.disabled = kind.disabled = reason.disabled = apply.disabled = true;
         const handler = form.onsubmit;
         try {
             const result = await request('/deployments', change);
             if (handler !== form.onsubmit || !dialog.open) return;
             dialog.close();
-            $('#release-message').textContent = label + ' 요청을 기록했습니다. 변경 #' + result.revision + ' · PC별 적용 결과를 확인하세요.';
+            $('#release-message').textContent = label(result.required) + ' 요청을 기록했습니다. 변경 #' + result.revision + ' · PC별 적용 결과를 확인하세요.';
             refresh();
         } catch (error) {
             if (handler !== form.onsubmit || !dialog.open) return;
-            const uncertain = !['400', '401', '403', '404', '409'].includes(error.message);
+            const uncertain = !['400', '401', '403', '404', '409', '422'].includes(error.message);
             $('#release-feedback').textContent = uncertain ? '응답을 확인하지 못했습니다. 동일한 요청으로 다시 확인하세요.' :
                 '대상, 버전 또는 권한이 변경됐습니다. 닫고 새로 조회하세요.';
             apply.disabled = !uncertain;
@@ -105,7 +120,8 @@ function showDeployments(data) {
             action('rollback', signed.filter(b => p.confirmed.includes(b.id) && b.id !== p.release && eligible(b)));
         }
         cards.append(el('article', 'release-card',
-            el('div', 'pair', el('h2', '', p.channel), el('span', 'release-label', p.release || (p.revision ? '중지됨' : '배포 전')), actions),
+            el('div', 'pair', el('h2', '', p.channel), el('span', 'release-label',
+                p.release ? p.release + ' · ' + releaseAction(p.action, p.required) : p.revision ? '중지됨' : '배포 전'), actions),
             el('p', '', p.release ? '정상 확인 ' + good + ' / ' + included.length + '대 · 대기 ' + pending + ' · 보류 ' + held + ' · 실패 ' + failed : '연결 대상 ' + targets.length + '대'),
             progress, el('small', '', '오프라인 ' + targets.filter(d => !d.online).length +
                 '대 · ' + (p.channel === 'DEV' ? '서명 검증을 마친 버전만 게시할 수 있습니다.' : 'DEV에서 정상 확인한 버전만 지정할 수 있습니다.'))));
@@ -118,14 +134,15 @@ function showDeployments(data) {
     };
     const pcs = devices.map(d => [
         el('div', '', button(d.name, () => openView('devices', d.device_id)), el('small', '', short(d.device_id))),
-        d.channel, d.target, d.running, d.online ? '온라인' : '오프라인',
+        d.channel, d.target ? el('div', '', d.target, el('small', '', releaseAction(d.target_action, d.required))) : null,
+        d.running, d.online ? '온라인' : '오프라인',
         !d.state ? '미보고' : d.target && !signed.some(b => b.id === d.target) ? '목표 만료' :
             !recent(d) ? '이전 보고 · ' + releaseStates[d.state] : d.revision !== d.target_revision ?
             '수신 대기' : d.state === 'verified' && !confirmed(d) ? '재확인 필요' : releaseStates[d.state],
         d.at_ms ? time(d.at_ms, true) : '—',
     ]);
     const audit = history.map(({ revision, actor, at_ms, change: c }) =>
-        ['#' + revision, channelName(c.channel), releaseActions[c.action], c.release, c.devices.length ? c.devices.length + '대' : '고정 링크', actor, c.reason, time(at_ms, true)]);
+        ['#' + revision, channelName(c.channel), releaseAction(c.action, c.required), c.release, c.devices.length ? c.devices.length + '대' : '고정 링크', actor, c.reason, time(at_ms, true)]);
     const catalog = el('details', 'release-card', el('summary', '', '서명된 버전 ' + builds.length + '개'));
     for (const b of builds) {
         const pkg = data.packages?.find(x => x.build.id === b.id);

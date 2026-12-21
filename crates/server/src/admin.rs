@@ -287,7 +287,7 @@ impl Log {
             FromServer::ResultAck { command_id } => {
                 (command_id, if sent { "ack_sent" } else { "ack_failed" })
             }
-            FromServer::HeartbeatAck => return,
+            FromServer::HeartbeatAck | FromServer::PolicyChanged { .. } => return,
         };
         if self.enabled() {
             self.emit(Event {
