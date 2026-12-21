@@ -100,7 +100,11 @@ impl Store {
                  device_id TEXT UNIQUE REFERENCES devices(id),
                  owner_hint TEXT
              );
-             CREATE INDEX IF NOT EXISTS requester ON request_keys(command_id,owner);",
+             CREATE INDEX IF NOT EXISTS requester ON request_keys(command_id,owner);
+             CREATE TABLE IF NOT EXISTS interrupted_read_receipts (
+                 command_id TEXT PRIMARY KEY NOT NULL REFERENCES commands(id) ON DELETE CASCADE,
+                 recorded_ms INTEGER NOT NULL
+             );",
         )?;
         Self::prepare_controllers(&tx)?;
         // Only a first claim made with LinkSetup proves the origin of a pending key.
@@ -423,10 +427,18 @@ impl Store {
         format!("({ACTIVE} OR (granted_ms IS NOT NULL AND json_extract(data,'$.state')='unknown'))")
     }
 
-    pub fn needs_command_review(&self, device: &str) -> Result<bool> {
+    pub fn blocks_agent_update(&self, device: &str) -> Result<bool> {
+        // A reported interruption ends a read-only probe but doesn't establish its result.
+        // Registration and reset previews must still show the original unknown command.
         Ok(self.0.query_row(
             &format!(
-                "SELECT EXISTS(SELECT 1 FROM commands WHERE device_id=?1 AND {})",
+                "SELECT EXISTS(SELECT 1 FROM commands WHERE device_id=?1 AND {}
+                 AND NOT EXISTS (
+                     SELECT 1 FROM interrupted_read_receipts WHERE command_id=commands.id
+                     AND json_extract(data,'$.state')='unknown'
+                     AND json_extract(data,'$.action')='software.status'
+                     AND json_extract(data,'$.outcome')='interrupted'
+                 ))",
                 Self::review_filter()
             ),
             [device],

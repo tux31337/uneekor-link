@@ -517,20 +517,40 @@ impl Store {
         let (state, outcome, observed_at_ms) = result
             .resolve(self.mode(device)?, cmd.action)
             .context("invalid result for device mode or action")?;
-        if cmd.outcome == Some(outcome) && cmd.observed_at_ms == observed_at_ms {
-            self.log().stage(id, "duplicate");
-            return Ok(());
-        }
+        // Recovery writes the same unknown/interrupted pair on timeout. Only the
+        // Agent's own report is a receipt, including a retry after that timeout.
+        let duplicate = cmd.outcome == Some(outcome) && cmd.observed_at_ms == observed_at_ms;
         ensure!(
-            matches!(
-                cmd.state,
-                CommandState::Delivered | CommandState::Running | CommandState::Unknown
-            ),
+            duplicate
+                || matches!(
+                    cmd.state,
+                    CommandState::Delivered | CommandState::Running | CommandState::Unknown
+                ),
             "command has no outstanding execution permission"
         );
         let late = cmd.state == CommandState::Unknown;
-        cmd.observed_at_ms = observed_at_ms;
-        Self::record(&self.0, &mut cmd, state, Some(outcome), now, None)?;
+        let receipt = self.shared()
+            && cmd.action == Action::SoftwareStatus
+            && outcome == Outcome::Interrupted;
+        let tx = receipt
+            .then(|| self.0.unchecked_transaction())
+            .transpose()?;
+        if !duplicate {
+            cmd.observed_at_ms = observed_at_ms;
+            Self::record(&self.0, &mut cmd, state, Some(outcome), now, None)?;
+        }
+        if let Some(tx) = tx {
+            tx.execute(
+                "INSERT INTO interrupted_read_receipts(command_id,recorded_ms)
+                 VALUES(?1,?2) ON CONFLICT(command_id) DO NOTHING",
+                params![id, now],
+            )?;
+            tx.commit()?;
+        }
+        if duplicate {
+            self.log().stage(id, "duplicate");
+            return Ok(());
+        }
         self.log()
             .transition(&cmd, if late { "recovered" } else { "saved" });
         Ok(())

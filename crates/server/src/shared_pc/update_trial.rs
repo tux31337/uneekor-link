@@ -105,7 +105,7 @@ fn transition(hub: &mut Hub, hash: Hash, request: Request) -> ApiResult<Ticket> 
     if hub.shared.active(&hash).is_some() {
         return Err(conflict());
     }
-    if hub.store.needs_command_review(&device)? {
+    if hub.store.blocks_agent_update(&device)? {
         return Err(ApiError::new(StatusCode::CONFLICT, "command_in_progress"));
     }
     if let Some(ticket) = ticket {
