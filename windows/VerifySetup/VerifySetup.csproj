@@ -8,6 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup Condition="'$(ManagedSetupTrial)' == 'true'">
+    <Compile Remove="AgentUpdate.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Agent/UneekorLinkAgent.csproj" AdditionalProperties="SeoulRelease=true" />
   </ItemGroup>

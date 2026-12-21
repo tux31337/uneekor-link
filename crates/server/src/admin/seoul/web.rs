@@ -169,9 +169,14 @@ impl Web {
         {
             return Err(DENIED);
         }
+        let content_type = if req.uri().path() == "/deployments/packages" {
+            "application/octet-stream"
+        } else {
+            "application/json"
+        };
         if write
             && unique(headers, "content-type").and_then(|v| v.split(';').next())
-                != Some("application/json")
+                != Some(content_type)
         {
             return Err(BAD);
         }
@@ -279,11 +284,7 @@ async fn gate(
         .extensions()
         .get::<MatchedPath>()
         .map_or("unknown", |p| p.as_str());
-    let method = if req.method() == Method::GET {
-        "GET"
-    } else {
-        "other"
-    };
+    let method = req.method().as_str();
     let mut event = Event::new(format!("{method} {route}"));
     if route.contains('{') {
         event.target = Some(format!("{:x}", Sha256::digest(req.uri().path()))[..16].to_owned());
@@ -300,6 +301,10 @@ async fn gate(
     let response = match auth {
         Ok(Ok(Some(actor))) => {
             req.extensions_mut().insert(read::Access::Read);
+            if matches!(actor.role.as_str(), "admin" | "super") {
+                req.extensions_mut()
+                    .insert(deployments::Operator::web(&actor.name));
+            }
             event.actor = Some(actor.name);
             next.run(req).await
         }

@@ -5,6 +5,20 @@
             handle @shared {
                 reverse_proxy 127.0.0.1:8789
             }
+            @agentPost {
+                method POST
+                path /v1/pc/updates /v1/pc/transition
+            }
+            handle @agentPost {
+                reverse_proxy 127.0.0.1:8789
+            }
+            @agentGet {
+                method GET HEAD
+                path_regexp ^/(download/(dev/)?(latest\.exe)?|v1/pc/updates/[A-Za-z0-9][A-Za-z0-9_.-]{0,47})$
+            }
+            handle @agentGet {
+                reverse_proxy 127.0.0.1:8789
+            }
             @unlink {
                 method POST
                 path_regexp ^/v1/devices/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/unlink(/preview)?$

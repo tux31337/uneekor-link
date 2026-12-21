@@ -28,13 +28,15 @@ export async function createCertificates() {
     tls.setDefaultCACertificates([...tls.getCACertificates('default'), await readFile(root, 'utf8')]);
 }
 
-export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary, trustProxy = true, mockKey, windowControlsOnly, gameStart,
+export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary, trustProxy = true, mockKey, windowControlsOnly, gameStart, updateTrial,
     admin, database = join(scratch, 'link.sqlite3') }) {
     const server = launch('link-server', [], {
         LINK_MODE: mode, LINK_BIND: host, LINK_PORT: String(port), LINK_TRUST_PROXY: trustProxy ? '1' : '0',
         LINK_ACCOUNT_URL: endpoint,
         ...(windowControlsOnly ? { LINK_WINDOW_CONTROLS_ONLY: '1' } : {}),
         ...(gameStart ? { LINK_GAME_START: '1' } : {}),
+        ...(updateTrial ? { LINK_TEST_UPDATE: '1' } : {}),
+        ...(admin?.catalog ? { LINK_AGENT_CATALOG: admin.catalog, LINK_AGENT_OPERATORS: admin.operators } : {}),
         ...(admin ? {
             LINK_ADMIN_PORT: admin.port, LINK_ADMIN_TOKEN_FILE: admin.file,
             LINK_ADMIN_TEST_CERT_EXPIRES_MS: String(new X509Certificate(await readFile(join(scratch, 'test.pem'))).validToDate.getTime()),

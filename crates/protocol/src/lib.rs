@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+pub mod updates;
+
 pub const VERSION: u8 = 1;
 pub const LAUNCHER_CONTROLS_VERSION: u8 = 2;
 pub const MONITOR_VERSION: u8 = 3;

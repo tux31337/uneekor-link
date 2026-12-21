@@ -4,6 +4,8 @@ use pairing::{digest, secret};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub mod update_trial;
+
 type Hash = [u8; 32];
 const TTL: Duration = Duration::from_secs(300);
 
@@ -92,6 +94,7 @@ struct UnlinkConfirmation {
 
 #[derive(Default)]
 pub struct Registrations {
+    pub transitions: update_trial::Reservations,
     tickets: HashMap<Hash, Ticket>,
     unlinks: HashMap<String, UnlinkConfirmation>,
     pub resets: HashMap<String, admin::Confirmation>,
@@ -187,6 +190,7 @@ impl Registrations {
 
     pub fn expire(&mut self) {
         let now = Instant::now();
+        self.transitions.expire(now);
         self.tickets.retain(|_, v| v.expires > now);
         self.unlinks.retain(|_, v| v.expires > now);
         self.resets.retain(|_, v| v.expires > now);
@@ -338,6 +342,9 @@ async fn issue(
             return Err(conflict());
         }
         hub.shared.expire();
+        if let Some(device) = &target.device_id {
+            hub.shared.transitions.allow_command(device)?;
+        }
         let tickets = &mut hub.shared.tickets;
         tickets.retain(|_, t| t.agent.hash != agent.hash);
         if tickets.len() >= 256
@@ -628,6 +635,7 @@ impl Hub {
             .get(device)
             .filter(|c| c.actor == actor && c.id == id)
             .ok_or_else(conflict)?;
+        self.shared.transitions.allow_command(device)?;
         match self
             .store
             .unlink_pc(&actor.account, device, &confirmation.preview, now_ms())?

@@ -1,6 +1,7 @@
 mod admin;
 mod auth;
 mod controllers;
+mod deployments;
 mod first_pc;
 mod limits;
 mod pairing;
@@ -176,6 +177,8 @@ impl Hub {
             return Err(ApiError::not_found());
         }
         self.maintain(now)?;
+        // Keep same-key recovery available even while the Agent is restarting.
+        self.shared.transitions.allow_command(&req.device_id)?;
         let session = self
             .sessions
             .get_mut(&req.device_id)
@@ -598,13 +601,19 @@ async fn main() -> anyhow::Result<()> {
     } else {
         store::Store::open(db, dev_mode)?
     };
+    // Reject mixed read-only and deployment settings before pinning any builds.
     let admin = admin::Admin::load(&auth, bind, &db_path).await?;
+    let catalog = deployments::Catalog::load(&store)?;
     if admin.as_ref().is_some_and(admin::Admin::resets_enabled) {
         store.enable_admin_resets()?;
     }
     let log = admin.as_ref().map(|a| a.log.clone()).unwrap_or_default();
     store.set_log(log.clone());
     store.recover(now_ms(), |_| false)?;
+    let mut shared = shared_pc::Registrations::default();
+    if auth.shared_pc() {
+        shared.transitions = shared_pc::update_trial::Reservations::restore(&store)?;
+    }
     let app = App {
         log,
         hub: Arc::new(Mutex::new(Hub {
@@ -612,7 +621,7 @@ async fn main() -> anyhow::Result<()> {
             sessions: HashMap::new(),
             pairings: Default::default(),
             registrations: Default::default(),
-            shared: Default::default(),
+            shared,
             updates: HashMap::new(),
         })),
         auth: Arc::new(auth),
@@ -627,7 +636,18 @@ async fn main() -> anyhow::Result<()> {
     let router = if development {
         Router::new()
     } else if app.auth.shared_pc() {
-        shared_pc::routes(&limits)
+        let routes = shared_pc::routes(&limits);
+        let routes = match &catalog {
+            Some(catalog) => routes.merge(deployments::pc_routes(&limits, catalog.clone())),
+            None => routes,
+        };
+        #[cfg(debug_assertions)]
+        let routes = if bind.is_loopback() && env::var("LINK_TEST_UPDATE").as_deref() == Ok("1") {
+            routes.merge(shared_pc::update_trial::routes(&limits))
+        } else {
+            routes
+        };
+        routes
     } else if app.auth.first_pc() {
         first_pc::routes(&limits)
     } else {
@@ -671,7 +691,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     println!("Link server listening on http://{}", listener.local_addr()?);
     if let Some(admin) = admin {
-        admin.serve(app.clone(), db_path, listener.local_addr()?.port())?;
+        admin.serve(app.clone(), db_path, listener.local_addr()?.port(), catalog)?;
     }
     if app.auth.controller_key().is_some() {
         tokio::spawn(controllers::notify(app.clone()));

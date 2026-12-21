@@ -6,7 +6,6 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <LinkSource>../../../uneekor-launcher/UneekorLauncher/Link</LinkSource>
   </PropertyGroup>
   <PropertyGroup Condition="'$(SeoulRelease)' == 'true'">
     <Version>0.19.2</Version>
@@ -19,10 +18,23 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(SeoulRelease)' == 'true' and '$(UpdatePublicKey)' != ''">
+    <DefineConstants>$(DefineConstants);MANAGED_SETUP</DefineConstants>
+    <StartupObject>UneekorLauncher.Link.Program</StartupObject>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ManagedSetupTrial)' == 'true'">
+    <DefineConstants>$(DefineConstants);VERIFY_MANAGED_SETUP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SeoulRelease)' == 'true' and '$(UpdatePublicKey)' != ''">
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
+    <AssemblyMetadata Include="UpdateAudience" Value="$(UpdateAudience)" />
+    <AssemblyMetadata Include="UpdateChannel" Value="$(UpdateChannel)" />
+    <Compile Include="../Updater/*.cs" />
+    <Compile Include="../VerifySetup/AgentUpdate.cs" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="VerifySetup" />
-    <Compile Include="$(LinkSource)/AgentPipe.cs;$(LinkSource)/Journal.cs;$(LinkSource)/LinkClient.cs;$(LinkSource)/MonitorSource.cs;$(LinkSource)/WindowsSession.cs" />
-    <Compile Include="$(LinkSource)/FirstPc.cs;$(LinkSource)/Registration.cs;$(LinkSource)/LinkPilot.cs" />
+    <Compile Include="../Shared/*.cs" />
     <PackageReference Include="Serilog" Version="4.4.0" />
   </ItemGroup>
 </Project>

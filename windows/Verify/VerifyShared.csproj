@@ -9,6 +9,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Agent/PcCredential.cs" />
+    <Compile Include="../Agent/AgentInstall.cs" />
+    <Compile Include="../VerifySetup/AgentUpdate.cs" />
+    <Compile Include="../VerifySetup/TrialHost.cs" />
     <Compile Include="../../../uneekor-launcher/UneekorLauncher/Link/*.cs" />
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="QRCoder" Version="1.7.0" />

@@ -9,11 +9,27 @@ import { root } from '../local-tls.mjs';
 
 const exe = path => process.env.LINK_TEST_ARTIFACTS ? join(process.env.LINK_TEST_ARTIFACTS, 'bin', path)
     : fileURLToPath(new URL('../../target/agent012/bin/' + path, import.meta.url));
-const Launcher = exe('VerifyShared/debug/UneekorLauncher.exe');
+export const Launcher = exe('VerifyShared/debug/UneekorLauncher.exe');
 
 export async function preparePending(env, origin) {
     const setup = launch('prepare-pc', ['--pending'], { ...env, LINK_TEST_ORIGIN: origin }, Launcher);
     assert.equal((await once(setup.child, 'exit'))[0], 0);
+}
+
+export async function startLauncher({ env, origin, agent, folder = scratch }, role, session, controller) {
+    const host = launch('mock-launcher', [role], {
+        ...env, LINK_TEST_CA: root, LINK_TEST_ORIGIN: origin, LINK_TEST_LOGIN: session.access_token,
+        LINK_TEST_CLIENT: session.client_id,
+        ...(controller && { LINK_TEST_CONTROLLER: controller }),
+    }, Launcher);
+    const token = await waitFor(async () => {
+        for (const child of [agent, host]) {
+            if (child.output.error) throw child.output.error;
+            if (child.child.exitCode !== null) throw new Error(role + ' exit ' + child.child.exitCode + ' ' + child.output.text);
+        }
+        return readFile(join(folder, role + '.test'), 'utf8').catch(() => null);
+    }, 'PC settings and QR ' + role, 35000);
+    return { host, token };
 }
 
 export async function checkAgent({ origin, owner, member, app, other, restart }) {
@@ -32,21 +48,7 @@ export async function checkAgent({ origin, owner, member, app, other, restart })
     if (process.argv.includes('--game-start')) await owner.devices();
     const unsubscribe = owner.subscribe(s => { latest = s; });
     const leave = member.subscribe(s => { shared = s; });
-    async function start(role, session, controller) {
-        const host = launch('mock-launcher', [role], {
-            ...env, LINK_TEST_CA: root, LINK_TEST_ORIGIN: origin, LINK_TEST_LOGIN: session.access_token,
-            LINK_TEST_CLIENT: session.client_id,
-            ...(controller && { LINK_TEST_CONTROLLER: controller }),
-        }, Launcher);
-        const token = await waitFor(async () => {
-            for (const child of [agent, host]) {
-                if (child.output.error) throw child.output.error;
-                if (child.child.exitCode !== null) throw new Error(role + ' exit ' + child.child.exitCode + ' ' + child.output.text);
-            }
-            return readFile(join(scratch, role + '.test'), 'utf8').catch(() => null);
-        }, 'PC settings and QR ' + role, 35000);
-        return { host, token };
-    }
+    const start = (...args) => startLauncher({ env, origin, agent }, ...args);
     try {
         const a = await start('owner', app);
         await waitFor(() => latest?.devices[0]?.monitor?.state === 'connected', 'independent agent');

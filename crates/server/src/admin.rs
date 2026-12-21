@@ -414,6 +414,7 @@ pub struct Admin {
     member_reset_token: Option<String>,
     account_reset_token: Option<String>,
     trial_reset_token: Option<String>,
+    operators: deployments::Operators,
     pub log: Log,
 }
 
@@ -485,10 +486,13 @@ impl Admin {
                 member_reset_token: None,
                 account_reset_token: None,
                 trial_reset_token: None,
+                operators: Default::default(),
             }));
         }
+        let managed = env::var_os("LINK_AGENT_CATALOG").is_some();
         ensure!(
-            endpoint.host_str() == Some("127.0.0.1") && endpoint.path() == "/accounts/info",
+            (managed || endpoint.host_str() == Some("127.0.0.1"))
+                && endpoint.path() == "/accounts/info",
             "admin requires isolated local shared-pc"
         );
         let read_key = |path: std::ffi::OsString| -> anyhow::Result<String> {
@@ -542,6 +546,24 @@ impl Admin {
                 "expected separate admin keys"
             );
         }
+        let operators = if managed {
+            ensure!(
+                keys.len() == 1,
+                "deployment service cannot enable trial resets"
+            );
+            let users = deployments::operators()?;
+            for value in users.keys() {
+                let key = value.strip_prefix("LinkAdmin ").unwrap();
+                ensure!(
+                    !key.eq_ignore_ascii_case(&token)
+                        && !matches!(auth,auth::Auth::Account{key:api,..} if api.eq_ignore_ascii_case(key)),
+                    "separate deployment key required"
+                );
+            }
+            users
+        } else {
+            Default::default()
+        };
         if keys.len() > 1 {
             // Only the disposable DB created by the local mock-account runner may be changed.
             let path = db.canonicalize()?;
@@ -568,6 +590,7 @@ impl Admin {
             member_reset_token,
             account_reset_token,
             trial_reset_token,
+            operators,
             log,
         }))
     }

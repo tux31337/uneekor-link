@@ -62,8 +62,13 @@ impl Readers {
                 );
             }
         }
+        if !web {
+            ensure!(
+                env::var_os("LINK_AGENT_CATALOG").is_none(),
+                "read-only Seoul admin cannot deploy"
+            );
+        }
         for setting in [
-            "LINK_AGENT_CATALOG",
             "LINK_AGENT_OPERATORS",
             "LINK_TEST_UPDATE",
             "LINK_CONTROLLER_MOCK_KEY_FILE",

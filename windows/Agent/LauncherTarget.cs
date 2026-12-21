@@ -9,6 +9,7 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
     // than the pipe's connect timeout, even when the launcher is healthy.
     private readonly SemaphoreSlim windowPipe = new(1, 1);
 
+
     // A missing pipe can mean the launcher is starting or draining its connections.
     // An inaccessible process must never count as a confirmed absence.
     private bool? Running()
@@ -61,21 +62,9 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         finally { windowPipe.Release(); }
     }
 
-    internal LinkClient Client()
-    {
-        var monitor = new MonitorSource(async (_, stop) =>
-        {
-            var result = await Sample(LinkAction.DeviceStatus, stop);
-            return new MonitorEvidence(0, null, result.kind);
-        }, (_, _, _, _) => Task.FromResult<bool?>(null));
-        return new LinkClient((action, _, stop) => Sample(action, stop), monitor) {
-            Forward = Execute,
-            SoftwareSample = stop => Sample(LinkAction.LauncherStatus, stop, true),
-            Control = instance => new(allowLaunch, File.Exists(pipe.Launcher), instance)
-        };
-    }
+    internal LauncherControl Control(Guid? instance) => new(allowLaunch, File.Exists(pipe.Launcher), instance);
 
-    private async Task<WindowResult> Sample(LinkAction action, CancellationToken stop, bool watchSoftware = false)
+    internal async Task<WindowResult> Sample(LinkAction action, CancellationToken stop, bool watchSoftware = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         // Allow a pending license read (8 s) to release the single WPF pipe first.
@@ -85,6 +74,11 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         {
             return await CallWindow(new(action, Environment.TickCount64 + budget, true, WatchSoftware: watchSoftware), timeout.Token);
         }
+        catch (Exception e) when (stop.IsCancellationRequested && e is TimeoutException or IOException)
+        {
+            // A pending pipe connect can time out just as the Agent or command session shuts down.
+            throw new OperationCanceledException("Launcher sampling canceled", e, stop);
+        }
         catch (Exception) when (!stop.IsCancellationRequested)
         {
             if (action == LinkAction.LauncherStatus && Running() == false) return Observed("launcher_stopped");
@@ -92,7 +86,7 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         }
     }
 
-    private async Task<WindowResult> Execute(LinkAction action, Guid? instance, SoftwareRequest? software, long deadline, CancellationToken stop)
+    internal async Task<WindowResult> Execute(LinkAction action, Guid? instance, SoftwareRequest? software, long deadline, CancellationToken stop)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var product = action.Product();

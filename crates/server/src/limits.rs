@@ -16,6 +16,8 @@ pub enum Group {
     Approve,
     Revoke,
     Read,
+    Update,
+    Installer,
     Submit,
     AppSocket,
     AgentSocket,
@@ -24,10 +26,10 @@ pub enum Group {
 impl Group {
     fn capacity(self) -> u32 {
         match self {
-            Self::Create => 4,
+            Self::Create | Self::Installer => 4,
             Self::Exchange => 32,
             Self::Approve | Self::Revoke => 10,
-            Self::Read => 40,
+            Self::Read | Self::Update => 40,
             Self::Submit => 12,
             Self::AppSocket | Self::AgentSocket => 16,
         }
@@ -138,6 +140,8 @@ mod tests {
             Approve,
             Revoke,
             Read,
+            Update,
+            Installer,
             Submit,
             AppSocket,
             AgentSocket,

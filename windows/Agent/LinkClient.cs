@@ -1,0 +1,291 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.WebSockets;
+using System.Text.Json;
+
+namespace UneekorLauncher.Link;
+
+internal sealed record LauncherControl(bool allow_launch, bool installed, Guid? instance,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? software_revision = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool game_start = false);
+
+internal sealed class LinkClient(LauncherTarget launcher)
+{
+    internal volatile bool IsConnected;
+
+    // Older servers omit the header. Re-evaluate it on every connection, including a downgrade.
+    internal static int Protocol(IEnumerable<string>? values) =>
+        values?.Contains("7") == true ? 7 :
+        values?.Contains("6") == true ? 6 :
+        values?.Contains("5") == true ? 5 : 4;
+
+    public async Task RunAsync(Uri origin, HttpMessageInvoker http, string deviceToken, string directory, CancellationToken stop)
+    {
+        var endpoint = new UriBuilder(new Uri(origin, "v1/agent")) { Scheme = "wss" }.Uri;
+        Directory.CreateDirectory(directory);
+        using var journal = new Journal(directory);
+        int backoff = 1;
+        while (!stop.IsCancellationRequested)
+        {
+            using var ws = new ClientWebSocket();
+            ws.Options.CollectHttpResponseDetails = true;
+            ws.Options.SetRequestHeader("Link-Protocol", "6");
+            ws.Options.SetRequestHeader("Link-Game-Start", "7");
+            ws.Options.SetRequestHeader("Authorization", "Bearer " + deviceToken);
+            var lifetime = Stopwatch.StartNew();
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                await ws.ConnectAsync(endpoint, http, timeout.Token);
+                var header = ws.HttpResponseHeaders?.TryGetValue("Link-Protocol", out var values) == true ? values : null;
+                await SessionAsync(ws, journal, Protocol(header), stop);
+            }
+            catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.Unauthorized)
+            {
+                throw new HttpRequestException("Registration rejected", null, HttpStatusCode.Unauthorized);
+            }
+            catch (Exception e) when (e is WebSocketException or HttpRequestException or OperationCanceledException)
+            {
+                if (stop.IsCancellationRequested) return;
+                Serilog.Log.Debug("[Link] Reconnecting");
+            }
+            finally { IsConnected = false; }
+            ws.Abort();
+            if (lifetime.Elapsed.TotalSeconds >= 20) backoff = 1;
+            await Task.Delay(TimeSpan.FromSeconds(backoff), stop);
+            backoff = Math.Min(20, backoff * 2);
+        }
+    }
+
+    private static async Task<JsonElement> ReceiveAsync(ClientWebSocket ws, CancellationToken stop)
+    {
+        var buffer = new byte[4096];
+        int offset = 0;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        while (offset < buffer.Length)
+        {
+            var part = await ws.ReceiveAsync(buffer.AsMemory(offset), timeout.Token);
+            if (part.MessageType == WebSocketMessageType.Close) throw new WebSocketException();
+            if (part.MessageType != WebSocketMessageType.Text) throw new InvalidDataException();
+            offset += part.Count;
+            if (part.EndOfMessage) return JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, offset));
+        }
+        throw new InvalidDataException("Oversized Link frame");
+    }
+
+    private async Task SessionAsync(ClientWebSocket ws, Journal journal, int version, CancellationToken login)
+    {
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(login);
+        var stop = session.Token;
+        using var writer = new SemaphoreSlim(1, 1);
+        async Task Send(object frame)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            await writer.WaitAsync(timeout.Token);
+            try
+            {
+                await ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(frame).AsMemory(),
+                    WebSocketMessageType.Text, true, timeout.Token);
+            }
+            finally { writer.Release(); }
+        }
+
+        await Send(new { type = "hello", version, mode = "launcher" });
+        IsConnected = true;
+        // A slow command must not suspend monitoring. Retire all three loops on reconnect.
+        var loops = new[] { CommandsAsync(ws, journal, version, Send, stop),
+            WatchMonitorAsync(Send, stop), WatchWindowAsync(version, Send, stop) };
+        await Task.WhenAny(loops);
+        session.Cancel();
+        await Task.WhenAll(loops);
+    }
+
+    private async Task WatchMonitorAsync(Func<object, Task> send, CancellationToken stop)
+    {
+        // WPF owns sensor identity and selection. Only a state crosses the local pipe.
+        string? previous = null;
+        long lastSent = 0;
+        var renewal = new Stopwatch();
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        do
+        {
+            var result = await launcher.Sample(LinkAction.DeviceStatus, stop);
+            stop.ThrowIfCancellationRequested();
+            if (result.kind == "start_deadline_elapsed" ||
+                previous == result.kind && renewal.Elapsed < TimeSpan.FromSeconds(10)) continue;
+            var state = result.kind switch
+            {
+                "device_not_configured" => "not_configured",
+                "device_connected" => "connected",
+                "device_disconnected" => "disconnected",
+                "device_reachable" => "reachable",
+                "device_unreachable" => "unreachable",
+                _ => "unknown"
+            };
+            var observed_at_ms = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), lastSent + 1);
+            await send(new { type = "monitor_status", state, observed_at_ms });
+            previous = result.kind;
+            lastSent = observed_at_ms;
+            renewal.Restart();
+        } while (await timer.WaitForNextTickAsync(stop));
+    }
+
+    private async Task WatchWindowAsync(int version, Func<object, Task> send, CancellationToken stop)
+    {
+        string? previous = null;
+        LauncherControl? previousControl = null;
+        long lastSent = 0;
+        var renewal = new Stopwatch();
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        do
+        {
+            var result = await launcher.Sample(LinkAction.LauncherStatus, stop, watchSoftware: version >= 6);
+            stop.ThrowIfCancellationRequested();
+            var state = result.kind switch
+            {
+                "window_normal" => "normal",
+                "window_minimized" => "minimized",
+                "window_maximized" => "maximized",
+                "window_tray" => "tray",
+                "launcher_stopped" when version >= 5 => "stopped",
+                _ => "unknown"
+            };
+            var control = version >= 5 ? launcher.Control(result.instance) with {
+                software_revision = version >= 6 ? result.software_revision : null,
+                game_start = version == 7 && result.game_start && result.software_revision.HasValue && result.instance.HasValue
+            } : null;
+            if (previous == state && previousControl == control && renewal.Elapsed < TimeSpan.FromSeconds(10)) continue;
+            var observed_at_ms = Math.Max(result.observed_at_ms ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), lastSent + 1);
+            if (control == null) await send(new { type = "launcher_status", state, observed_at_ms });
+            else await send(new { type = "launcher_status", state, observed_at_ms, control });
+            previousControl = control;
+            previous = state;
+            lastSent = observed_at_ms;
+            renewal.Restart();
+        } while (await timer.WaitForNextTickAsync(stop));
+    }
+
+    private async Task CommandsAsync(ClientWebSocket ws, Journal journal, int version,
+        Func<object, Task> Send, CancellationToken stop)
+    {
+        Task Report(Guid id, WindowResult result)
+        {
+            // A downgraded peer cannot decode v7 results. Keep them pending for a compatible connection.
+            if (result.game_start)
+            {
+                if (version < 7) return Task.CompletedTask;
+                result = result with { game_start = false };
+            }
+            if (version < 6 && result.kind == "software_checked") return Task.CompletedTask;
+            if (version == 4)
+            {
+                if (result.kind is "launcher_exited" or "launcher_already_stopped" or "launcher_exit_unconfirmed")
+                    return Task.CompletedTask;
+                if (result.kind is "launch_disabled" or "launcher_not_installed" or "update_in_progress")
+                    result = new("occupancy_unknown");
+                if (result.kind == "launcher_stopped") result = new("window_state_unconfirmed");
+            }
+            return Send(new { type = "finished", command_id = id, result });
+        }
+        foreach (var (id, result) in journal.Unconfirmed()) await Report(id, result);
+
+        (Guid Id, LinkAction Action, Guid? Instance, SoftwareRequest? Software)? offered = null;
+        var elapsed = new Stopwatch();
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        var tick = timer.WaitForNextTickAsync(stop).AsTask();
+        while (true)
+        {
+            var receive = ReceiveAsync(ws, stop);
+            while (await Task.WhenAny(tick, receive) == tick)
+            {
+                await tick;
+                await Send(new { type = "heartbeat" });
+                tick = timer.WaitForNextTickAsync(stop).AsTask();
+            }
+            var frame = await receive;
+            var type = frame.GetProperty("type").GetString();
+            if (type == "heartbeat_ack") continue;
+            Guid command_id = frame.GetProperty("command_id").GetGuid();
+            switch (type)
+            {
+                case "offer":
+                    var action = frame.GetProperty("action").GetString() switch
+                    {
+                        "launcher.open" => LinkAction.Open,
+                        "launcher.minimize" => LinkAction.Minimize,
+                        "launcher.maximize" => LinkAction.Maximize,
+                        "launcher.status" => LinkAction.LauncherStatus,
+                        "launcher.exit" when version >= 5 => LinkAction.Exit,
+                        "software.status" when version >= 6 => LinkAction.SoftwareStatus,
+                        "gameday.start" when version == 7 => LinkAction.GamedayStart,
+                        "view.start" when version == 7 => LinkAction.ViewStart,
+                        "refine_plus.start" when version == 7 => LinkAction.RefinePlusStart,
+                        "aimy.start" when version == 7 => LinkAction.AimyStart,
+                        "device.status" => LinkAction.DeviceStatus,
+                        _ => throw new InvalidDataException("Unsupported Link action")
+                    };
+                    SoftwareRequest? software = null;
+                    var game = version == 7 && action.Product() != null;
+                    Guid? target = null;
+                    if (action == LinkAction.SoftwareStatus || game)
+                    {
+                        var query = frame.GetProperty("software");
+                        if (game) target = query.GetProperty("instance").GetGuid();
+                        software = new(command_id, query.GetProperty("revision").GetGuid(),
+                            query.GetProperty("requester_tag").GetString() ?? throw new InvalidDataException());
+                    }
+                    if (action == LinkAction.Exit && frame.TryGetProperty("exit_instance", out var instance))
+                        target = instance.GetGuid();
+                    offered = (command_id, action, target, software);
+                    elapsed.Restart();
+                    await Send(new { type = "received", command_id });
+                    break;
+                case "start" when offered is { } accepted && accepted.Id == command_id:
+                    offered = null;
+                    long deadline = frame.GetProperty("start_by_ms").GetInt64();
+                    long remaining = frame.GetProperty("remaining_ms").GetInt64();
+                    bool CanStart() => !stop.IsCancellationRequested && elapsed.ElapsedMilliseconds < remaining
+                        && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < deadline;
+                    var isGame = version == 7 && accepted.Action.Product() != null;
+                    var result = journal.Begin(command_id, isGame);
+                    if (result is null)
+                    {
+                        result = new("start_deadline_elapsed");
+                        if (CanStart())
+                        {
+                            await Send(new { type = "started", command_id });
+                            if (CanStart())
+                            {
+                                var until = Environment.TickCount64 + Math.Min(remaining - elapsed.ElapsedMilliseconds,
+                                    deadline - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                                var execution = launcher.Execute(accepted.Action, accepted.Instance, accepted.Software, until, stop);
+                                // A single WPF pipe can stay occupied for the whole game observation.
+                                while (await Task.WhenAny(execution, tick) == tick)
+                                {
+                                    await tick;
+                                    await Send(new { type = "heartbeat" });
+                                    tick = timer.WaitForNextTickAsync(stop).AsTask();
+                                }
+                                result = await execution;
+                            }
+                        }
+                        journal.Save(command_id, result with { game_start = isGame });
+                    }
+                    await Report(command_id, result);
+                    break;
+                case "result_ack":
+                    journal.Acknowledge(command_id);
+                    break;
+                default:
+                    throw new InvalidDataException("Unexpected Link frame");
+            }
+        }
+    }
+}

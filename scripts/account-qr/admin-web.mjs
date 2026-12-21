@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHmac, createHash, pbkdf2Sync, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { publicKey } from '../sign-agent-catalog.mjs';
+import { makePackage } from '../package-agent.mjs';
+import { generateKeyPairSync, createHmac, createHash, pbkdf2Sync, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import net from 'node:net';
@@ -10,7 +12,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { listen, startProxy } from '../local-tls.mjs';
 import { createLinkClient } from '../../packages/mobile-client/src/index.ts';
-import { pcRequest } from './shared-pc.mjs';
+import { once } from 'node:events';
+import { agentSocket, pcRequest } from './shared-pc.mjs';
 import { launch, scratch, stop, waitFor } from '../processes.mjs';
 
 function otp(secret, offset = 0) {
@@ -263,7 +266,10 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         const peerJoin = {name:peerName,password:randomBytes(6).toString('hex'),
             invitation:new URLSearchParams(new URL(invitePeer.link).hash.slice(1)).get('invite')};
         await stop(proc.child);
-        proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development'});
+        const {privateKey} = generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+        const catalog = primary + '.catalog.json';
+        await writeFile(catalog,JSON.stringify({public_key:publicKey(privateKey),builds:[]}));
+        proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development',LINK_AGENT_CATALOG:catalog});
         const devBase = url();
         const devProxy = await proxy(devBase,port,true,200);
         try {
@@ -273,6 +279,7 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
             assert.equal(peerSession.role,'admin');
             assert.equal(peerSession.can_manage_registrations,true);
             const peerAdmin = (path,status,body) => call(path,status,body,peerSession.session);
+            await checkInstaller({call,web,appOrigin,privateKey,session:peerSession.session});
             await developmentCheck({web,name,password,secret:rescue.secret,call,db,resetStep,appOrigin,mobile,other,peerAdmin});
         } finally {
             await stop(devProxy.child);
@@ -298,7 +305,7 @@ async function checkRegistrationResets(admin,origin,mobile,other,peerAdmin) {
             const {device_id} = await pc('/confirm',{claim_id:(await pc()).claim_id});
             return {device_id,token};
         };
-        return {pc,claim,...await claim()};
+        return {pc,claim,agent_token,...await claim()};
     }
     const mine = await installation(owner), theirs = await installation(peer);
     const {devices} = await admin('/devices');
@@ -382,6 +389,7 @@ async function checkRegistrationResets(admin,origin,mobile,other,peerAdmin) {
     const afterBoth = await list();
     assert.equal(afterBoth.owned[0].device_id,fresh.device_id);
     assert.deepEqual((await admin('/registrations')).history,empty.history);
+    await checkWebDeployments(admin, peerAdmin, origin, mine, fresh.device_id, theirs, peerFresh.device_id);
     console.log('PASS: admin and super without assignments, selected account and actor checks, stale approval, revoke, unlink and independent QR resets');
 }
 
@@ -439,6 +447,12 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     await call('/admins',401,undefined,promoted.session);
     const viewer = await call('/login',200,staff);
     assert.ok(viewer.session && !viewer.mfa && !viewer.can_manage_registrations);
+    assert.equal((await call('/deployments',200,undefined,viewer.session)).operator,null);
+    await call('/deployments',403,{request_id:randomUUID(),action:'stop',reason:'denied',channel:'DEV',
+        devices:[],release:null,revision:0},viewer.session);
+    await call('/deployments',401,undefined,logged.session);
+    assert.equal((await fetch(web+'/deployments/packages',{method:'POST',body:'x',headers:{
+        'Content-Type':'application/octet-stream',Origin:new URL(web).origin,Authorization:'LinkAdmin '+viewer.session}})).status,403);
     await call('/registrations',403,undefined,viewer.session);
     await call(path,403,undefined,viewer.session);
     await call(path+'/prepare',403,{target:{kind:'account'}},viewer.session);
@@ -496,6 +510,18 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         const manage=owner.locator('.web-menu').getByText('관리자 관리');
         const tests=owner.locator('.web-menu').getByText('등록 관리',{exact:true});
         if (development) {
+            await owner.click('[data-view=deployments]');
+            await owner.locator('#release-upload').waitFor();
+            await owner.getByText('개발용 설치 파일').waitFor();
+            await owner.getByRole('button',{name:'게시',exact:true}).last().click();
+            await owner.fill('#release-reason','browser publish');
+            await owner.click('#release-apply');
+            await owner.getByText('browser publish',{exact:true}).waitFor();
+            const links = await owner.locator('#release-list a[download]').evaluateAll(items => items.map(a=>a.pathname));
+            assert.deepEqual(links,['/shared/download/latest.exe','/shared/download/dev/latest.exe']);
+            await owner.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async url=>{window.copied=url}}}));
+            await owner.getByRole('button',{name:'링크 복사'}).last().click();
+            assert.equal(await owner.evaluate(()=>window.copied),new URL(links[1],web).href);
             await tests.click();
             const panel = owner.locator('dialog[open]');
             const choices = panel.getByRole('button',{name:/^A-[0-9A-F]{10}$/});
@@ -546,6 +572,13 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         assert.equal(await viewer.getByText('관리자 관리').count(),0);
         assert.equal(await viewer.getByRole('button',{name:'등록 관리'}).count(),0);
         assert.ok(await viewer.locator('body').evaluate(node=>node.scrollWidth<=node.clientWidth));
+        if (development) {
+            await viewer.click('[data-view=deployments]');
+            await viewer.getByText('개발용 설치 파일').waitFor();
+            assert.equal(await viewer.locator('#release-upload').isVisible(),false);
+            assert.equal(await viewer.getByRole('button',{name:'게시',exact:true}).count(),0);
+            assert.ok(await viewer.locator('body').evaluate(node=>node.scrollWidth<=node.clientWidth));
+        }
         await manage.click();
         await owner.locator('.web-row').filter({hasText:qa}).getByText('회수').click();
         resetStep(name);
@@ -565,4 +598,97 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         assert.deepEqual(errors,[]);
         console.log('PASS: HTTPS Chromium 1440/390, enrollment, revocation, audit and logout');
     } finally {await browser.close()}
+}
+
+async function checkInstaller({call,web,appOrigin,privateKey,session}) {
+    const route = '/deployments';
+    const admin = (body,status=200) => call(route,status,body,session);
+    const upload = async (body,expected) => {
+        const res = await fetch(web + route + '/packages',{method:'POST',body,headers:{
+            Authorization:'LinkAdmin '+session,Origin:new URL(web).origin,'Content-Type':'application/octet-stream'}});
+        assert.equal(res.status,expected);
+        await res.arrayBuffer();
+    };
+    const expires = Date.now()+3600000;
+    const file = process.env.LINK_TEST_AGENT_EXE ? await readFile(process.env.LINK_TEST_AGENT_EXE) : Buffer.from('MZ test fixture only');
+    const bundle = makePackage(privateKey,expires,'0.23.0-dev',file,'dev','Fix <img> & restore');
+    await call(route,401);
+    assert.equal((await admin()).operator.role,'web');
+    await upload(bundle.subarray(0,-1),400);
+    const altered = Buffer.from(bundle);
+    altered[altered.indexOf('restore')] ^= 1;
+    await upload(altered,400);
+    await upload(bundle,200);
+    await upload(bundle,200);
+    await upload(makePackage(privateKey,expires,'0.23.0-dev',Buffer.from('different'),'dev','other'),409);
+    assert.equal((await admin()).imports.length,1);
+    await upload(makePackage(privateKey,expires,'0.23.1-qa',Buffer.from('qa'),'qa','QA only'),200);
+    await upload(makePackage(privateKey,expires,'0.23.1-user',Buffer.from('general'),'user','User fixture'),200);
+    const publish = {request_id:randomUUID(),channel:'download-dev',action:'publish',release:'0.23.0-dev',
+        revision:0,devices:[],reason:'test publication'};
+    await admin({...publish,channel:'download-user'},409);
+    const {revision} = await admin(publish);
+    assert.equal((await admin(publish)).revision,revision);
+    await admin({...publish,request_id:randomUUID()},409);
+    const base = appOrigin+'/download/';
+    assert.equal((await fetch(base+'latest.exe')).status,404);
+    assert.ok(!(await (await fetch(base)).text()).includes('0.23.0-dev'));
+    const html = await (await fetch(base+'dev/')).text();
+    assert.ok(html.includes('Fix &lt;img&gt; &amp; restore'));
+    const download = await fetch(base+'dev/latest.exe');
+    assert.equal(download.status,200);
+    assert.match(download.headers.get('content-disposition'),/0\.23\.0-dev\.exe/);
+    assert.ok(Buffer.from(await download.arrayBuffer()).equals(file));
+    await admin({...publish,action:'withdraw',release:null,revision,request_id:randomUUID()});
+    assert.equal((await fetch(base+'dev/latest.exe')).status,404);
+    console.log('PASS: web package signature, hash, immutable version, separate downloads, publish and withdraw');
+}
+
+async function checkWebDeployments(admin, staff, origin, first, devId, second, qaId) {
+    const route = '/deployments';
+    const dev = '0.23.0-dev', qa = '0.23.1-qa', user = '0.23.1-user';
+    const connect = async (pc, id) => {
+        const socket = agentSocket(origin,pc.agent_token,id,4);
+        await once(socket,'open');
+        socket.send(JSON.stringify({type:'hello',version:4,mode:'launcher'}));
+        socket.send(JSON.stringify({type:'heartbeat'}));
+        await once(socket,'message');
+        return socket;
+    };
+    const sockets = [await connect(first,devId),await connect(second,qaId)];
+    const action = (channel,revision,release,action='deploy') => ({
+        channel,revision,release,action,reason:'web release check',request_id:randomUUID(),
+        devices:channel==='DEV'?[devId]:channel==='QA'?[qaId]:[],
+    });
+    const report = (channel, counter, revision, running, state) =>
+        (channel==='DEV'?first:second).pc('/updates',{
+            device_id:channel==='DEV'?devId:qaId,channel,counter,revision,running,state,
+        });
+    try {
+        await report('DEV',1,0,dev,'ready');
+        await report('QA',1,0,qa,'ready');
+        await admin(route,409,action('QA',0,qa));
+        const firstDeploy = await staff(route,200,action('DEV',0,qa));
+        await report('DEV',2,firstDeploy.revision,qa,'verified');
+        const promoted = await admin(route,200,action('QA',0,qa));
+        await report('QA',2,promoted.revision,qa,'verified');
+        const stop = await staff(route,200,action('DEV',firstDeploy.revision,null,'stop'));
+        const revert = await admin(route,200,action('DEV',stop.revision,dev,'rollback'));
+        assert.equal((await report('DEV',3,revert.revision,qa,'launcher')).target.id,dev);
+        const snapshot = await admin(route);
+        assert.equal(snapshot.devices.find(d=>d.channel==='DEV').state,'launcher');
+        assert.equal(snapshot.history[0].change.action,'rollback');
+        assert.notEqual(snapshot.history[0].actor,snapshot.history[1].actor);
+        const publish = action('download-user',0,user,'publish');
+        await admin(route,409,publish);
+        const pilot = await staff(route,200,action('DEV',revert.revision,user));
+        await report('DEV',4,pilot.revision,user,'verified');
+        await admin(route,200,publish);
+        assert.equal(await (await fetch(origin+'/download/latest.exe')).text(),'general');
+        await admin(route,409,action('QA',promoted.revision,qa));
+        await staff(route,200,action('QA',promoted.revision,user));
+        console.log('PASS: Seoul web roles, DEV confirmation, QA promotion, stop, rollback and general download');
+    } finally {
+        for (const socket of sockets) socket.close();
+    }
 }

@@ -233,6 +233,7 @@ async fn agent_session(
             hub.device_changed(&device, &owner)?;
             // A connection opened and closed between two checks still changes the target.
             hub.shared.invalidate_reset(&device);
+            hub.shared.transitions.connected(&device);
             hub.store.log().connected(id, &device, version);
             hub.sessions.insert(
                 device.clone(),
@@ -461,6 +462,7 @@ fn process(
             return Ok(None);
         }
         FromAgent::Received { command_id } => {
+            hub.shared.transitions.allow_command(device)?;
             let deadline = session.query_deadline(&command_id);
             if deadline.is_some_and(|at| now >= at) {
                 return Err(ApiError::new(StatusCode::CONFLICT, "conditions_changed"));

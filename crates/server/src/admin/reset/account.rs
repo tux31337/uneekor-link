@@ -74,6 +74,9 @@ impl Hub {
         if test_owner.is_some_and(|owner| owner != target.owner) {
             return Err(ApiError::not_found());
         }
+        for pc in &target.owned {
+            self.shared.transitions.allow_command(&pc.device_id)?;
+        }
         let restart_test = test_owner.is_some();
         if let Some(code) = target.reset_blocker(restart_test) {
             return Err(ApiError::new(StatusCode::CONFLICT, code));
@@ -124,6 +127,9 @@ impl Hub {
             return Err(changed());
         }
         let c = resets.remove(account).unwrap();
+        for pc in &c.target.owned {
+            self.shared.transitions.allow_command(&pc.device_id)?;
+        }
         let unchanged = !c.invalidated
             && c.target
                 .owned

@@ -44,6 +44,9 @@ internal static class SeoulSetup
         title.FontWeight = FontWeights.SemiBold;
         panel.Children.Add(title);
         panel.Children.Add(Label("연결할 런처 폴더를 선택하세요. 휴대폰은 설치 후 런처에서 등록합니다."));
+#if MANAGED_SETUP
+        panel.Children.Add(Label($"Windows 로그인 시 자동으로 시작하고 {ManagedSetup.Channel} 채널에서 업데이트합니다."));
+#endif
         var list = new ListBox {
             HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 78, MaxHeight = 216,
             Margin = new Thickness(0, 14, 0, 8), BorderBrush = SystemColors.ControlLightBrush

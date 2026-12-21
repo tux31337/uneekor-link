@@ -103,6 +103,33 @@ nav button { padding: 16px 2px 12px; border: 0; border-radius: 0; border-bottom:
 nav button[aria-current=true] { border-color: var(--accent); color: var(--accent) }
 #since { margin-left: auto; font-size: 12px; color: var(--muted) }
 .workspace { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(410px, 1fr); gap: 18px; height: calc(100dvh - 156px); min-height: 495px }
+#release-list, #release-dialog form { display: grid; gap: 16px; margin: 14px 0 28px; grid-template-columns: minmax(0, 1fr) }
+.release-cards { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.release-card { min-width: 0; padding: 18px 22px; background: white; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere }
+.release-card small { display: block; color: var(--muted); font-size: 12px }
+.release-card .pair, #deployments > .pair { flex-wrap: wrap; justify-content: space-between; gap: 10px }
+.release-card p, #release-message { margin-top: 10px; font-weight: 600 }
+.release-card progress { width: 100%; height: 10px; accent-color: var(--accent) }
+.release-label { margin-right: auto; background: #e4f5f3; color: var(--accent); border-radius: 5px; padding: 4px 10px; font-weight: 600 }
+.release-table { margin-top: 12px; overflow: auto; white-space: nowrap }
+.release-row { display: table-row }
+.release-card .actions { padding: 0; margin: 0; border: none }
+.release-card .actions:empty { display: none }
+.release-card .pair { min-height: 38px }
+.release-row .link { min-width: max-content; white-space: nowrap }
+.release-row > div:first-child { min-width: 156px }
+.release-row > div:not(:last-child) { max-width: 340px; white-space: normal; overflow-wrap: anywhere }
+.release-row > div { display: table-cell; padding: 10px 15px; min-width: 92px; border-top: 1px solid var(--line); vertical-align: middle }
+.release-row > div:last-child { width: 100%; text-align: right; font-size: 12px }
+.release-row:first-child { background: #f5f8fa; color: var(--muted); font-size: 12px }
+#release-dialog { width: min(94vw, 500px); padding: 24px; border: 1px solid var(--line); border-radius: 12px; color: inherit }
+#release-dialog::backdrop { background: #10253970 }
+#release-dialog select, #release-dialog input { width: 100%; min-width: 0 }
+#release-dialog label { display: grid; gap: 6px }
+#release-dialog .actions { justify-content: flex-end }
+#release-pcs { max-height: 140px; overflow: auto; color: var(--muted) }
+#release-feedback { color: #ad3933 }
+@media(max-width: 850px) { .release-cards { grid-template-columns: minmax(0,1fr) } .release-card { padding: 14px } }
 .list, aside { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; overflow: hidden }
 .list { display: flex; flex-direction: column }
 .heading { padding: 19px 21px 13px; flex-wrap: wrap }
@@ -296,3 +323,9 @@ code, time { font: 12px/1.6 Consolas, monospace }
   .panel p { font-size: 12px }
 }
 #login.restoring { visibility: hidden; }
+
+#release-upload input { max-width: 100%; margin: 6px 0 }
+#deployments .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center }
+#deployments .actions a { color: var(--accent); font-weight: 600 }
+#deployments .release-card .actions { margin-top: 10px }
+#release-message { overflow-wrap: anywhere }

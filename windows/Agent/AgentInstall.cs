@@ -1,4 +1,3 @@
-#if SEOUL_RELEASE
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
@@ -49,6 +48,7 @@ internal sealed class AgentRestart : IDisposable
     }
 }
 
+#if SEOUL_RELEASE
 internal sealed record InstallProfile(string? Launcher, bool AllowLaunch, bool Reinstall, bool OtherServer, bool Disabled)
 {
     private sealed record Previous(string? Launcher, string Origin, bool AllowLaunch, string? Ca);
@@ -138,6 +138,9 @@ internal static class AgentInstall
         var source = Environment.ProcessPath!;
         var config = AgentPipe.Config;
         var folder = Path.GetDirectoryName(config)!;
+#if MANAGED_SETUP
+        using var deployment = ManagedSetup.Prepare(folder, source);
+#endif
         var target = SeoulSetup.InstalledPath;
         var app = Path.GetDirectoryName(target)!;
         Directory.CreateDirectory(app);
@@ -162,6 +165,9 @@ internal static class AgentInstall
                     throw;
                 }
             }
+#if MANAGED_SETUP
+            deployment.Commit();
+#endif
             File.Delete(rollback);
         }
         finally { File.Delete(staged); }

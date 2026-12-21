@@ -423,6 +423,17 @@ impl Store {
         format!("({ACTIVE} OR (granted_ms IS NOT NULL AND json_extract(data,'$.state')='unknown'))")
     }
 
+    pub fn needs_command_review(&self, device: &str) -> Result<bool> {
+        Ok(self.0.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM commands WHERE device_id=?1 AND {})",
+                Self::review_filter()
+            ),
+            [device],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(super) fn review_commands(
         db: &Connection,
         scope: &'static str,

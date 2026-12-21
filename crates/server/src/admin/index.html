@@ -6,6 +6,7 @@
 <title>Link · 요청 진단</title>
 <link rel="stylesheet" href="/admin.css">
 <script src="/system.js" defer></script>
+<script src="/deployments.js" defer></script>
 <script src="/admin.js" defer></script>
 </head>
 <body>
@@ -30,6 +31,7 @@
     <button data-view="accounts">계정과 휴대폰</button>
     <button data-view="resets" hidden>초기화 이력</button>
     <button data-view="system">서버 상태</button>
+    <button data-view="deployments" hidden>Agent 배포</button>
     <span id="since"></span>
   </nav>
   <section id="system" hidden aria-labelledby="system-title">
@@ -43,6 +45,16 @@
       </div>
     </div>
     <div id="report"></div>
+  </section>
+  <section id="deployments" hidden>
+    <div class="pair"><h1>Agent 배포</h1><button id="release-refresh">다시 조회</button></div>
+    <form id="release-upload" hidden class="release-card">
+      <label>서명한 버전 등록 <input name="package" type="file" accept=".link" required></label>
+      <button type="submit">등록</button>
+      <small>배포 도구로 만든 .link 파일을 선택하세요. 등록 후 다운로드 게시와 PC 배포를 각각 결정합니다.</small>
+    </form>
+    <p id="release-message" role="status"></p>
+    <div id="release-list"></div>
   </section>
   <div class="workspace">
     <section class="list">
@@ -68,6 +80,16 @@
     <aside aria-label="상세 정보"><div id="detail"></div></aside>
   </div>
 </main>
+<dialog id="release-dialog" aria-labelledby="release-caption">
+  <form>
+    <h2 id="release-caption"></h2>
+    <p id="release-scope"></p><p id="release-pcs"></p>
+    <label>대상 버전<select id="release-id" required></select></label>
+    <label>변경 사유<input id="release-reason" required maxlength="120" autocomplete="off" placeholder="개인정보나 인증 정보는 입력하지 마세요"></label>
+    <p id="release-feedback" role="alert"></p>
+    <div class="actions"><button type="button" id="release-cancel">닫기</button><button class="primary" id="release-apply">확정</button></div>
+  </form>
+</dialog>
 <dialog id="preview" aria-labelledby="preview-title">
   <div class="pair">
     <h2 id="preview-title">등록 초기화 영향 미리보기</h2>

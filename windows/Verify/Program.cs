@@ -14,15 +14,22 @@ static void Check(bool condition, string label)
     if (!condition) throw new InvalidOperationException(label);
 }
 
-using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+var folder = Path.GetDirectoryName(AgentPipe.Config)!;
+if (args is ["--update" or "--login" or "--hold-candidate" or "--hold-policy" or "--hold-withdrawal"
+    or "--lock-policy" or "--lock-pending" or "--lock-pending-withdrawal" or "--deny-create"])
+{
+    await ConnectionTrial.Run(folder, args[0]);
+    return;
+}
+var pipe = AgentPipe.Load();
+var countActions = File.Exists(Path.Combine(folder, "count-actions"));
+using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(countActions ? 180 : 55));
 var token = stop.Token;
 var session = new LinkSession();
 var view = Guid.NewGuid();
 var reclaim = args[0] == "reclaim";
 var owner = args[0] == "owner" || reclaim;
 var ownerHint = reclaim ? "tw****@example.com" : "on****@example.com";
-var pipe = AgentPipe.Load();
-var folder = Path.GetDirectoryName(AgentPipe.Config)!;
 if (args is ["--pending"])
 {
     var origin = new Uri(Required("LINK_TEST_ORIGIN") + "/");
@@ -36,6 +43,8 @@ var changedRevision = Guid.NewGuid();
 var exitTest = Path.Combine(folder, "test-exit");
 _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, cancellation) =>
 {
+    if (!request.Sample && countActions)
+        await File.AppendAllTextAsync(Path.Combine(folder, "actions"), request.Action + "\n", cancellation);
     if (File.Exists(Path.Combine(folder, "test-games")))
     {
         if (request.Sample && request.Action == LinkAction.LauncherStatus)
@@ -157,11 +166,12 @@ async Task<JsonElement> Post(string route, object body)
     response.EnsureSuccessStatusCode();
     return await response.Content.ReadFromJsonAsync<JsonElement>(token);
 }
-if (reclaim) http.DefaultRequestHeaders.Add("Link-Controller-Token", Required("LINK_TEST_CONTROLLER"));
+var existingController = reclaim ? Required("LINK_TEST_CONTROLLER") : Environment.GetEnvironmentVariable("LINK_TEST_CONTROLLER");
+if (existingController != null) http.DefaultRequestHeaders.Add("Link-Controller-Token", existingController);
 var preview = await Post("v1/access/preview", new { qr = value });
 Check(preview.GetProperty("intent").GetString() == (owner ? "claim" : "request"), "intent");
 var issued = preview.GetProperty("controller_token").GetString();
-Check(reclaim == (issued == null), "controller preserved");
+Check((existingController != null) == (issued == null), "controller preserved");
 var controller = issued ?? Required("LINK_TEST_CONTROLLER");
 await Post("v1/access/request", new { qr = value, controller_token = controller });
 if (owner)

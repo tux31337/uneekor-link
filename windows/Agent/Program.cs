@@ -16,6 +16,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if MANAGED_SETUP
+        if (args is ["--watch"] or ["--once"])
+            return Uneekor.Link.Updates.Program.Main(args);
+#endif
 #if SEOUL_RELEASE
         if (args is not ([] or ["--check"] or ["--setup"] or ["--run"])) return 2;
         if (args is ["--setup"] || (args.Length == 0 && !SeoulSetup.IsInstalledAgent()))
@@ -58,6 +62,9 @@ internal static class Program
             if (!sameAgent || !string.Equals(Path.GetFileName(pipe.Launcher), launcherName, StringComparison.OrdinalIgnoreCase)) return 2;
             var config = JsonSerializer.Deserialize<Configuration>(File.ReadAllBytes(AgentPipe.Config))!;
             Uri origin = config.Origin;
+#if VERIFY_UPDATE
+            if (!origin.IsLoopback || config.AllowLaunch || config.Ca == null || args is not ["--run"]) return 2;
+#endif
 #if SEOUL_RELEASE
             if (origin.AbsoluteUri != SeoulSetup.Origin || config.Ca != null ||
                 !LauncherDiscovery.LocalExe(pipe.Launcher, LauncherDiscovery.FileName, requireFile: check)) return 2;
@@ -72,7 +79,7 @@ internal static class Program
             var initialize = !shared && !pending && args is ["--initialize"];
             if (!File.Exists(path) && !initialize) return 3;
             using var lifetime = new CancellationTokenSource();
-#if SEOUL_RELEASE
+#if SEOUL_RELEASE || VERIFY_UPDATE
             using var restart = check ? null : new AgentRestart(lifetime);
 #endif
             var stop = lifetime.Token;
@@ -89,7 +96,7 @@ internal static class Program
             };
             using var socket = new HttpMessageInvoker(handler, false);
             var target = new LauncherTarget(pipe, config.AllowLaunch);
-            var client = target.Client();
+            var client = new LinkClient(target);
             var registration = new RegistrationPanel(http, client, check ? null : authorization);
             var scope = PcCredential.Scope(origin);
             string deviceToken;
@@ -214,6 +221,28 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
     {
         var view = request.View;
         if (view == Guid.Empty || http.DefaultRequestHeaders.Authorization == null) throw new InvalidDataException();
+#if VERIFY_UPDATE && !SEOUL_RELEASE
+        // Only the isolated mock launcher can probe this build. Never change the active settings view.
+        if (request.Operation == "probe")
+        {
+            var build = typeof(Program).Assembly.GetName().Version!.ToString();
+            Status current;
+            try { current = await Read(stop); }
+            catch (HttpRequestException e) when (e.StatusCode is null or >= HttpStatusCode.InternalServerError)
+            {
+                return new("waiting", build, false);
+            }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+            {
+                return new("waiting", build, false);
+            }
+            catch (HttpRequestException) { return new("rejected", build, false); }
+            var device = current.device_id?.ToString("D");
+            if (device != request.Name) return new("mismatch", build, false);
+            if (device == null) return new("ready", build, false);
+            return new("registered", build, commandDevice == device && connection.IsConnected);
+        }
+#endif
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (active?.Expires <= now) active = null;
         if (request.Operation == "cancel")

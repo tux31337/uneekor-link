@@ -687,6 +687,7 @@ dependencies = [
  "anyhow",
  "axum",
  "data-encoding",
+ "futures-util",
  "libc",
  "link-protocol",
  "qrcode",

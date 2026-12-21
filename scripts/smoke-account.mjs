@@ -17,8 +17,9 @@ const wpfFirstPc = process.argv.includes('--wpf-first-pc');
 const sharedKit = process.argv.includes('--shared-kit');
 const sharedWpf = sharedKit || process.argv.includes('--shared-wpf');
 const controllers = process.argv[2] === '--controllers';
+const deployments = process.argv[2] === '--deployments';
 const seoul = process.argv[2] === '--seoul-admin';
-const sharedPc = seoul || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
+const sharedPc = seoul || deployments || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
 const firstPc = wpfFirstPc || process.argv.includes('--first-pc');
 const waitRestart = remote && process.argv.includes('--wait-restart');
 const app = { access_token: randomUUID(), client_id: randomUUID() };
@@ -28,7 +29,7 @@ const accounts = new Map([app, launcher, other].map(session => [session.access_t
 const rejected = new Map();
 const apiKey = randomUUID();
 const keyFile = join(scratch, 'key.txt');
-const admin = (process.argv[2] === '--shared-pc' || controllers) && ['--admin', '--admin-preview'].includes(process.argv[3])
+const admin = (process.argv[2] === '--shared-pc' || controllers || deployments) && ['--admin', '--admin-preview'].includes(process.argv[3])
     ? { port: '0', file: join(scratch, 'admin.key'), token: randomBytes(32).toString('hex'),
         preview: process.argv[3] === '--admin-preview' } : undefined;
 if (admin && process.argv[2] === '--shared-pc' && process.argv[4] === '--allow-reset') {
@@ -48,14 +49,17 @@ if (admin && controllers && process.argv[4] === '--allow-trial-reset') {
 }
 const mockKey = controllers ? join(scratch, 'controller.key') : undefined;
 const mail = mockKey ? (await import('./account-qr/controllers.mjs')).mockMail(accounts) : undefined;
+let updateTrial;
 const held = [];
 let holdOther = false;
 let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, launcherId, client;
 
 async function startServer(binary, windowControlsOnly = false, diagnostics = admin) {
+    if (deployments && !binary) binary = process.env.LINK_TEST_DEPLOYMENT_SERVER;
     ({ server, port } = await startAccountServer({
         mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root, mockKey, windowControlsOnly,
         gameStart: sharedPc && !remote && process.argv.includes('--game-start'),
+        updateTrial,
         admin: diagnostics,
         endpoint: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
     }));
@@ -558,6 +562,36 @@ try {
         await localTLS();
         const { checkSeoul } = await import('./account-qr/admin-seoul.mjs');
         await checkSeoul({ app, other, keyFile, endpoint: 'https://' + host + ':' + authServer.address().port + '/v2/accounts/info' });
+    } else if (deployments) {
+        assert.ok(admin && process.argv.length === 4, 'Expected --deployments --admin or --admin-preview');
+        const { prepareDeployments, checkDeployments } = await import('./account-qr/deployments.mjs');
+        await prepareDeployments(admin);
+        await localTLS();
+        await checkDeployments({ origin, app, admin, owner: createLinkClient(origin, () => app), restart: async () => {
+            await stop(server.child);
+            await startServer();
+        } });
+    } else if (process.argv[2] === '--shared-agent' && process.argv[3] === '--update') {
+        const focus = process.argv[4];
+        assert.equal(process.argv.length, 4 + Number(['--activity', '--commands'].includes(focus)), 'Agent update tests are local only');
+        const { startRelay, checkUpdate } = await import('./account-qr/agent-update.mjs');
+        let relay;
+        updateTrial = true;
+        try {
+            await localTLS(async port => {
+                relay = await startRelay(port);
+                return relay.route;
+            });
+            await checkUpdate({ origin, app, relay, focus, owner: createLinkClient(origin, () => app),
+                restart: async (whileOffline, { reservations = true } = {}) => {
+                    await stop(server.child);
+                    await whileOffline?.();
+                    updateTrial = reservations;
+                    await startServer();
+                } });
+        } finally {
+            relay?.close();
+        }
     } else if (sharedPc) {
         const autoSetup = ['--shared-pc', '--shared-agent', '--shared-wpf', '--controllers'].includes(process.argv[2]) && process.argv[3] === '--auto-setup';
         const games = ['--shared-pc', '--shared-agent', '--shared-wpf'].includes(process.argv[2]) && process.argv.at(-1) === '--game-start';

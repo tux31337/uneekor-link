@@ -238,6 +238,7 @@ impl Hub {
         reason: &'static str,
     ) -> ApiResult<Json<Value>> {
         self.shared.expire();
+        self.shared.transitions.allow_command(device.as_ref())?;
         let resets = &mut self.shared.resets;
         resets.remove(&device);
         if resets.len() >= 256 {
@@ -292,6 +293,7 @@ impl Hub {
         actor: &str,
         id: Uuid,
     ) -> ApiResult<Json<Value>> {
+        self.shared.transitions.allow_command(device.as_ref())?;
         let resets = &mut self.shared.resets;
         if !resets
             .get(device)

@@ -133,6 +133,7 @@ function logout(message = '') {
     $('#error').textContent = message;
     $('main').hidden = $('#pause').hidden = $('#logout').hidden = true;
     $('#pause').textContent = '갱신 정지';
+    if (typeof clearDeployments === 'function') clearDeployments();
     for (const selector of ['tbody', '#detail', '#since', '#count', '#report']) $(selector).replaceChildren();
     status(message || '로그인 대기', message && 'warn');
     $('#key').focus();
@@ -144,7 +145,9 @@ function mayChange() {
     return previewTarget?.phone ? canResetPhone : canReset;
 }
 function setAccess(pcs, users) {
+    if (typeof showDeployments === 'function') $('[data-view=deployments]').hidden = !pcs.deployments;
     if (seoul) return;
+    $('.env').textContent = pcs.deployments ? 'DEV · QA' : '로컬 시험';
     canReset = pcs.can_reset === true;
     canResetPhone = users.can_reset_phone === true;
     canResetMember = pcs.can_reset_member === true;
@@ -193,6 +196,11 @@ async function refresh() {
     const current = ++generation;
     clearTimeout(timer);
     try {
+        if (view === 'deployments') {
+            const data = await request('/deployments');
+            if (generation === current) showDeployments(data);
+            return;
+        }
         if (view === 'system') {
             const data = await request('/system?bucket=' + $('#bucket').value);
             if (generation !== current) return;
@@ -241,6 +249,7 @@ async function refresh() {
         cursor = data.cursor;
         if (!$('#login').hidden) {
             enter();
+            if (!seoul && pcs.deployments) return openView('deployments');
         }
         $('#since').textContent = (data.pruned ? '보관 시작  ' : '수집 시작  ') + kst(data.since).slice(0, 19) + ' KST';
         const updated = clock(Date.now()).slice(0, 8) + ' KST';
@@ -281,7 +290,8 @@ function role(pc, account) {
 function pcName(id) { return devices.find(pc => pc.device_id === id)?.name; }
 function openView(name, id, filter = '', around) {
     resetPages();
-    const wasReport = view === 'system';
+    const wasReport = view === 'system' || view === 'deployments';
+    if (view === 'deployments') clearDeployments();
     view = name;
     selected = id;
     $('#filters').reset();
@@ -301,7 +311,7 @@ function openView(name, id, filter = '', around) {
     }
     render();
     if (view === 'system') return checkSystem();
-    if (wasReport || seoul) refresh();
+    if (view === 'deployments' || wasReport || seoul) refresh();
     $('tr[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
 }
 function historyButton(id) { return button('요청 이력', () => openView('requests', undefined, id)); }
@@ -333,9 +343,10 @@ function cells(row) {
 }
 function render() {
     for (const tab of document.querySelectorAll('nav button')) tab.setAttribute('aria-current', tab.dataset.view === view);
-    $('.workspace').hidden = view === 'system';
+    if (typeof showDeployments === 'function') $('#deployments').hidden = view !== 'deployments';
+    $('.workspace').hidden = view === 'system' || view === 'deployments';
     $('#system').hidden = view !== 'system';
-    if (view === 'system') return;
+    if (view === 'system' || view === 'deployments') return;
     const source = { requests: [...requests, ...previous], devices, accounts, resets }[view];
     const query = $('#search').value.trim().toLowerCase();
     const range = Number($('#range').value);
@@ -1053,6 +1064,8 @@ function sharing(row, events) {
 for (const [value, text] of Object.entries(states)) $('#state').add(new Option(text, value));
 for (const tab of document.querySelectorAll('nav button')) tab.onclick = () => openView(tab.dataset.view);
 $('#bucket').onchange = $('#check-system').onclick = checkSystem;
+$('#release-refresh').onclick = refresh;
+$('#release-cancel').onclick = () => $('#release-dialog').close();
 $('#filters').onsubmit = event => event.preventDefault();
 $('#filters').oninput = () => {
     $('.scroll').scrollTop = 0;
@@ -1156,7 +1169,10 @@ if (!webLogin) $('#login').onsubmit = async event => {
     refresh();
 };
 if (seoul) {
-    for (const node of document.querySelectorAll('[data-view=resets], #trial-preview, dialog')) node.remove();
+    for (const node of document.querySelectorAll('[data-view=resets], #trial-preview, #preview')) node.remove();
+    if (typeof showDeployments !== 'function') {
+        for (const node of document.querySelectorAll('[data-view=deployments], #deployments, #release-dialog')) node.remove();
+    }
     $('#range option[value="0"]').remove();
     $('#range option[value="30"]').defaultSelected = true;
     $('#range').add(new Option('최근 7일', '10080'));

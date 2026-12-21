@@ -9,14 +9,14 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 export const scratch = await mkdtemp(join(tmpdir(), 'uneekor-link-smoke-'));
 const children = new Set();
 
-export function launch(name, args, env, binary) {
+export function launch(name, args, env, binary, stdin = 'ignore') {
     const ext = process.platform === 'win32' ? '.exe' : '';
     const executable = binary ?? join(root, 'target', 'debug', name + ext);
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:UNEEKOR_)?LINK_/i.test(key)));
     const child = spawn(executable, args, {
         cwd: scratch,
         env: { ...inherited, ...env },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [stdin, 'pipe', 'pipe'],
         windowsHide: true,
     });
     const output = { text: '', error: undefined };

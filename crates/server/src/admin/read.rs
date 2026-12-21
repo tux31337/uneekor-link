@@ -11,6 +11,7 @@ mod system;
 struct Reader {
     app: App,
     trial: Option<String>,
+    deployments: bool,
     seoul: bool,
     path: PathBuf,
     primary: PathBuf,
@@ -28,7 +29,13 @@ pub(super) enum Access {
 }
 
 impl Admin {
-    pub fn serve(self, app: App, primary: PathBuf, server_port: u16) -> anyhow::Result<()> {
+    pub fn serve(
+        self,
+        app: App,
+        primary: PathBuf,
+        server_port: u16,
+        catalog: Option<Arc<deployments::Catalog>>,
+    ) -> anyhow::Result<()> {
         let host = self.listener.local_addr()?.to_string();
         let auth = self.token.map(|key| format!("LinkAdmin {key}"));
         let seoul = self.readers.is_some();
@@ -50,6 +57,15 @@ impl Admin {
             .as_ref()
             .map(|_| self.log.alias("Trial", "shared-pc"));
         let mut changes = Router::new();
+        let managed = catalog.is_some();
+        ensure!(
+            !seoul || web.is_some() || !managed,
+            "read-only admin cannot serve deployments"
+        );
+        if let Some(catalog) = catalog {
+            changes = changes.merge(deployments::admin_routes(app.clone(), catalog));
+        }
+        let operators = self.operators;
         for (access, key) in [
             (Access::Pc, &reset_auth),
             (Access::Phone, &phone_auth),
@@ -100,6 +116,7 @@ impl Admin {
                 app: app.clone(),
                 seoul,
                 trial,
+                deployments: managed,
                 path: self.path,
                 primary,
                 system: system::Monitor::new(server_port)?,
@@ -124,7 +141,9 @@ impl Admin {
                     .headers()
                     .get(AUTHORIZATION)
                     .and_then(|v| v.to_str().ok());
+                let operator = key.and_then(|key| operators.get(key)).cloned();
                 let access = match key {
+                    _ if operator.is_some() => Some(Access::Read),
                     Some(k) if Some(k) == auth.as_deref() => Some(Access::Read),
                     Some(k) if Some(k) == reset_auth.as_deref() => Some(Access::Pc),
                     Some(k) if Some(k) == phone_auth.as_deref() => Some(Access::Phone),
@@ -138,6 +157,9 @@ impl Admin {
                         return StatusCode::UNAUTHORIZED.into_response();
                     };
                     req.extensions_mut().insert(access);
+                    if let Some(operator) = operator {
+                        req.extensions_mut().insert(operator);
+                    }
                     next.run(req).await
                 }
             }))
@@ -155,6 +177,17 @@ impl Admin {
                     "이 환경에 발급된 관리자 키를 입력하세요.",
                     "허용된 네트워크에서 개인 조회 키로 접속하세요. 키 발급과 회수는 서버 관리자에게 요청하세요.",
                 );
+            let (data, html) = if managed {
+                (
+                    data.route("/deployments.js", get(deployments::script)),
+                    html,
+                )
+            } else {
+                (
+                    data,
+                    html.replace("<script src=\"/deployments.js\" defer></script>", ""),
+                )
+            };
             let html = if passwords || web.is_some() {
                 let start = html.find("<form id=\"login\">").context("login form")?;
                 let end = html.find("</form>").context("login form end")? + "</form>".len();
@@ -176,7 +209,10 @@ impl Admin {
             };
             (data, html)
         } else {
-            (data, index.to_owned())
+            (
+                data.route("/deployments.js", get(deployments::script)),
+                index.to_owned(),
+            )
         };
         let index = index
             .replace("href=\"/", "href=\"")
@@ -386,6 +422,7 @@ async fn devices(
     State(r): State<Reader>,
     axum::Extension(access): axum::Extension<Access>,
 ) -> ApiResult<Json<Value>> {
+    let managed = r.deployments;
     let live = r
         .app
         .with_hub(|hub| {
@@ -423,7 +460,8 @@ async fn devices(
                 "launcher":session.and_then(|s|s.1),"monitor":session.and_then(|s|s.2),"members":relations
             }));
         }
-        let data = json!({"devices":result, "can_reset":access == Access::Pc, "can_reset_member":access == Access::Member});
+        let mut data = json!({"devices":result, "can_reset":access == Access::Pc, "can_reset_member":access == Access::Member});
+        if managed { data["deployments"]=json!(true); }
         Ok(data)
     }).await
 }

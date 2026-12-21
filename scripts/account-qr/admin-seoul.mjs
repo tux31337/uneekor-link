@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { root, startProxy } from '../local-tls.mjs';
 import { launch, scratch, stop, waitFor } from '../processes.mjs';
 import { createLinkClient } from '../../packages/mobile-client/src/index.ts';
+import { makeCatalog } from '../sign-agent-catalog.mjs';
 import { agentSocket, pcRequest } from './shared-pc.mjs';
 
 export async function checkSeoul({ app, other, keyFile, endpoint }) {
@@ -54,6 +55,23 @@ export async function checkSeoul({ app, other, keyFile, endpoint }) {
         LINK_ACCOUNT_URL: endpoint.replace('/v2/', '/') });
     await stop(trial.child);
     await start({ LINK_ADMIN_PORT: '0', LINK_ADMIN_TOKEN_FILE: first.file }, true);
+    const deployKey = await makeKey('dev.key');
+    const operators = join(scratch, 'operators.json');
+    await writeFile(operators, JSON.stringify([{ name: 'internal', role: 'dev', token_file: 'dev.key' }]));
+    await writeFile(join(scratch, 'Fixture.exe'), 'test catalog only');
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    await makeCatalog(scratch, privateKey, Date.now() + 600000, ['Fixture']);
+    const managed = { LINK_AGENT_CATALOG: join(scratch, 'catalog.json'), LINK_AGENT_OPERATORS: operators };
+    const deployment = await start({ ...managed, LINK_ACCOUNT_URL: endpoint.replace('/v2/', '/'),
+        LINK_SERVER_DB: join(scratch, 'managed.sqlite3'), LINK_ADMIN_PORT: '0', LINK_ADMIN_TOKEN_FILE: first.file });
+    const deployBase = deployment.output.text.match(/Link admin listening on (http:\/\/127\.0\.0\.1:\d+)/)[1];
+    for (const [token, role] of [[first.token, undefined], [deployKey.token, 'dev']]) {
+        const response = await fetch(deployBase + '/deployments', { headers: { Authorization: 'LinkAdmin ' + token } });
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).operator?.role, role);
+    }
+    await stop(deployment.child);
+    await start({ ...mode, ...managed }, true);
     for (const extra of ['TOKEN_FILE', 'RESET_TOKEN_FILE', 'PHONE_RESET_TOKEN_FILE', 'MEMBER_RESET_TOKEN_FILE',
         'ACCOUNT_RESET_TOKEN_FILE', 'TRIAL_RESET_TOKEN_FILE', 'VIRTUAL_PC_TOKEN_FILE', 'TEST_CERT_EXPIRES_MS']) {
         await start({ ...mode, ['LINK_ADMIN_' + extra]: first.file }, true);
@@ -93,7 +111,7 @@ export async function checkSeoul({ app, other, keyFile, endpoint }) {
     };
     assert.equal((await request('/devices')).status, 401);
     await configure([newReader, entries[1]]);
-    for (const token of ['', app.access_token, alias.token, newReader.token_sha256, randomUUID()]) {
+    for (const token of ['', app.access_token, deployKey.token, alias.token, newReader.token_sha256, randomUUID()]) {
         assert.equal((await request('/devices', token)).status, 401);
     }
     for (const path of ['/devices', '/accounts', '/system', '/attempts']) {
