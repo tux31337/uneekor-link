@@ -1,12 +1,32 @@
 # Uneekor Link
 
-**[Agent P0](docs/work/023-agent-release.md)** · Windows x64 단일 설치본을 만들고 기존 관리자 로그인으로 등록·게시·배포한다. 적용한 서버의 일반 설치 안내는 `/shared/download/`, 최신 EXE는 `/shared/download/latest.exe`다. 개발용은 `/shared/download/dev/`로 구분한다. 서울 실서버에는 아직 적용하지 않았다.
+**[Agent P0](docs/work/023-agent-release.md)** · 서울 개발 서버에서는 [DEV 설치 안내](https://54.180.163.150/shared/download/dev/)에서 Windows x64용 0.23.0을 받는다. 기존 PC는 같은 Windows 사용자와 런처로 다시 설치한다. [Admin](https://54.180.163.150/admin/)의 **Agent 배포**에서 DEV 업데이트와 복귀를 관리한다. 일반용 다운로드와 QA 배포는 열지 않았다.
 
 [개발자 테스트와 재등록](docs/work/023-developer-reset.md) · 서울 개발 서버의 [Admin](https://54.180.163.150/admin/)에서 **등록 관리**를 연다. 일반·최고 관리자는 별도 UID 연결 없이 계정을 선택해 PC와 휴대폰 등록을 해제할 수 있다. 조회 관리자는 변경할 수 없다.
 
 휴대폰에서 등록한 Windows PC의 런처를 제어하고 장비·제품 상태를 확인한다. [서울 개발 서버 019 v7](docs/work/019-launcher-software.md#서울-v7-배포-결과)에서는 등록된 Owner가 지원 PC에 [GameDay, VIEW, Refine+, AIMY 실행](docs/integration/mobile.md#게임-실행-v7-api)을 요청할 수 있다. [Pixel과 PC에서 네 제품의 실행 가능 여부](docs/work/019-launcher-software.md#pixel-제품-판정)를 대조했다. 실제 게임 창과 장비 연결 해제 검수는 남아 있다.
 
 [팀 공유용 구조도](docs/architecture.html)는 브라우저에서 오프라인으로 열 수 있다. 서비스 개요부터 명령 처리, 권한, 연결 복구와 기술 선택까지 여섯 장으로 정리했다. 갱신할 때는 [구조도 스킬](.agents/skills/link-architecture/SKILL.md)을 사용한다.
+
+## Agent 배포와 관리자 페이지
+
+**[서울 DEV 실기](docs/work/023-agent-release.md#서울-dev-복귀-검수)** · [개발용 설치 파일](https://54.180.163.150/shared/download/dev/)은 0.23.0이다. [Admin](https://54.180.163.150/admin/)의 **Agent 배포**에서 목표와 실행 버전, 최근 보고, 정상 확인 수를 함께 본다. 일반 파일은 미게시이며 QA에는 배포하지 않았다. 같은 Windows 세션에서 런처가 트레이에 있거나 별도 검수본이 실행 중이어도 교체를 보류한다.
+
+**[Windows 격리 검증](docs/work/023-agent-deployments.md#격리-시험)** · [격리 검증 스크립트](scripts/verify-deployments.ps1)는 임시 프로필 두 개로 실제 Agent를 교체한다. 빌드 후 `.\scripts\verify-deployments.ps1 -SkipBuild -ConfirmationExpiry`로 180초 차단 만료 후 감시 도구 복구를, `.\scripts\verify-deployments.ps1 -SkipBuild -Preview`로 관리자 화면을 따로 시험할 수 있다. 이 시험은 서울 v7과 기존 설치본에 영향을 주지 않는다.
+
+**[일반·필수 배포](docs/work/023-agent-release.md#admin-일반필수-배포-구분) · 로컬 작업본** · **Agent 배포 → 배포**에서 대상 버전과 배포 구분을 고른다. 기본값은 일반이다. 필수로 확정하면 채널, PC별 목표, 변경 이력과 해당 PC의 트레이에 필수 표시가 나온다.
+
+**[실시간 알림](docs/work/023-agent-release.md#실시간-알림과-중지복귀) · 로컬 작업본** · DEV 배포, QA 필수 배포, 중지와 복귀를 확정하면 온라인 대상 PC에서 새 Agent가 같은 설치의 감시 도구에 정책 확인을 요청한다. [연결이 끊긴 동안](docs/work/023-agent-release.md#재접속-시-누락-복구) 여러 번 변경되면 재접속 후 해당 PC의 최신 정책만 확인한다. 사용 중이면 보류하고, 안전 조건을 충족하면 트레이를 열지 않아도 자동 교체한다. 일반 QA 배포와 알림을 지원하지 않는 설치는 정기 확인을 유지한다. 서울에는 적용하지 않았다.
+
+**[필수 배포 보류 해소](docs/work/023-agent-release.md#필수-배포-보류-해소-감지) · 로컬 작업본** · 런처·게임 실행이나 Windows 잠금 때문에 필수 배포를 보류하면 감시 도구가 5초마다 PC에서 사용 여부를 확인한다. 런처가 트레이에서도 종료되고 게임과 잠금이 해제되면 최신 정책과 교체 조건을 다시 확인한다. 사용 중인 프로그램은 강제로 종료하지 않는다. 일반 배포의 보류와 오류는 기존처럼 1분 뒤 재시도한다.
+
+**[명령 결과 확인 대기](docs/work/023-agent-release.md#필수-배포-중-미확인-명령-결과) · 로컬 작업본** · 런처가 종료돼도 Agent가 마지막 명령 결과의 확인 응답을 받기 전에는 교체를 시작하지 않는다. 필수 배포에서 기존 Agent의 30초 확인 시간이 지나거나 [다운로드 중 새 조회 결과](docs/work/023-agent-release.md#다운로드-중-완료된-조회)가 확인을 기다리면 감시 도구가 5초마다 해당 PC의 미확인 결과를 확인한다. 직전 교체 기록과 백업을 유지하고, 모두 확인되면 최신 정책과 PC 사용 상태를 다시 검사한다. 별도로 업데이트를 요청할 필요는 없다.
+
+**[트레이에서 업데이트 확인](docs/work/023-agent-release.md#트레이-수동-확인과-적용) · 로컬 작업본** · 위 미리보기의 임시 PC에서 Windows 알림 영역의 **Uneekor Link**를 우클릭해 **업데이트 확인**을 선택한다. 실행 버전, 이 PC의 대상 버전, 변경 사항과 확인 시각을 조회한다. **지금 업데이트**를 눌러야 수동 적용을 시작한다. 배포가 바뀌면 다시 확인하고, 런처가 실행 중이면 트레이에서도 완전히 종료한 뒤 자동 재시도를 기다린다. 기존 정기 업데이트는 창과 독립적으로 동작한다. 콘솔 Enter와 `--once`는 적용까지 진행한다. 서울 DEV 설치본에는 이 메뉴가 없다.
+
+작업본의 [업데이트 확인 주기](docs/work/023-agent-release.md#상태-보고와-정기-정책-조회-분리)는 DEV·내부 QA 15분, 일반용은 등록 직후와 마지막 정상 확인부터 24시간이다. 일반용도 상태는 15분마다 보고한다. `.\scripts\verify-agent-update.ps1`로 DEV·일반용 임시 설치와 시간 경계를, `.\scripts\verify-deployments.ps1`로 QR 등록 직후 조회, 재로그인 시 상태 보고, 오프라인 기동과 보류 재시도를 확인한다. 서울 시험 PC는 기존 Updater를 사용한다.
+
+**[관리형 Updater 교체](docs/work/023-agent-release.md#updater-자체-갱신과-실패-복구)** · 로컬 작업본에서 기존 감시 도구와 다른 버전으로 다시 설치할 때는 새 EXE 옆에 같은 이름의 `.exe.updates.json`이 필요하다. [패키지 생성](docs/work/023-agent-release.md#패키지-만들기) 시 `-PreviousPackage`에 현재 **Updater**와 일치하는 `.link`를 지정한다. 자동 배포는 계속 Agent만 바꾼다. 서울 DEV의 고정 다운로드와 실제 시작프로그램은 그대로다.
 
 ## 네 제품 원격 실행 검증
 
@@ -102,6 +122,44 @@ Get-FileHash -LiteralPath target/start-019-3/dist/UneekorLinkAgent.exe -Algorith
 ```
 
 위 명령은 서울 주소를 사용하는 작업본 0.19.2를 기존 019 전달본과 다른 경로에 만든다. [격리 시험](docs/legacy.md#pc-공유-wpf와-webview2-검증)에서는 시험용 설정을 사용한다. 출력 폴더에는 EXE만 남아야 한다. 초기 설정을 마친 PC에서 [읽기 전용 점검](docs/integration/launcher.md#연결-점검)을 실행한다. [서울 주소](windows/Agent/SeoulSetup.cs)가 바뀌면 이전 자격의 서버 바인딩과 인증서를 먼저 확인한다. 설치 파일과 앱을 새 주소로 검증하기 전에는 기존 설정을 고치지 않는다.
+
+### Agent 교체와 복구 시험
+
+Windows PowerShell에서 .NET 8 Windows Desktop과 Node 24로 [격리 검사](docs/work/023-auto-update.md#1단계-임시-프로필-교체와-복구)를 실행한다. `target/qa-023-update/`의 Agent 교체 검사와 `target/qa-023-updater/`의 관리형 Updater 교체 검사를 포함한다. 후자만 실행하려면 `node scripts/verify-updater.mjs`를 사용한다. 시험 키와 임시 프로필의 시작프로그램 바로가기를 사용하며 실제 Agent 설치·자동 시작·서버 연결은 수행하지 않는다.
+
+```powershell
+.\scripts\verify-agent-update.ps1
+```
+
+[로컬 계정 시험 환경](docs/legacy.md#pc-공유-로컬-검증)을 준비한 뒤 아래 명령을 실행한다. `target/qa-023-connection/`에 루프백 전용 Agent 두 버전과 모의 런처를 빌드한다. 임시 프로필에서 [기존 설치 전환 검사](docs/work/023-auto-update.md#기존-설치-전환-검사)와 [교체 후 연결 복구](docs/work/023-auto-update.md#실제-agent의-준비와-연결-복구)를 실행해 설정·키·서버 등록, 승인 응답 유실과 해제, 명령 결과 재보고를 확인한다.
+
+`-Connection`은 기존 버전 A와 후보 B를 사용한다. 루프백 HTTPS와 일회용 서명으로 시험하며 실제 설치본·Windows 시작 프로그램·네트워크 설정은 변경하지 않는다.
+
+| 검증 범위 | 확인할 동작 |
+| --- | --- |
+| [배포 명세](docs/work/023-auto-update.md#배포-명세와-후보-다운로드)와 [중복 실행](docs/work/023-auto-update.md#시험-도구-재시작과-중복-실행) | 손상·만료·이전 정책을 거부한다. 중단한 다운로드를 이어받고 도구를 중복 실행해도 B는 한 번만 기동한다. |
+| [로그인 직후 기동](docs/work/023-auto-update.md#로그인-직후-agent-기동)과 [재시도](docs/work/023-auto-update.md#정책-조회와-다운로드-재시도) | 기존 PC ID로 다시 연결한다. 로그인·망 복구 직후와 이후 15분마다 정책을 조회한다. 전송 중단 후 1분, 5분, 이후 15분씩 기다린다. |
+| [중지와 목표 변경](docs/work/023-auto-update.md#다운로드-중지와-목표-변경)과 [저장 직후 재시작](docs/work/023-auto-update.md#정책-저장-직후-도구-재시작) | 이전 후보와 재시도를 폐기한다. 더 높은 순번으로 재배포되면 처음부터 받는다. |
+| [후보 잠금](docs/work/023-auto-update.md#후보-파일-잠금과-복구), 정책 [저장](docs/work/023-auto-update.md#정책-파일-잠금과-저장-복구)·[읽기 실패](docs/work/023-auto-update.md#정책-파일-읽기-실패와-복구) | 기존 A를 유지하고 B 적용을 막는다. 잠금이 풀리면 새 응답과 저장한 순번을 대조한다. |
+| [잠금 중 중지](docs/work/023-auto-update.md#잠금-중-처음-받은-중지와-목표-변경)와 [기록 교체 실패](docs/work/023-auto-update.md#중지와-목표-변경-기록의-교체-실패) | 서명된 철회 기록으로 재시작 후에도 이전 B의 명세·파일 요청을 차단한다. |
+| [사용 중 보류](docs/work/023-auto-update.md#사용-중-교체-보류)와 [교체 예약](docs/work/023-auto-update.md#명령과-agent-교체-예약) | 타석 사용 여부가 불분명하거나 명령·결과 처리가 남으면 교체를 보류한다. 예약 중에는 새 요청을 거절하고 기존 키의 결과를 복구한다. |
+| [응답 유실](docs/work/023-auto-update.md#예약-응답-유실과-도구-중단)과 [서버 재시작](docs/work/023-auto-update.md#서버-재시작-후-b-확정-전-명령-접수) | A의 종료 확인 전에는 A를 복구한다. 확인 후에는 원래 차단 기한을 복원한다. B가 온라인이어도 확정 대기 중에는 새 명령을 거절한다. |
+
+```powershell
+cargo build --workspace --locked
+.\scripts\verify-agent-update.ps1 -Connection
+```
+
+위 빌드를 재사용할 때 `--commands`는 명령 경합과 교체 예약 복구를, `--activity`는 사용 중 보류와 정상 교체, 로그인과 명령 복구를 검사한다. 파일 잠금과 다운로드 재시도 등 전체 회귀 검사는 위 명령에 포함된다.
+
+```powershell
+$savedArtifacts = $env:LINK_TEST_ARTIFACTS
+try {
+    $env:LINK_TEST_ARTIFACTS = (Resolve-Path 'target/qa-023-connection').Path
+    node scripts/smoke-account.mjs --shared-agent --update --commands
+    node scripts/smoke-account.mjs --shared-agent --update --activity
+} finally { $env:LINK_TEST_ARTIFACTS = $savedArtifacts }
+```
 
 ## 개발과 검증
 

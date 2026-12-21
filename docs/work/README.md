@@ -8,6 +8,9 @@
 
 | 문서 | 확인할 내용 |
 | --- | --- |
+| **[023 Windows Agent 설치와 관리자 배포](023-agent-release.md)** | 서울 DEV의 [0.23.0 복귀 #3](023-agent-release.md#서울-dev-복귀-검수)을 확인했다. [교체 확정 전 180초 차단 만료](023-agent-release.md#교체-확정-전-180초-차단-만료)는 Windows 격리 검증을 마쳤다. 다음은 [서버에서 실행 중인 조회](023-agent-release.md#재개-순서)다. |
+| **[023 관리자 페이지와 Agent 업데이트](023-agent-deployments.md)** | 임시 PC 두 대에서 DEV 배포·중지·복귀, 자동 복구와 QA 승격을 검증했다. 사내 실제 배포 전이다. |
+| **[023 Link Agent 자동 업데이트와 롤백](023-auto-update.md#예약-응답-유실과-도구-중단)** | 파일 교체 전후 서버 재시작과 [새 Agent 확정 전 명령 차단](023-agent-deployments.md#계약과-검증-근거)을 검증했다. |
 | **[최우선 · 019 PC 탭 실행 결과와 장비 상태](019-launcher-software.md#pc-탭-실행-결과와-장비-상태)** | 먼저 AIMY의 과거 실행 결과 문구와 시각을 바로잡는다. 이어서 장비 카드와 **Check software**의 새로고침을 대조하고 PC 스캔에서 안전하게 재사용할 판정 기준을 확인한다. |
 | [021 게임 정상 종료와 전환](021-game-switching.md) | [관찰 도구](021-game-switching.md#읽기-전용-실기-검수) 검증 완료. GameDay 필수 업데이트로 실행 대기. [WPF 거부 응답 구분 실패](021-game-switching.md#종료-응답-대조)로 원격 종료 보류 |
 | [020 PC 준비 상태와 실행 진단](020-pc-readiness.md) | [Pixel에서 앱 재시작과 Wi-Fi 재연결 후 Show 결과 복구](020-pc-readiness.md#pixel-결과-복구) 확인. 모바일망 전환과 게임 실행 중 복구 대기 |
