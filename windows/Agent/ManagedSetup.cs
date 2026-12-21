@@ -19,16 +19,17 @@ internal sealed class ManagedSetup : IDisposable
     private static Settings Expected => new(SeoulSetup.Origin, Channel, Metadata("UpdatePublicKey"));
     private readonly FileStream lease;
     private readonly string settings;
-    private readonly string watcher;
+    private readonly UpdaterSwitch updater;
+    private string Watcher => updater.Watcher;
     private readonly string shortcut;
     private readonly string attempt;
     private readonly string archive;
-    private bool moved, committed, createdSettings, createdShortcut, createdWatcher;
+    private bool moved, committed, createdSettings, createdShortcut, createdWatcher, switched;
 
     private ManagedSetup(string folder)
     {
         settings = Path.Combine(folder, "updater.json");
-        watcher = Path.Combine(folder, "updater", "LinkUpdater.exe");
+        updater = new UpdaterSwitch(folder);
 #if VERIFY_MANAGED_SETUP
         shortcut = Path.Combine(folder, "Uneekor Link Updater.lnk");
 #else
@@ -70,35 +71,54 @@ internal sealed class ManagedSetup : IDisposable
             using var record = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(attempt, "attempt.json")));
             if (record.RootElement.GetProperty("Phase").GetString() is not ("Committed" or "Reverted"))
                 throw new InvalidOperationException("기존 업데이트 복구를 마친 뒤 다시 설치해 주세요.");
-            // A completed receipt refers to the old EXE. Retain the backup without
-            // making the watcher mistake a deliberate reinstall for corruption.
-            Directory.Move(attempt, archive);
-            moved = true;
         }
 
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
         dynamic link = shell.CreateShortcut(shortcut);
         var exists = File.Exists(shortcut);
-        if (exists && (!string.Equals((string)link.TargetPath, watcher, StringComparison.OrdinalIgnoreCase) ||
+        var guarded = updater.CheckInstallation();
+        if (exists && ((!string.Equals((string)link.TargetPath, Watcher, StringComparison.OrdinalIgnoreCase) &&
+                        !(guarded && string.Equals((string)link.TargetPath, updater.Bootstrap, StringComparison.OrdinalIgnoreCase))) ||
                        (string)link.Arguments != "--watch"))
             throw new InvalidOperationException("기존 시작 프로그램의 Link Updater 경로를 확인하세요.");
 
-        var directory = Path.GetDirectoryName(watcher)!;
-        Directory.CreateDirectory(directory);
-        if (!File.Exists(watcher))
+        var directory = Path.GetDirectoryName(Watcher)!;
+        void SaveShortcut(string target)
         {
+            var temp = Path.Combine(Path.GetDirectoryName(shortcut)!, Path.GetRandomFileName() + ".lnk");
+            try
+            {
+                dynamic next = shell.CreateShortcut(temp);
+                next.TargetPath = target;
+                next.WorkingDirectory = directory;
+                next.Arguments = "--watch";
+                next.WindowStyle = 7;
+                next.Save();
+                File.Move(temp, shortcut, true);
+            }
+            finally { File.Delete(temp); }
+        }
+        Directory.CreateDirectory(directory);
+        if (!File.Exists(Watcher))
+        {
+            if (File.Exists(settings)) throw new InvalidDataException();
             var temp = Path.Combine(directory, Path.GetRandomFileName());
             try
             {
                 File.Copy(source, temp);
                 if (AgentBuild.Hash(source) != AgentBuild.Hash(temp)) throw new InvalidDataException();
-                File.Move(temp, watcher);
+                File.Move(temp, Watcher);
                 createdWatcher = true;
             }
             finally { File.Delete(temp); }
         }
         else if (!File.Exists(settings))
             throw new InvalidOperationException("기존 업데이트 도구 설정을 확인하세요.");
+        else if (AgentBuild.Hash(source) != AgentBuild.Hash(Watcher))
+        {
+            updater.Replace(source, () => SaveShortcut(updater.Bootstrap));
+            switched = true;
+        }
         if (!File.Exists(settings))
         {
             using var output = File.Open(settings, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -106,14 +126,16 @@ internal sealed class ManagedSetup : IDisposable
             JsonSerializer.Serialize(output, Expected);
             output.Flush(true);
         }
-        if (!exists)
+        if (!exists && !switched)
         {
-            link.TargetPath = watcher;
-            link.WorkingDirectory = directory;
-            link.Arguments = "--watch";
-            link.WindowStyle = 7;
-            link.Save();
+            SaveShortcut(guarded ? updater.Bootstrap : Watcher);
             createdShortcut = true;
+        }
+        if (Directory.Exists(attempt))
+        {
+            // Do not archive the Agent receipt until the independent watcher switch succeeded.
+            Directory.Move(attempt, archive);
+            moved = true;
         }
     }
 
@@ -128,15 +150,15 @@ internal sealed class ManagedSetup : IDisposable
                 if (moved) Directory.Move(archive, attempt);
                 if (createdShortcut) File.Delete(shortcut);
                 if (createdSettings) File.Delete(settings);
-                if (createdWatcher) File.Delete(watcher);
+                if (createdWatcher) File.Delete(Watcher);
             }
         }
         finally { lease.Dispose(); }
 #if !VERIFY_MANAGED_SETUP
-        if (committed)
+        if (committed && !switched)
         {
-            using var process = Process.Start(new ProcessStartInfo(watcher, "--watch") {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(watcher)!
+            using var process = Process.Start(new ProcessStartInfo(Watcher, "--watch") {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(Watcher)!
             });
         }
 #endif

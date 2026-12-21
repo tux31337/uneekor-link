@@ -40,7 +40,7 @@ internal enum UpdatePoint { Checking, Prepared, Stopped, Replaced, Ready, Commit
 internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuild candidate,
     IUpdateHost host, Action<UpdatePoint>? checkpoint = null)
 {
-    private sealed record Attempt(AgentBuild Previous, AgentBuild Candidate, UpdatePhase Phase);
+    internal sealed record Attempt(AgentBuild Previous, AgentBuild Candidate, UpdatePhase Phase);
 
     private readonly string target = Path.Combine(profile, "app", "UneekorLinkAgent.exe");
     private readonly string folder = Path.Combine(profile, "update");
@@ -67,12 +67,29 @@ internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuil
         finally { File.Delete(temp); }
     }
 
-    internal UpdatePhase Apply(string source, ITransitionCheck? transition = null, Func<UpdatePoint, bool>? canReplace = null)
+    internal UpdatePhase Apply(string source, ITransitionCheck? transition = null,
+        Func<UpdatePoint, bool>? canReplace = null, Attempt? prior = null)
     {
         using var setup = LockSetup();
         // A new installation check must never resume a different attempt or stop A on a failed read.
         if (transition != null && (File.Exists(State) || !transition.CanBegin())) return UpdatePhase.Deferred;
+        if (prior != null && (prior.Phase is not (UpdatePhase.Committed or UpdatePhase.Reverted) ||
+            (prior.Phase == UpdatePhase.Committed ? prior.Candidate : prior.Previous) != previous ||
+            ReadAttempt(State, prior.Previous, prior.Candidate) != prior || !previous.Matches(target)))
+            return UpdatePhase.Manual;
         if (canReplace?.Invoke(UpdatePoint.Checking) == false) return UpdatePhase.Deferred;
+        // Login needs the committed record and backup in place until the reservation succeeds.
+        var archive = Path.Combine(profile, "last-update");
+        if (prior != null)
+        {
+            if (Directory.Exists(archive))
+            {
+                foreach (var name in new[] { "previous.exe", "attempt.json", "candidate.exe" })
+                    File.Delete(Path.Combine(archive, name));
+                Directory.Delete(archive);
+            }
+            Directory.Move(folder, archive);
+        }
         var createdFolder = !Directory.Exists(folder);
         Directory.CreateDirectory(folder);
         if (File.Exists(State)) return Resume();
@@ -137,6 +154,7 @@ internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuil
             if (prepared) File.Delete(State);
             // Login treats an update directory without an attempt as interrupted recovery.
             if (createdFolder) Directory.Delete(folder);
+            if (prior != null) Directory.Move(archive, folder);
             return UpdatePhase.Deferred;
         }
     }
@@ -168,10 +186,10 @@ internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuil
         return Resume();
     }
 
-    private Attempt? ReadAttempt()
+    private static Attempt? ReadAttempt(string path, AgentBuild previous, AgentBuild candidate)
     {
         Attempt? attempt;
-        try { attempt = JsonSerializer.Deserialize<Attempt>(File.ReadAllBytes(State)); }
+        try { attempt = JsonSerializer.Deserialize<Attempt>(File.ReadAllBytes(path)); }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
             return null;
@@ -180,12 +198,17 @@ internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuil
     }
 
     // Caller holds setup.lock. Login must never complete or undo an interrupted replacement.
-    internal AgentBuild? LoginBuild()
+    internal AgentBuild? LoginBuild() => LoginBuild(profile, previous, candidate);
+
+    internal static AgentBuild? LoginBuild(string profile, AgentBuild previous, AgentBuild? candidate)
     {
+        var folder = Path.Combine(profile, "update");
+        var target = Path.Combine(profile, "app", "UneekorLinkAgent.exe");
         if (!Directory.Exists(folder)) return previous.Matches(target) ? previous : null;
-        return ReadAttempt()?.Phase switch
+        if (candidate == null) return null;
+        return ReadAttempt(Path.Combine(folder, "attempt.json"), previous, candidate)?.Phase switch
         {
-            UpdatePhase.Committed when candidate.Matches(target) && previous.Matches(Backup) => candidate,
+            UpdatePhase.Committed when candidate.Matches(target) && previous.Matches(Path.Combine(folder, "previous.exe")) => candidate,
             UpdatePhase.Reverted when previous.Matches(target) => previous,
             _ => null
         };
@@ -193,7 +216,7 @@ internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuil
 
     private UpdatePhase Resume()
     {
-        return ReadAttempt()?.Phase switch
+        return ReadAttempt(State, previous, candidate)?.Phase switch
         {
             UpdatePhase.Prepared or UpdatePhase.Restoring => Restore(),
             // A communication outage alone must neither replace B nor release its backup.

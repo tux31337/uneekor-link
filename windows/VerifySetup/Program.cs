@@ -6,6 +6,9 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using UneekorLauncher.Link;
+#if VERIFY_MANAGED_SETUP
+using Uneekor.Link.Updates;
+#endif
 
 internal static class SetupTests
 {
@@ -17,6 +20,13 @@ internal static class SetupTests
     [STAThread]
     private static void Main(string[] args)
     {
+#if VERIFY_MANAGED_SETUP
+        if (args is ["--watch"] or ["--install-trial"])
+        {
+            Environment.ExitCode = UpdaterTests.Child(args);
+            return;
+        }
+#endif
         if (args is ["--update"])
         {
             UpdateTests.Run();
@@ -54,6 +64,9 @@ internal static class SetupTests
         Check(AgentPipe.Config == config, "profile isolation");
         try
         {
+#if VERIFY_MANAGED_SETUP
+            if (args is ["--updater", var scenario]) { UpdaterTests.Run(temp.FullName, scenario); return; }
+#endif
             if (args is ["--ui"]) { VerifyDialog(config); return; }
             VerifyCompatibility(temp.FullName);
             VerifyInstall(temp.FullName, config);
@@ -65,7 +78,20 @@ internal static class SetupTests
                 using var lease = AgentRestart.Acquire(temp.FullName);
             }
             if (temp.Parent!.FullName == Path.TrimEndingDirectorySeparator(Path.GetTempPath()) &&
-                temp.Name.StartsWith("link017-")) temp.Delete(true);
+                temp.Name.StartsWith("link017-"))
+            {
+                // Windows can still deny deletion of the mapped EXE after the test process exits.
+                var image = Path.Combine(temp.FullName, "app", "UneekorLinkAgent.exe");
+                for (var retry = 0; File.Exists(image); retry++)
+                {
+                    try { File.Delete(image); break; }
+                    catch (Exception e) when (retry < 50 && e is IOException or UnauthorizedAccessException)
+                    {
+                        Thread.Sleep(100);
+                    }
+                }
+                temp.Delete(true);
+            }
         }
     }
 
@@ -122,9 +148,18 @@ internal static class SetupTests
             var updater = Path.Combine(dir, "updater", "LinkUpdater.exe");
             Check(AgentBuild.Hash(updater) == AgentBuild.Hash(SeoulSetup.InstalledPath), "updater copy");
             Check(File.Exists(Path.Combine(dir, "Uneekor Link Updater.lnk")), "isolated login shortcut");
+#if VERIFY_MANAGED_SETUP
+            VerifyPolicySchedule();
+            VerifyTrayPackage();
+            VerifyJournalHold(dir);
+            VerifyPendingStartup(dir, config, pending);
+            var channel = ManagedSetup.Channel;
+#else
+            const string channel = "DEV";
+#endif
             var content = File.ReadAllText(settings);
-            Check(content.Contains("DEV") && content.Contains(SeoulSetup.Origin), "update channel");
-            File.WriteAllText(settings, content.Replace("DEV", "QA"));
+            Check(content.Contains(channel) && content.Contains(SeoulSetup.Origin), "update channel");
+            File.WriteAllText(settings, content.Replace(channel, channel == "DEV" ? "QA" : "DEV"));
             try { AgentInstall.Install(InstallProfile.Read(config), second, false); throw new Exception("changed channel"); }
             catch (InvalidOperationException) { }
             File.WriteAllText(settings, content);
@@ -177,6 +212,149 @@ internal static class SetupTests
         }
         Console.WriteLine("PASS discovery, install, running Agent restart, key reuse, path repair, recovery, server switch");
     }
+
+#if VERIFY_MANAGED_SETUP
+    private static void VerifyTrayPackage()
+    {
+        using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var point = key.ExportParameters(false).Q;
+        var publicKey = "04" + Convert.ToHexString(point.X!) + Convert.ToHexString(point.Y!);
+        const string notes = "연결 복구 개선\nFix <img> & restore";
+        var target = new Release("1.0-dev", 10, new string('A', 64), 1800000000000, "test-build-signature");
+        var data = System.Text.Encoding.UTF8.GetBytes($"UneekorLinkSetup/v1\n{target.Signature}\ndev\n{notes}");
+        var signature = Convert.ToHexString(key.SignData(data, System.Security.Cryptography.HashAlgorithmName.SHA256));
+        var package = new Package(target, "dev", notes, signature);
+        package.Verify(target, publicKey);
+        foreach (var altered in new[] { package with { Notes = notes + "!" }, package with { Audience = "qa" },
+            package with { Build = target with { Id = "2.0-dev" } } })
+        {
+            try { altered.Verify(target, publicKey); throw new Exception("accepted mismatched notes"); }
+            catch (InvalidDataException) { }
+        }
+        var offer = new UpdateOffer(Guid.NewGuid(), 7, target, notes, false);
+        var policy = new Policy(7, target, true, [target]);
+        Check(offer.Matches(policy) && !offer.Matches(policy with { Revision = 8 }) &&
+            !offer.Matches(policy with { Required = true }) &&
+            (offer with { Required = true }).Matches(policy with { Required = true }) &&
+            !offer.Matches(policy with { Target = null }) &&
+            !offer.Matches(policy with { Target = target with { Sha256 = new string('B', 64) } }), "tray selection");
+        Console.WriteLine("PASS signed tray notes, audience, changed build, requirement and policy revision");
+        var required = policy with { Required = true };
+        foreach (var reason in new[] { "launcher", "game", "session" })
+            Check(required.WatchActivity(7, reason) && !policy.WatchActivity(7, reason) &&
+                !required.WatchActivity(6, reason) && !(required with { Target = null }).WatchActivity(7, reason),
+                "only current required targets watch activity");
+        foreach (var phase in new[] { "busy", "waiting", "storage", "failed", "blocked", "verified", "stopped" })
+            Check(!required.WatchActivity(7, phase), "no local wake for " + phase);
+        Console.WriteLine("PASS required activity holds, superseded policy, ordinary deployment and retry fallback");
+    }
+
+    private static void VerifyJournalHold(string dir)
+    {
+        var target = new Release("B", 10, new string('B', 64), 1800000000000, "test-build-signature");
+        var required = new Policy(7, target, true, [target], Required: true);
+        var device = Guid.NewGuid();
+        var folder = Directory.CreateDirectory(Path.Combine(dir, device.ToString("D"))).FullName;
+        using var watcher = new LocalHolds { Device = device };
+        using var reporter = new LocalHolds();
+        using var journal = new Journal(folder);
+        var first = Guid.NewGuid();
+        var last = Guid.NewGuid();
+        journal.Save(first, new("device_connected", 1));
+        journal.Save(last, new("device_connected", 2));
+        reporter.Update(required, 7, "waiting", "A", pendingResult: true);
+        journal.Acknowledge(first);
+        Check(!watcher.ShouldCheckActivity(dir), "another result is still pending");
+        var temp = Path.Combine(folder, $"{last:D}.pending.tmp");
+        File.WriteAllText(temp, "");
+        journal.Acknowledge(last);
+        Check(!watcher.ShouldCheckActivity(dir), "journal write in progress");
+        File.Delete(temp);
+        Check(watcher.ShouldCheckActivity(dir), "last acknowledgement wakes the watcher");
+        watcher.Reset();
+        Check(!watcher.ShouldCheckActivity(dir), "consumed journal hold");
+        foreach (var policy in new[] { required with { Required = false }, required with { Online = false },
+            required with { Revision = 8 }, required with { Target = null } })
+        {
+            reporter.Update(policy, 7, "waiting", "A", pendingResult: true);
+            Check(!watcher.ShouldCheckActivity(dir), "no current online required target");
+        }
+        reporter.Update(required, 7, "waiting", "A", pendingResult: false);
+        Check(!watcher.ShouldCheckActivity(dir), "registration or connection wait");
+        reporter.Update(required, 7, "waiting", "B", pendingResult: true);
+        Check(!watcher.ShouldCheckActivity(dir), "already running B");
+        reporter.Update(required, 7, "busy", "A", pendingResult: true);
+        Check(!watcher.ShouldCheckActivity(dir), "server reservation refused");
+        Console.WriteLine("PASS required journal hold, multiple results, superseded policy and unrelated waits");
+    }
+
+    private static void VerifyPolicySchedule()
+    {
+        const long start = 1_800_000_000_000;
+        const long quarterHour = 15 * 60 * 1000;
+        const long day = 24 * 60 * 60 * 1000;
+        var device = Guid.NewGuid();
+        var legacy = JsonSerializer.Deserialize<Receipt>(JsonSerializer.Serialize(new {
+            Device = device, Channel = "QA", Revision = 3, Counter = 42, Failed = new[] { "bad" }
+        }))!;
+        Check(legacy.UntilPolicy(start, "user") == TimeSpan.Zero && legacy.Counter == 42 &&
+            legacy.Failed.SequenceEqual(["bad"]), "first check with existing receipt");
+        var saved = legacy with { LastCheck = new PolicyCheck(start, "A-user", "verified") };
+        var dev = saved with { Channel = "DEV" };
+        var installed = saved with { Channel = ManagedSetup.Channel };
+        var expected = ManagedSetup.Audience == "user" ? day : quarterHour;
+        Check(installed.UntilPolicy(start, ManagedSetup.Audience) == TimeSpan.FromMilliseconds(expected),
+            "installation audience");
+        Check(Receipt.ReportInterval == TimeSpan.FromMinutes(15), "recent status");
+        Check(dev.UntilPolicy(start + quarterHour - 1, "dev") == TimeSpan.FromMilliseconds(1) &&
+            dev.UntilPolicy(start + quarterHour, "dev") == TimeSpan.Zero &&
+            saved.UntilPolicy(start + quarterHour, "qa") == TimeSpan.Zero, "internal cadence");
+        for (var elapsed = quarterHour; elapsed < day; elapsed += quarterHour)
+        {
+            saved = saved with { Counter = saved.Counter + 1 };
+            saved = JsonSerializer.Deserialize<Receipt>(JsonSerializer.Serialize(saved))!;
+            Check(saved.UntilPolicy(start + elapsed, "user") == TimeSpan.FromMilliseconds(day - elapsed),
+                "status after restart never postpones the daily check");
+        }
+        Check(saved.UntilPolicy(start + day - 1, "user") == TimeSpan.FromMilliseconds(1) &&
+            saved.UntilPolicy(start + day, "user") == TimeSpan.Zero &&
+            saved.UntilPolicy(start + day * 3, "user") == TimeSpan.Zero, "due and missed days");
+        Check(saved.UntilPolicy(start - 1, "user") == TimeSpan.Zero &&
+            (saved with { Retry = true }).UntilPolicy(start, "user") == TimeSpan.Zero &&
+            (saved with { Pending = new Pending(new Ticket(Guid.NewGuid(), Guid.NewGuid()), 3, "B") })
+                .UntilPolicy(start, "user") == TimeSpan.Zero, "clock correction, retry and recovery");
+        Console.WriteLine($"PASS {ManagedSetup.Audience} installation, DEV/QA 15 min, user 24 h, 95 reports, restart and retry");
+    }
+
+    private static void VerifyPendingStartup(string dir, string config, string pending)
+    {
+        var key = File.ReadAllBytes(pending);
+        using (AgentRestart.Acquire(dir)) { }
+        var pid = config + ".pid";
+        File.Delete(pid);
+        var watch = new Uneekor.Link.Updates.AgentWatch(dir);
+        foreach (var name in new[] { "agent.lock", "setup.lock", "updater.lock" })
+        {
+            using var held = File.Open(Path.Combine(dir, name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            watch.Check();
+            Check(!File.Exists(pid), "occupied " + name);
+        }
+        File.Move(config, config + ".disabled");
+        watch.Check();
+        Check(!File.Exists(pid), "disabled profile");
+        File.Move(config + ".disabled", config);
+        var update = Directory.CreateDirectory(Path.Combine(dir, "update"));
+        watch.Check();
+        Check(!File.Exists(pid), "incomplete replacement");
+        update.Delete();
+        watch.Check();
+        Check(SpinWait.SpinUntil(() => File.Exists(pid), TimeSpan.FromSeconds(5)), "pending login");
+        var first = File.ReadAllText(pid);
+        new Uneekor.Link.Updates.AgentWatch(dir).Check();
+        Check(File.ReadAllText(pid) == first && File.ReadAllBytes(pending).SequenceEqual(key), "pending kept");
+        Console.WriteLine("PASS offline pending login, locks, disabled profile, interrupted replacement and single Agent");
+    }
+#endif
 
     private static void VerifyDialog(string config)
     {

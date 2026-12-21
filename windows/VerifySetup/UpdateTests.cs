@@ -183,6 +183,33 @@ internal static class UpdateTests
         OccupiedDuringUpdate(afterStop: true);
 
         Prepare();
+        using (var host = new UpdateHost(folder))
+        {
+            Check(host.Start(old) == AgentStart.Ready, "A running before first swap");
+            var first = new AgentUpdate(folder, old, next, host);
+            Check(first.Apply(b) == UpdatePhase.Committed, "B committed before rollback");
+            var prior = new AgentUpdate.Attempt(old, next, UpdatePhase.Committed);
+            var record = AgentBuild.Hash(state);
+            var rollback = new AgentUpdate(folder, next, old, host);
+            foreach (var denied in new[] { UpdatePoint.Checking, UpdatePoint.Prepared, UpdatePoint.Stopped })
+            {
+                host.Starts.Clear();
+                var result = rollback.Apply(a, canReplace: point => point != denied, prior: prior);
+                Check(result == UpdatePhase.Deferred && host.Running, "rollback deferred at " + denied);
+                Check(host.Starts.SequenceEqual(denied == UpdatePoint.Stopped ? [next.Id] : Array.Empty<string>()),
+                    "only restart B if stopped");
+                Check(AgentBuild.Hash(state) == record && first.LoginBuild() == next, "B and A backup preserved");
+                Preserved();
+                Console.WriteLine("PASS prior record, backup and login after deferral at " + denied);
+            }
+            File.WriteAllText(state, "{");
+            Check(rollback.Apply(a, canReplace: _ => throw new Exception("reserved with changed record"), prior: prior)
+                == UpdatePhase.Manual && File.ReadAllText(state) == "{" && old.Matches(backup) && next.Matches(target),
+                "a changed record must not be archived");
+            Console.WriteLine("PASS changed prior record prevents reservation");
+        }
+
+        Prepare();
         using var guard = new UpdateHost(folder);
         var guarded = new AgentUpdate(folder, old, next, guard);
         try { guarded.Apply(a); throw new Exception("invalid candidate accepted"); }

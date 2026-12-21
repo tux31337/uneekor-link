@@ -4,10 +4,13 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Using Remove="System.Windows.Forms;System.Drawing" />
+    <Compile Include="../../scripts/account-qr/TrayProbe.cs" Condition="'$(Configuration)' == 'Debug'" />
     <None Update="Set-LinkUpdater.ps1" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../Shared/*.cs" />
     <Compile Include="../Agent/PcCredential.cs" />

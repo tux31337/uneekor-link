@@ -35,6 +35,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
             ws.Options.CollectHttpResponseDetails = true;
             ws.Options.SetRequestHeader("Link-Protocol", "6");
             ws.Options.SetRequestHeader("Link-Game-Start", "7");
+            ws.Options.SetRequestHeader("Link-Policy-Notifications", "1");
             ws.Options.SetRequestHeader("Authorization", "Bearer " + deviceToken);
             var lifetime = Stopwatch.StartNew();
             try
@@ -196,13 +197,31 @@ internal sealed class LinkClient(LauncherTarget launcher)
         }
         foreach (var (id, result) in journal.Unconfirmed()) await Report(id, result);
 
+        long lastNotification = 0;
+        async Task<JsonElement> NextCommand()
+        {
+            while (true)
+            {
+                var message = await ReceiveAsync(ws, stop);
+                var type = message.GetProperty("type").GetString();
+                if (type == "heartbeat_ack") continue;
+                if (type != "policy_changed") return message;
+                if (message.TryGetProperty("revision", out var value) && value.ValueKind == JsonValueKind.Number &&
+                    value.TryGetInt64(out var revision) && revision > lastNotification)
+                {
+                    lastNotification = revision;
+                    UpdateSignals.NotifyWatcher();
+                }
+            }
+        }
+
         (Guid Id, LinkAction Action, Guid? Instance, SoftwareRequest? Software)? offered = null;
         var elapsed = new Stopwatch();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
         var tick = timer.WaitForNextTickAsync(stop).AsTask();
+        var receive = NextCommand();
         while (true)
         {
-            var receive = ReceiveAsync(ws, stop);
             while (await Task.WhenAny(tick, receive) == tick)
             {
                 await tick;
@@ -210,8 +229,9 @@ internal sealed class LinkClient(LauncherTarget launcher)
                 tick = timer.WaitForNextTickAsync(stop).AsTask();
             }
             var frame = await receive;
+            // Keep consuming notifications during a long WPF observation, with one socket reader.
+            receive = NextCommand();
             var type = frame.GetProperty("type").GetString();
-            if (type == "heartbeat_ack") continue;
             Guid command_id = frame.GetProperty("command_id").GetGuid();
             switch (type)
             {

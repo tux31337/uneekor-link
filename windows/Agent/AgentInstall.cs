@@ -6,6 +6,37 @@ using System.Text.Json;
 
 namespace UneekorLauncher.Link;
 
+internal static class UpdateSignals
+{
+    private static readonly string Profile =
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AgentPipe.Config.ToUpperInvariant())));
+    internal static readonly string Retry = @"Local\Uneekor.Link.UpdateRetry." + Profile;
+    private static readonly string PolicyChanged = @"Local\Uneekor.Link.PolicyChanged." + Profile;
+
+    // The tray, --once and the watcher share this flag. It never authorizes a replacement.
+    internal static EventWaitHandle ActivityHold() =>
+        new(false, EventResetMode.ManualReset, @"Local\Uneekor.Link.ActivityHold." + Profile);
+    internal static EventWaitHandle JournalHold() =>
+        new(false, EventResetMode.ManualReset, @"Local\Uneekor.Link.JournalHold." + Profile);
+
+    // Both a download and the watcher must see a change. Only the watcher clears it under updater.lock.
+    internal static EventWaitHandle ListenForChanges() => new(false, EventResetMode.ManualReset, PolicyChanged);
+
+    internal static void NotifyWatcher()
+    {
+        // An older or stopped watcher has no listener. Never start a process from a socket frame.
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(PolicyChanged, out var signal))
+                using (signal) signal.Set();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        {
+            // The scheduled policy check is independent of the Agent command connection.
+        }
+    }
+}
+
 // The installer can ask this user's Agent to release its profile. Never kill a
 // process by name: another profile may be running in the same Windows session.
 internal sealed class AgentRestart : IDisposable

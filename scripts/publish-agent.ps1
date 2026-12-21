@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)] [string]$Notes,
     [Parameter(Mandatory)] [DateTimeOffset]$Expires,
     [Parameter(Mandatory)] [string]$Output,
+    [string]$PreviousPackage,
     [string]$CompanyThumbprint,
     [uri]$TimestampServer
 )
@@ -18,6 +19,7 @@ $Audience = $Audience.ToLowerInvariant()
 $channel = if ($Audience -eq 'dev') { 'DEV' } else { 'QA' }
 $PrivateKey = (Resolve-Path -LiteralPath $PrivateKey).Path
 $Notes = (Resolve-Path -LiteralPath $Notes).Path
+if ($PreviousPackage) { $PreviousPackage = (Resolve-Path -LiteralPath $PreviousPackage).Path }
 if (Test-Path -LiteralPath $Output) { throw 'Choose a new output folder for this release.' }
 $destination = (New-Item -ItemType Directory -Path $Output).FullName
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
@@ -43,6 +45,17 @@ try {
     }
     node scripts/package-agent.mjs $PrivateKey $exe $id $Audience $Expires.ToString('o') $Notes "$destination\$id.link"
     if ($LASTEXITCODE -ne 0) { throw 'Release signing failed' }
+    if ($PreviousPackage) {
+        # Carry just the two signed release descriptions, never the publishing key.
+        $pair = foreach ($path in $PreviousPackage, "$destination\$id.link") {
+            $reader = [IO.File]::OpenText($path)
+            try { $package = $reader.ReadLine() | ConvertFrom-Json }
+            finally { $reader.Dispose() }
+            if ($package.audience -cne $Audience) { throw 'Updater audience mismatch' }
+            $package.build
+        }
+        [IO.File]::WriteAllText("$exe.updates.json", ($pair | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    }
     $catalog = @{public_key=$key;builds=@()} | ConvertTo-Json
     [IO.File]::WriteAllText("$destination\catalog.json",$catalog,[Text.UTF8Encoding]::new($false))
     Get-FileHash -LiteralPath $exe,"$destination\$id.link" -Algorithm SHA256

@@ -33,12 +33,19 @@ try {
     } else {
         $testKey = '04' + ('01' * 64)
         $options = @('-p:SeoulRelease=true','-p:ManagedSetupTrial=true',"-p:UpdatePublicKey=$testKey",
-            '-p:UpdateChannel=DEV','-p:UpdateAudience=dev','-p:PublishSingleFile=true',
+            '-p:PublishSingleFile=true',
             '-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true')
-        dotnet publish $project -c Release @options --artifacts-path "$output/build-install" -o "$output/install"
-        if ($LASTEXITCODE -ne 0) { throw 'Managed setup build failed' }
-        & "$output/install/VerifySetup.exe"
-        if ($LASTEXITCODE -ne 0) { throw 'Managed setup checks failed' }
+        foreach ($audience in 'dev', 'user') {
+            $channel = if ($audience -eq 'dev') { 'DEV' } else { 'QA' }
+            $target = if ($audience -eq 'dev') { 'install' } else { 'install-user' }
+            dotnet publish $project -c Release @options "-p:UpdateChannel=$channel" "-p:UpdateAudience=$audience" `
+                --artifacts-path "$output/build-$target" -o "$output/$target"
+            if ($LASTEXITCODE -ne 0) { throw "Managed $audience setup build failed" }
+            & "$output/$target/VerifySetup.exe"
+            if ($LASTEXITCODE -ne 0) { throw "Managed $audience setup checks failed" }
+        }
+        node scripts/verify-updater.mjs
+        if ($LASTEXITCODE -ne 0) { throw 'Managed updater replacement failed' }
         & "$output/A/VerifySetup.exe" --update
         if ($LASTEXITCODE -ne 0) { throw 'Agent update checks failed' }
     }

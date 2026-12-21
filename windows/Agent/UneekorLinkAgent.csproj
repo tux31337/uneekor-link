@@ -20,12 +20,15 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(SeoulRelease)' == 'true' and '$(UpdatePublicKey)' != ''">
     <DefineConstants>$(DefineConstants);MANAGED_SETUP</DefineConstants>
+    <UseWindowsForms>true</UseWindowsForms>
     <StartupObject>UneekorLauncher.Link.Program</StartupObject>
   </PropertyGroup>
   <PropertyGroup Condition="'$(ManagedSetupTrial)' == 'true'">
     <DefineConstants>$(DefineConstants);VERIFY_MANAGED_SETUP</DefineConstants>
+    <SelfContained Condition="'$(UpdaterSwitchTrial)' == 'true'">false</SelfContained>
   </PropertyGroup>
   <ItemGroup Condition="'$(SeoulRelease)' == 'true' and '$(UpdatePublicKey)' != ''">
+    <Using Remove="System.Windows.Forms;System.Drawing" />
     <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
     <AssemblyMetadata Include="UpdateAudience" Value="$(UpdateAudience)" />
     <AssemblyMetadata Include="UpdateChannel" Value="$(UpdateChannel)" />
