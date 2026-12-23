@@ -600,6 +600,45 @@ async fn submit(
     Ok((StatusCode::ACCEPTED, Json(cmd)))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryQuery {
+    cursor: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn command_history(
+    State(app): State<App>,
+    headers: HeaderMap,
+    query: Result<axum::extract::Query<HistoryQuery>, axum::extract::rejection::QueryRejection>,
+) -> ApiResult<impl IntoResponse> {
+    let owner = app.auth.owner(&headers).await?;
+    let invalid = || ApiError::new(StatusCode::BAD_REQUEST, "invalid_page");
+    let axum::extract::Query(HistoryQuery { cursor, limit }) = query.map_err(|_| invalid())?;
+    let limit = limit.unwrap_or(20);
+    if !(1..=100).contains(&limit) {
+        return Err(invalid());
+    }
+    let version = app_version(&headers);
+    let page = app
+        .with_hub(move |hub| {
+            if let Some(id) = &cursor {
+                let mut cmd = hub.store.command(&owner, id)?.ok_or_else(invalid)?;
+                if !app_command(&mut cmd, version, hub.store.shared()) {
+                    return Err(invalid());
+                }
+            }
+            Ok(hub
+                .store
+                .command_history(&owner, cursor.as_deref(), limit, version)?)
+        })
+        .await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(page),
+    ))
+}
+
 async fn command(
     State(app): State<App>,
     headers: HeaderMap,
@@ -759,6 +798,10 @@ async fn main() -> anyhow::Result<()> {
         limits.route(Group::Submit, post(submit)).route_layer(
             axum::middleware::from_fn_with_state(app.log.clone(), admin::trace),
         ),
+    )
+    .route(
+        "/v1/commands",
+        limits.route(Group::Read, get(command_history)),
     )
     .route("/v1/commands/{id}", limits.route(Group::Read, get(command)))
     .route(

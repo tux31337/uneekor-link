@@ -59,7 +59,7 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
         return 'get ' + path.slice(prefix.length);
     });
     assert.equal(sockets.length, 2);
-    assert.equal(requests.length, 21);
+    assert.equal(requests.length, 22);
     assert.deepEqual([...requests.map(r => r.method + ' ' + r.path), ...sockets].sort(), routes.sort());
     assert.equal(new Set(requests.map(r => r.op.operationId)).size, requests.length);
     for (const path of ['/v1/commands', '/v1/access/{id}', '/v1/devices/{id}/unlink/preview', '/v1/devices/{id}/unlink']) {
@@ -206,7 +206,7 @@ test('mobile HTTP examples cover every app route with the right headers, IDs and
         assert.ok(route, line);
         const { op } = route;
         const required = ['Host: ' + base.host, 'Authorization: Bearer <access_token>', 'Client-Id: <client_id>'];
-        if (op.operationId === 'devices') required.push('Link-Protocol: 6');
+        if (['devices', 'commandHistory'].includes(op.operationId)) required.push('Link-Protocol: 6');
         if ((op.security ?? api.security).every(s => s.ControllerToken)) required.push('Link-Controller-Token: <controller_token>');
         if (op.requestBody) required.push('Content-Type: application/json');
         assert.deepEqual(headers.sort(), required.sort(), line);

@@ -79,6 +79,11 @@ export interface SoftwareReport {
     products: SoftwareProduct[];
 }
 
+export interface CommandPage {
+    commands: Command[];
+    next_cursor: string | null;
+}
+
 /** Only available on a fresh, authenticated single-command GET. Never cache on a device or history row. */
 export interface CommandDetail extends Command {
     software?: SoftwareReport;
@@ -454,6 +459,12 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
             request<{ device_id: string | null }>('/v1/first-pc/status', { controller_token: controllerToken }),
         approvePairing: (name: string, code: string) => request<{ approved: true }>('/v1/pairings/approve', { name, code }),
         revokeDevice: (deviceId: string) => request<{ revoked: true }>('/v1/devices/' + encodeURIComponent(deviceId), undefined, 'DELETE'),
+        commandHistory: ({ cursor, limit }: { cursor?: string; limit?: number } = {}) => {
+            const query: string[] = [];
+            if (cursor !== undefined) query.push('cursor=' + encodeURIComponent(cursor));
+            if (limit !== undefined) query.push('limit=' + encodeURIComponent(String(limit)));
+            return request<CommandPage>('/v1/commands' + (query.length ? '?' + query.join('&') : ''));
+        },
         command: (id: string, controllerToken?: string) =>
             request<CommandDetail>('/v1/commands/' + encodeURIComponent(id), undefined, 'GET', controllerToken).then(readDetail),
         softwareStatus: (deviceId: string, requestKey: string, controllerToken: string) =>

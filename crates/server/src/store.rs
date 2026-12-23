@@ -29,6 +29,12 @@ const ACTIVE: &str = "json_extract(data, '$.state') IN ('accepted','delivered','
 
 pub struct Store(Connection, bool, crate::admin::Log);
 
+#[derive(serde::Serialize)]
+pub struct CommandPage {
+    pub commands: Vec<Command>,
+    pub next_cursor: Option<String>,
+}
+
 fn device_mode(is_launcher: bool) -> AgentMode {
     if is_launcher {
         AgentMode::Launcher
@@ -122,7 +128,8 @@ impl Store {
              CREATE TABLE IF NOT EXISTS request_keys (
                owner TEXT NOT NULL, key TEXT NOT NULL, command_id TEXT NOT NULL REFERENCES commands(id),
                PRIMARY KEY(owner, key)
-             );",
+             );
+             CREATE INDEX IF NOT EXISTS requester ON request_keys(command_id,owner);",
         )?;
         // Existing registrations and their pending reports belong to the simulator.
         if !db
@@ -361,18 +368,12 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut stmt = self.0.prepare(if self.shared() {
-            "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
-             JOIN registrations r ON r.device_id=d.id
-             WHERE EXISTS (SELECT 1 FROM request_keys k WHERE k.owner=?1 AND k.command_id=c.id)
-             AND (d.owner=?1 OR EXISTS(SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))
-             ORDER BY c.rowid DESC LIMIT 20"
-        } else {
-            "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
-             WHERE d.owner=?1 ORDER BY c.rowid DESC LIMIT 20"
-        })?;
+        let mut stmt = self.history_statement()?;
         let mut recent_commands = Vec::new();
-        for data in stmt.query_map([owner], |row| row.get::<_, String>(0))? {
+        for data in stmt
+            .query_map(params![owner, None::<&str>], |row| row.get::<_, String>(0))?
+            .take(20)
+        {
             recent_commands.push(serde_json::from_str(&data?)?);
         }
         Ok(Snapshot {
@@ -380,6 +381,53 @@ impl Store {
             devices,
             recent_commands,
             access: self.shared().then(|| self.access_list(owner)).transpose()?,
+        })
+    }
+
+    fn history_statement(&self) -> Result<rusqlite::Statement<'_>> {
+        let access = if self.shared() {
+            "EXISTS (SELECT 1 FROM registrations r WHERE r.device_id=d.id)
+             AND (d.owner=?1 OR EXISTS (SELECT 1 FROM members m
+                 WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))"
+        } else {
+            "d.owner=?1"
+        };
+        Ok(self.0.prepare(&format!(
+            "SELECT c.data FROM commands c JOIN devices d ON d.id=c.device_id
+             WHERE c.rowid <= CASE WHEN ?2 IS NULL THEN (SELECT max(rowid) FROM commands)
+                 ELSE (SELECT rowid-1 FROM commands WHERE id=?2) END
+             AND EXISTS (SELECT 1 FROM request_keys k WHERE k.owner=?1 AND k.command_id=c.id)
+             AND {access} ORDER BY c.rowid DESC"
+        ))?)
+    }
+
+    pub fn command_history(
+        &self,
+        owner: &str,
+        before: Option<&str>,
+        limit: usize,
+        version: u8,
+    ) -> Result<CommandPage> {
+        let shared = self.shared();
+        let mut stmt = self.history_statement()?;
+        let mut rows = stmt.query(params![owner, before])?;
+        let mut commands = Vec::with_capacity(limit);
+        let mut next_cursor = None;
+        while let Some(row) = rows.next()? {
+            let mut cmd: Command = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            // Count only commands understood by this app version, including the lookahead.
+            if !crate::app_command(&mut cmd, version, shared) {
+                continue;
+            }
+            if commands.len() == limit {
+                next_cursor = commands.last().map(|c: &Command| c.id.clone());
+                break;
+            }
+            commands.push(cmd);
+        }
+        Ok(CommandPage {
+            commands,
+            next_cursor,
         })
     }
 
@@ -910,6 +958,42 @@ mod tests {
             )?
             .unwrap()
             .1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn history_pages_survive_new_commands_and_skip_unsupported_actions() -> Result<()> {
+        let mut db = store();
+        let insert = |db: &mut Store, action| -> Result<String> {
+            let (cmd, _) = db
+                .accept(DEV_OWNER, DEV_DEVICE, Uuid::new_v4(), action, 0)?
+                .unwrap();
+            assert!(db.grant(DEV_DEVICE, &cmd.id, START_TTL_MS)?.is_none());
+            Ok(cmd.id)
+        };
+        let mut ids = Vec::new();
+        for i in 0..23 {
+            if i == 3 {
+                insert(&mut db, Action::SoftwareStatus)?;
+            }
+            ids.push(insert(&mut db, Action::LauncherOpen)?);
+        }
+        ids.reverse();
+        assert_eq!(db.snapshot(DEV_OWNER, |_| false)?.recent_commands.len(), 20);
+        let first = db.command_history(DEV_OWNER, None, 20, 4)?;
+        assert_eq!(first.next_cursor.as_ref(), Some(&ids[19]));
+        insert(&mut db, Action::LauncherOpen)?;
+        let last = db.command_history(DEV_OWNER, first.next_cursor.as_deref(), 3, 4)?;
+        assert!(last.next_cursor.is_none());
+        assert_eq!(
+            first
+                .commands
+                .into_iter()
+                .chain(last.commands)
+                .map(|cmd| cmd.id)
+                .collect::<Vec<_>>(),
+            ids
         );
         Ok(())
     }

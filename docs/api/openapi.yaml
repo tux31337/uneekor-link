@@ -573,6 +573,47 @@ paths:
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Busy' }
   /v1/commands:
+    get:
+      tags: [Control]
+      operationId: commandHistory
+      summary: 내가 요청한 명령 이력 조회
+      description: 현재 접근 가능한 PC에서 본인이 요청한 명령을 접수 최신순으로 반환합니다. 앱 버전이 지원하는 명령만 포함하며 제품별 상세는 제외합니다. 마지막 페이지는 next_cursor가 null입니다.
+      parameters:
+        - { $ref: '#/components/parameters/LinkProtocol' }
+        - name: cursor
+          in: query
+          description: 이전 응답의 next_cursor. 첫 요청에서는 생략합니다.
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 명령 이력 한 페이지
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [commands, next_cursor]
+                properties:
+                  commands:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: '#/components/schemas/Command' }
+                  next_cursor: { type: string, format: uuid, nullable: true }
+              example: { commands: [], next_cursor: null }
+        '400':
+          description: 페이지 크기가 범위를 벗어나거나 커서가 유효하지 않습니다.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: invalid_page }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Busy' }
     post:
       tags: [Control]
       operationId: sendCommand

@@ -284,6 +284,18 @@ Authorization: Bearer <access_token>
 Client-Id: <client_id>
 ```
 
+**내 명령 이력** · 실시간 구독의 최근 20건보다 오래된 기록은 다음 요청으로 조회한다. 현재 접근 가능한 모든 PC에서 본인이 요청했고 서버가 접수한 명령을 최신순으로 받는다. 같은 명령 ID에 연결된 재시도는 한 번만 표시한다. 앱 버전에서 지원하는 명령만 포함하므로 게임 실행 이력은 `Link-Protocol: 7`로 조회한다.
+
+```http
+GET /shared/v1/commands HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Protocol: 6
+```
+
+응답의 `commands`는 구독과 같은 형식이며 제품별 상세는 포함하지 않는다. 기본 20건이며 `limit`은 1~100이다. `next_cursor`가 있으면 `?cursor=<next_cursor>&limit=20`으로 다음 페이지를 이어 붙이고, null이면 멈춘다. 새로고침은 커서 없이 시작한다. 권한 변경으로 커서가 무효가 되면 400 `invalid_page`를 받으므로 기존 목록을 비우고 첫 페이지를 다시 읽는다.
+
 | `state` | 화면 처리 |
 | --- | --- |
 | `accepted`, `delivered`, `running` | 진행 중으로 표시하고 중복 요청을 막는다. |

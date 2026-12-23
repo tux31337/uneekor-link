@@ -100,7 +100,6 @@ impl Store {
                  device_id TEXT UNIQUE REFERENCES devices(id),
                  owner_hint TEXT
              );
-             CREATE INDEX IF NOT EXISTS requester ON request_keys(command_id,owner);
              CREATE TABLE IF NOT EXISTS interrupted_read_receipts (
                  command_id TEXT PRIMARY KEY NOT NULL REFERENCES commands(id) ON DELETE CASCADE,
                  recorded_ms INTEGER NOT NULL
@@ -837,6 +836,7 @@ mod tests {
         assert!(db.command("A", &command.id)?.is_none());
         let snapshot = db.snapshot("A", |_| false)?;
         assert!(snapshot.recent_commands.is_empty());
+        assert!(db.command_history("A", None, 20, 7)?.commands.is_empty());
         assert_eq!(snapshot.devices.len(), 1);
         assert_eq!(snapshot.devices[0].id, work);
         assert_eq!(db.member("B", &work)?, Some(false));
@@ -902,6 +902,11 @@ mod tests {
             .accept("A", &pc, Uuid::new_v4(), Action::LauncherOpen, 3)?
             .unwrap();
         let member = Store::preview_account_history(&db.0, "B", None)?;
+        for (account, id) in [("B", &cmd.id), ("A", &next.id)] {
+            let page = db.command_history(account, None, 1, 7)?;
+            assert_eq!(&page.commands[0].id, id);
+            assert!(page.next_cursor.is_none());
+        }
         assert_eq!((member.commands, member.request_keys), (1, 2));
         assert_eq!(member.review.len(), 1);
         assert_eq!(member.review[0].id, cmd.id);

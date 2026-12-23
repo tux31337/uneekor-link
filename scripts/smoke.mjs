@@ -38,6 +38,10 @@ try {
     await assert.rejects(createLinkClient(server.url, () => agentToken).devices(), denied(401));
     await assert.rejects(client.openLauncher(device.id, randomUUID()), denied(409, 'device_offline'));
     assert.equal((await client.devices()).recent_commands.length, 0);
+    assert.deepEqual(await client.commandHistory(), { commands: [], next_cursor: null });
+    await assert.rejects(client.commandHistory({ limit: 101 }), denied(400, 'invalid_page'));
+    await assert.rejects(client.commandHistory({ cursor: randomUUID() }), denied(400, 'invalid_page'));
+    await assert.rejects(createLinkClient(server.url, () => agentToken).commandHistory(), denied(401));
 
     let snapshot;
     const connections = [];
@@ -91,6 +95,12 @@ try {
     assert.ok(observed.observed_at_ms > 0);
     assert.deepEqual(await client.command(first.id), observed);
     await assert.rejects(client.openLauncher('another-pc', key), denied(409, 'request_key_conflict'));
+    const second = await client.openLauncher(device.id, randomUUID());
+    const latest = await waitFor(() => snapshot.recent_commands.find(
+        cmd => cmd.id === second.id && cmd.state === 'succeeded',
+    ), 'second command in history');
+    const page = await client.commandHistory({ limit: 1 });
+    assert.deepEqual(page, { commands: [latest], next_cursor: latest.id });
     await stop(agent.child);
     await waitFor(() => !snapshot.devices[0].online, 'offline event');
     assert.deepEqual(await client.openLauncher(device.id, key), observed);
@@ -106,7 +116,10 @@ try {
     await waitFor(() => snapshot.selected_device_id === null, 'selection cleared on another phone');
     assert.deepEqual(await client.clearSelectedDevice(), empty);
     assert.equal(snapshot.devices[0].online, false);
-    assert.deepEqual(snapshot.recent_commands, [observed]);
+    assert.deepEqual(snapshot.recent_commands, [latest, observed]);
+    assert.deepEqual(await client.commandHistory({ cursor: page.next_cursor, limit: 1 }),
+        { commands: [observed], next_cursor: null });
+    assert.deepEqual(await client.commandHistory({ cursor: first.id }), { commands: [], next_cursor: null });
     console.log('PASS: mobile HTTP + WebSocket, simulated Windows agent, idempotency, authorization, offline admission and restart recovery');
 
     if (process.argv.includes('--embedded')) {
