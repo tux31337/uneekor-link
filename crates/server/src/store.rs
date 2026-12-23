@@ -106,6 +106,14 @@ impl Store {
                device_id TEXT PRIMARY KEY REFERENCES devices(id),
                name TEXT NOT NULL, token_hash BLOB NOT NULL UNIQUE
              );
+             CREATE TABLE IF NOT EXISTS selected_devices (
+               account TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE
+             );
+             CREATE INDEX IF NOT EXISTS selection_by_device ON selected_devices(device_id);
+             CREATE TRIGGER IF NOT EXISTS clear_unregistered_selection AFTER DELETE ON registrations
+             BEGIN
+               DELETE FROM selected_devices WHERE device_id=OLD.device_id;
+             END;
              CREATE TABLE IF NOT EXISTS commands (
                id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id),
                data TEXT NOT NULL CHECK(json_valid(data)), granted_ms INTEGER
@@ -272,16 +280,56 @@ impl Store {
         Ok(())
     }
 
-    pub fn snapshot(&self, owner: &str, online: impl Fn(&str) -> bool) -> Result<Snapshot> {
-        let mut devices_stmt = self.0.prepare(if self.shared() {
+    fn visible_devices_sql(&self) -> &'static str {
+        if self.shared() {
             "SELECT d.id,r.name,d.last_seen_ms,d.is_launcher,d.owner=?1,i.owner_hint
              FROM devices d JOIN registrations r ON d.id=r.device_id JOIN shared_installations i ON i.device_id=d.id
-             WHERE d.id<>?2 AND (d.owner=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))
-             ORDER BY d.rowid"
+             WHERE d.id<>?2 AND (d.owner=?1 OR EXISTS (SELECT 1 FROM members m WHERE m.device_id=d.id AND m.account=?1 AND m.approved=1))"
         } else {
             "SELECT d.id,r.name,d.last_seen_ms,d.is_launcher FROM devices d LEFT JOIN registrations r ON d.id=r.device_id
-             WHERE d.owner=?1 AND (r.device_id IS NOT NULL OR d.id=?2) ORDER BY d.rowid"
-        })?;
+             WHERE d.owner=?1 AND (r.device_id IS NOT NULL OR d.id=?2)"
+        }
+    }
+
+    pub fn selected_device(&self, account: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                &format!(
+                    "SELECT device_id FROM selected_devices WHERE account=?1
+                      AND EXISTS ({} AND d.id=selected_devices.device_id)",
+                    self.visible_devices_sql()
+                ),
+                params![account, DEV_DEVICE],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn select_device(&self, account: &str, device: &str) -> Result<bool> {
+        // Check the same visibility as the list in the write itself, including offline PCs.
+        Ok(self.0.execute(
+            &format!(
+                "INSERT INTO selected_devices(account,device_id)
+                      SELECT ?1,?3 WHERE EXISTS ({} AND d.id=?3)
+                      ON CONFLICT(account) DO UPDATE SET device_id=excluded.device_id",
+                self.visible_devices_sql()
+            ),
+            params![account, DEV_DEVICE, device],
+        )? == 1)
+    }
+
+    pub fn clear_selection(&self, account: &str) -> Result<bool> {
+        Ok(self
+            .0
+            .execute("DELETE FROM selected_devices WHERE account=?1", [account])?
+            == 1)
+    }
+
+    pub fn snapshot(&self, owner: &str, online: impl Fn(&str) -> bool) -> Result<Snapshot> {
+        let mut devices_stmt = self
+            .0
+            .prepare(&format!("{} ORDER BY d.rowid", self.visible_devices_sql()))?;
         let devices = devices_stmt
             .query_map(params![owner, DEV_DEVICE], |row| {
                 let id: String = row.get(0)?;
@@ -328,6 +376,7 @@ impl Store {
             recent_commands.push(serde_json::from_str(&data?)?);
         }
         Ok(Snapshot {
+            selected_device_id: self.selected_device(owner)?,
             devices,
             recent_commands,
             access: self.shared().then(|| self.access_list(owner)).transpose()?,

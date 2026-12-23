@@ -717,6 +717,7 @@ pub struct Device {
 
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    pub selected_device_id: Option<String>,
     pub devices: Vec<Device>,
     pub recent_commands: Vec<Command>,
     #[serde(skip_serializing_if = "Option::is_none")]

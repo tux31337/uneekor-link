@@ -102,7 +102,13 @@ function readDetail(cmd: CommandDetail): CommandDetail {
     return cmd;
 }
 
+export interface DeviceSelection {
+    selected_device_id: string | null;
+}
+
 export interface Snapshot {
+    /** Absent on servers predating account selection. */
+    selected_device_id?: string | null;
     devices: Device[];
     recent_commands: Command[];
     access?: AccessRequest[];
@@ -405,6 +411,9 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
     }
 
     return {
+        selectedDevice: () => request<DeviceSelection>('/v1/selected-device'),
+        selectDevice: (deviceId: string) => request<DeviceSelection>('/v1/selected-device', { device_id: deviceId }, 'PUT'),
+        clearSelectedDevice: () => request<DeviceSelection>('/v1/selected-device', undefined, 'DELETE'),
         devices: async () => {
             const previous = version;
             const snapshot = await request<Snapshot>('/v1/devices');

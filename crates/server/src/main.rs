@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use limits::Group;
@@ -477,6 +477,70 @@ fn app_command(cmd: &mut Command, version: u8, shared: bool) -> bool {
     true
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectDevice {
+    device_id: String,
+}
+
+#[derive(serde::Serialize)]
+struct Selection {
+    selected_device_id: Option<String>,
+}
+
+impl IntoResponse for Selection {
+    fn into_response(self) -> Response {
+        (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(self),
+        )
+            .into_response()
+    }
+}
+
+async fn selected_device(State(app): State<App>, headers: HeaderMap) -> ApiResult<Selection> {
+    let account = app.auth.owner(&headers).await?;
+    app.with_hub(move |hub| {
+        Ok(Selection {
+            selected_device_id: hub.store.selected_device(&account)?,
+        })
+    })
+    .await
+}
+
+async fn select_device(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<SelectDevice>, axum::extract::rejection::JsonRejection>,
+) -> ApiResult<Selection> {
+    let account = app.auth.owner(&headers).await?;
+    let Json(SelectDevice { device_id }) =
+        body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_device"))?;
+    app.with_hub(move |hub| {
+        if !hub.store.select_device(&account, &device_id)? {
+            return Err(ApiError::not_found());
+        }
+        hub.changed(&account);
+        Ok(Selection {
+            selected_device_id: Some(device_id),
+        })
+    })
+    .await
+}
+
+async fn clear_selection(State(app): State<App>, headers: HeaderMap) -> ApiResult<Selection> {
+    let account = app.auth.owner(&headers).await?;
+    app.with_hub(move |hub| {
+        if hub.store.clear_selection(&account)? {
+            hub.changed(&account);
+        }
+        Ok(Selection {
+            selected_device_id: None,
+        })
+    })
+    .await
+}
+
 async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Response> {
     let owner = app.auth.owner(&headers).await?;
     let client_id = headers
@@ -488,6 +552,10 @@ async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Respon
             .await?,
     )
     .into_response();
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
     if app.game_start && app.auth.shared_pc() && !app.window_controls_only {
         response
             .headers_mut()
@@ -674,6 +742,18 @@ async fn main() -> anyhow::Result<()> {
     }
     .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
     .route("/v1/devices", limits.route(Group::Read, get(devices)))
+    .route(
+        "/v1/selected-device",
+        limits.route(Group::Read, get(selected_device)),
+    )
+    .route(
+        "/v1/selected-device",
+        limits.route(Group::Read, put(select_device)),
+    )
+    .route(
+        "/v1/selected-device",
+        limits.route(Group::Read, delete(clear_selection)),
+    )
     .route(
         "/v1/commands",
         limits.route(Group::Submit, post(submit)).route_layer(

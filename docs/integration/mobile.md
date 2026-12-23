@@ -19,7 +19,7 @@ Link-Protocol: 6
 **200 OK**와 함께 세 배열이 오면 인증에 성공했다. 등록도 신청도 없는 계정의 응답은 아래와 같다.
 
 ```json
-{"devices":[],"access":[],"recent_commands":[]}
+{"selected_device_id":null,"devices":[],"access":[],"recent_commands":[]}
 ```
 
 첫 목록은 요청한 v6 기준이다. **응답 헤더에 `Link-Protocol: 7`이 있으면** `Link-Protocol: 7`로 목록을 다시 읽고 구독은 `?version=7`로 연다. 헤더가 없으면 v6을 유지한다. 이후 PC 목록·명령 제출·명령 조회는 구독과 같은 버전 헤더를 보낸다. 아래에서 버전 헤더를 생략한 예시는 기본 5종을 사용하는 경우다.
@@ -33,6 +33,38 @@ Link-Protocol: 6
 **기존 017 휴대폰의 첫 연결** · 저장한 제어 자격이 있으면 원래 로그인 단말에서 [휴대폰 목록](#휴대폰-관리와-이메일-otp)에 `Link-Controller-Token`을 함께 보낸다. 이전된 자격을 처음 검증할 때 현재 `Client-Id`와 연결된다. `current_id`를 확인한 뒤 PC 목록을 다시 읽고 구독을 갱신한다. 이 확인 전에는 v6에서도 종료와 제품 조회가 숨겨질 수 있다. 기존 자격을 지우거나 다른 휴대폰으로 옮기지 않는다.
 
 매 요청과 재접속 전에 최신 로그인 값을 읽는다. 401이면 세션을 확인하고 갱신에 실패하면 다시 로그인한다. 계정이 바뀌면 이전 요청의 응답과 화면 선택을 버린다. 갱신 토큰과 PC 설치 자격은 앱의 Link 요청에 넣지 않는다.
+
+## 계정별 선택 PC
+
+⑦은 로컬 검증 단계다. 서울 배포 전에는 아래 경로를 사용할 수 없다. 로그인과 앱 재실행 시 `GET /shared/v1/devices`에서 목록과 `selected_device_id`를 함께 읽고 이후 구독의 전체 스냅샷으로 교체한다. 로그아웃 시 구독을 해제하고 화면 상태를 지운다. 서버 선택은 유지한다. 필드가 없는 구버전 서버에서는 선택 API를 호출하지 않는다.
+
+Owner와 승인된 Member는 목록에 있는 오프라인 PC도 선택할 수 있다. 사용자가 직접 선택할 때만 `selectDevice(deviceId)`를 호출한다. 기존 로컬 값은 서버에 자동으로 쓰지 않는다. `selectedDevice()`는 단건 조회, `clearSelectedDevice()`는 선택 해제다. 세 메서드는 모두 200과 `{"selected_device_id":"00000000-0000-4000-8000-000000000002"}` 또는 `{"selected_device_id":null}`을 반환한다. 명령에는 계속 화면에서 확인한 대상의 `device_id`를 보낸다.
+
+```http
+GET /shared/v1/selected-device HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+```
+
+```http
+PUT /shared/v1/selected-device HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+
+{"device_id":"00000000-0000-4000-8000-000000000002"}
+```
+
+```http
+DELETE /shared/v1/selected-device HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+```
+
+동일 계정에서 마지막으로 저장된 선택이 모든 단말에 적용된다. HTTP 응답 유실이나 404가 발생하면 목록을 새로 읽는다. 이전 요청을 자동 재전송하면 다른 단말의 선택을 덮어쓸 수 있다. 등록 해제는 해당 PC를 선택한 모든 계정, 탈퇴·권한 회수는 해당 Member의 선택만 지운다. `null`이면 미선택으로 표시하고 다른 PC를 자동 선택하지 않는다.
 
 ## 실시간 구독
 
@@ -325,6 +357,7 @@ Client-Id: <client_id>
 
 ```json
 {
+  "selected_device_id": "00000000-0000-4000-8000-000000000002",
   "devices": [{
     "id": "00000000-0000-4000-8000-000000000002",
     "name": "연습실 PC", "role": "owner", "owner_hint": "jo****@example.com",

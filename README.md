@@ -1,5 +1,7 @@
 # Uneekor Link
 
+**[⑦ 선택 PC](docs/integration/mobile.md#계정별-선택-pc)** · 로컬 서버와 SDK에서 지원한다. 로그인 후 `devices()`와 구독의 `selected_device_id`를 사용한다. `selectDevice(deviceId)`로 저장하고 `selectedDevice()`로 조회하며 `clearSelectedDevice()`로 초기화한다. 오프라인이어도 선택은 유지되고 명령은 계속 대상 ID를 직접 받는다.
+
 **[Agent P0](docs/work/023-agent-release.md)** · 서울 개발 서버에서는 [DEV 설치 안내](https://54.180.163.150/shared/download/dev/)에서 Windows x64용 0.23.0을 받는다. 기존 PC는 같은 Windows 사용자와 런처로 다시 설치한다. [Admin](https://54.180.163.150/admin/)의 **Agent 배포**에서 DEV 업데이트와 복귀를 관리한다. 일반용 다운로드와 QA 배포는 열지 않았다.
 
 [개발자 테스트와 재등록](docs/work/023-developer-reset.md) · 서울 개발 서버의 [Admin](https://54.180.163.150/admin/)에서 **등록 관리**를 연다. 일반·최고 관리자는 별도 UID 연결 없이 계정을 선택해 PC와 휴대폰 등록을 해제할 수 있다. 조회 관리자는 변경할 수 없다.
