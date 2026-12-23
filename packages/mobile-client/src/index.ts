@@ -218,13 +218,63 @@ export interface FirstPcPreview {
 
 export type ConnectionState = 'connecting' | 'live' | 'disconnected';
 
+export interface ReportShot {
+    id: number;
+    clubId: string | null;
+    isPutt: boolean;
+    ballFlightType: string | null;
+    ballSpeed: number | null;
+    clubSpeed: number | null;
+    clubFaceAngle: number | null;
+    sideSpin: number | null;
+    backSpin: number | null;
+    sideAngle: number | null;
+    launchAngle: number | null;
+    dynamicLoft: number | null;
+    attackAngle: number | null;
+    impactPositionX: number | null;
+    impactPositionY: number | null;
+    clubPath: number | null;
+    clubLieAngle: number | null;
+    carry: number | null;
+    total: number | null;
+    sideCarry: number | null;
+    descentAngle: number | null;
+    apex: number | null;
+    flightTime: number | null;
+}
+
+export interface ReportInput {
+    request_key: string;
+    name: string;
+    sessions: { id: number; date: string; ball: 'PREMIUM' | 'MEDIUM'; shots: ReportShot[] }[];
+}
+
+export interface ReportResult {
+    report_id: string;
+    url_key: string;
+    url: string;
+    report_cnt: number;
+}
+
+export interface ReportStatus {
+    job_id: string;
+    state: 'queued' | 'sending' | 'stopping' | 'paused' | 'auth_required' | 'unknown' | 'failed' | 'profile_missing' | 'done';
+    phase: 'report' | 'session' | 'shots' | 'done';
+    sent: number;
+    total: number;
+    result?: ReportResult;
+}
+
 export class LinkHttpError extends Error {
+    readonly field?: string;
     readonly status: number;
     readonly code: string;
     readonly retryAfterSeconds?: number;
 
-    constructor(status: number, code: string, retryAfterSeconds?: number) {
+    constructor(status: number, code: string, retryAfterSeconds?: number, field?: string) {
         super(code);
+        this.field = field;
         this.name = 'LinkHttpError';
         this.status = status;
         this.code = code;
@@ -328,7 +378,8 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
             const payload = await response.json().catch(() => null);
             const retry = response.headers.get('Retry-After');
             throw new LinkHttpError(response.status, typeof payload?.error === 'string' ? payload.error : 'request_failed',
-                retry && /^\d+$/.test(retry) ? Number(retry) : undefined);
+                retry && /^\d+$/.test(retry) ? Number(retry) : undefined,
+                typeof payload?.field === 'string' ? payload.field : undefined);
         }
         if (response.status === 204) return undefined as T;
         // Old servers interpret an unknown version as v4. Discover v7 via the normal first GET.
@@ -416,6 +467,11 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
     }
 
     return {
+        createReportJob: (input: ReportInput) => request<ReportStatus>('/v1/report-jobs', input),
+        reportJobByKey: (requestKey: string) => request<ReportStatus>('/v1/report-jobs/by-key/' + encodeURIComponent(requestKey)),
+        reportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId)),
+        stopReportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId) + '/stop', {}),
+        resumeReportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId) + '/resume', {}),
         selectedDevice: () => request<DeviceSelection>('/v1/selected-device'),
         selectDevice: (deviceId: string) => request<DeviceSelection>('/v1/selected-device', { device_id: deviceId }, 'PUT'),
         clearSelectedDevice: () => request<DeviceSelection>('/v1/selected-device', undefined, 'DELETE'),

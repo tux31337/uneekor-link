@@ -8,6 +8,7 @@
 
 | 문서 | 확인할 내용 |
 | --- | --- |
+| [② Power-U 리포트 중계](report-relay.md) | [필드 대조](report-mapping.md), 서버·SDK·RN 데이터 전용 모의 검증 완료. 실측·외부 계약 확인 전 |
 | [⑦ 선택 PC](selected-device.md) | 계정별 선택 저장·복원과 권한 상실 시 초기화, 모바일 연동 |
 | **[023 Windows Agent 설치와 관리자 배포](023-agent-release.md)** | 서울 DEV의 [0.23.0 복귀 #3](023-agent-release.md#서울-dev-복귀-검수)을 확인했다. [교체 확정 전 180초 차단 만료](023-agent-release.md#교체-확정-전-180초-차단-만료)는 Windows 격리 검증을 마쳤다. 다음은 [서버에서 실행 중인 조회](023-agent-release.md#재개-순서)다. |
 | **[023 관리자 페이지와 Agent 업데이트](023-agent-deployments.md)** | 임시 PC 두 대에서 DEV 배포·중지·복귀, 자동 복구와 QA 승격을 검증했다. 사내 실제 배포 전이다. |

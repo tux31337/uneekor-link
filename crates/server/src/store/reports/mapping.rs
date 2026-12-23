@@ -1,0 +1,228 @@
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+
+const METRICS: &[(&str, &str)] = &[
+    ("ballSpeed", "ball_speed"),
+    ("clubSpeed", "club_speed"),
+    ("clubFaceAngle", "club_face_angle"),
+    ("sideSpin", "side_spin"),
+    ("backSpin", "back_spin"),
+    ("sideAngle", "side_angle"),
+    ("launchAngle", "launch_angle"),
+    ("dynamicLoft", "dynamic_loft"),
+    ("attackAngle", "attack_angle"),
+    ("impactPositionX", "impact_x"),
+    ("impactPositionY", "impact_y"),
+    ("clubPath", "club_path"),
+    ("clubLieAngle", "club_lie"),
+    ("carry", "carry_distance"),
+    ("total", "total_distance"),
+    ("sideCarry", "side_distance"),
+    ("descentAngle", "decent_angle"),
+    ("apex", "apex"),
+    ("flightTime", "flight_time"),
+];
+
+fn club(id: &str) -> Option<(usize, usize, String)> {
+    let numbered = |prefix: &str, start: usize, offset: usize| {
+        let n = id.strip_prefix(prefix)?.parse::<usize>().ok()?;
+        (id == format!("{prefix}{n}") && (start..=9).contains(&n)).then(|| offset + n)
+    };
+    let wedges = [
+        "G", "P", "S", "L", "46", "48", "50", "52", "54", "56", "58", "60",
+    ];
+    let (kind, code) = match id {
+        "DRIVER" => (0, 0),
+        "PUTTER" => (5, 40),
+        _ if id.starts_with("WOOD") => (1, numbered("WOOD", 2, 0)? - 1),
+        _ if id.starts_with("HYBRID") => (2, numbered("HYBRID", 1, 8)?),
+        _ if id.starts_with("IRON") => (3, numbered("IRON", 1, 17)?),
+        _ => (
+            4,
+            27 + wedges
+                .iter()
+                .position(|w| Some(*w) == id.strip_prefix("WEDGE_"))?,
+        ),
+    };
+    let name = match code {
+        27 => "WEDGE_GAP",
+        28 => "WEDGE_PITCHING",
+        29 => "WEDGE_SAND",
+        30 => "WEDGE_LOB",
+        _ => id,
+    };
+    Some((kind, code, name.into()))
+}
+
+fn date(s: &str) -> bool {
+    if s.len() != 10
+        || !s.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+    {
+        return false;
+    }
+    let (Ok(y), Ok(m), Ok(d)) = (
+        s[..4].parse::<u32>(),
+        s[5..7].parse::<usize>(),
+        s[8..].parse::<u32>(),
+    ) else {
+        return false;
+    };
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    (1970..=9999).contains(&y)
+        && (1..=12).contains(&m)
+        && d > 0
+        && d <= [
+            0,
+            31,
+            28 + u32::from(leap),
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ][m]
+}
+
+fn fields(v: &Value, allowed: &[&str]) -> bool {
+    v.as_object()
+        .is_some_and(|o| o.keys().all(|k| allowed.contains(&k.as_str())))
+}
+fn id(v: &Value) -> Option<u64> {
+    v.as_u64().filter(|n| (1..=9007199254740991).contains(n))
+}
+
+pub(super) struct Plan {
+    pub key: String,
+    pub name: String,
+    pub groups: Vec<Value>,
+    pub total: usize,
+}
+
+pub(super) fn plan(body: &Value) -> Result<Plan, String> {
+    if !fields(body, &["request_key", "name", "sessions"]) {
+        return Err("body".into());
+    }
+    let key = body["request_key"]
+        .as_str()
+        .and_then(|s| s.parse::<uuid::Uuid>().ok())
+        .filter(|k| !k.is_nil())
+        .ok_or("request_key")?
+        .to_string();
+    let name = body["name"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+        .ok_or("name")?
+        .to_owned();
+    let sessions = body["sessions"]
+        .as_array()
+        .filter(|s| !s.is_empty() && s.len() <= 100)
+        .ok_or("sessions")?;
+    let mut session_ids = HashSet::new();
+    let mut shot_ids = HashSet::new();
+    let mut groups: Vec<Value> = vec![];
+    for (i, s) in sessions.iter().enumerate() {
+        let p = format!("sessions[{i}]");
+        if !fields(s, &["id", "date", "ball", "shots"]) {
+            return Err(p);
+        }
+        let sid = id(&s["id"])
+            .filter(|n| session_ids.insert(*n))
+            .ok_or_else(|| format!("{p}.id"))?;
+        let day = s["date"]
+            .as_str()
+            .filter(|s| date(s))
+            .ok_or_else(|| format!("{p}.date"))?;
+        let ball = match s["ball"].as_str() {
+            Some("PREMIUM") => "0",
+            Some("MEDIUM") => "3",
+            _ => return Err(format!("{p}.ball")),
+        };
+        let mut by_club = HashMap::new();
+        let shots = s["shots"]
+            .as_array()
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| format!("{p}.shots"))?;
+        if shot_ids.len() + shots.len() > 2000 {
+            return Err(format!("{p}.shots"));
+        }
+        for (j, v) in shots.iter().enumerate() {
+            let q = format!("{p}.shots[{j}]");
+            if !v.as_object().is_some_and(|o| {
+                o.keys().all(|k| {
+                    matches!(k.as_str(), "id" | "clubId" | "ballFlightType" | "isPutt")
+                        || METRICS.iter().any(|(a, _)| a == k)
+                })
+            }) {
+                return Err(q);
+            }
+            let shot = id(&v["id"])
+                .filter(|n| shot_ids.insert(*n))
+                .ok_or_else(|| format!("{q}.id"))?;
+            let c = v["clubId"].as_str().unwrap_or_default();
+            let (kind, code, label) = club(c).ok_or_else(|| format!("{q}.clubId"))?;
+            let client = format!("{sid}-{c}");
+            let shape = v["ballFlightType"].as_str().unwrap_or_default();
+            if !matches!(
+                shape,
+                "STRAIGHT"
+                    | "DRAW"
+                    | "FADE"
+                    | "HOOK"
+                    | "SLICE"
+                    | "PULL"
+                    | "PUSH"
+                    | "PULL_HOOK"
+                    | "PULL_DRAW"
+                    | "PULL_FADE"
+                    | "PULL_SLICE"
+                    | "PUSH_HOOK"
+                    | "PUSH_DRAW"
+                    | "PUSH_FADE"
+                    | "PUSH_SLICE"
+            ) {
+                return Err(format!("{q}.ballFlightType"));
+            }
+            let putt = v["isPutt"].as_bool().ok_or_else(|| format!("{q}.isPutt"))?;
+            let mut item = json!({
+                "client_shot_id": shot.to_string(), "client_session_id": client,
+                "show": 1, "type": shape.replace('_',"").to_ascii_lowercase(),
+                "shot_type": if putt {"putting"} else {"normal"}
+            });
+            for &(src, dest) in METRICS {
+                if !v[src].is_number() {
+                    return Err(format!("{q}.{src}"));
+                }
+                item[dest] = v[src].clone();
+            }
+            let index = *by_club.entry(c).or_insert_with(|| {
+                let colors = ["7EB1E7", "E5A970", "42A96F", "E56060", "9B69D8", "86DAE2"];
+                groups.push(json!({
+                    "session": {
+                        "client_created_date": day, "client_session_id": client,
+                        "name": format!("{day} {label}"), "show": 1,
+                        "color": colors[groups.len()%colors.len()],
+                        "club_type": kind.to_string(), "club": code.to_string(),
+                        "club_name": label, "ball_type": ball, "ball_name": s["ball"]
+                    },
+                    "shots": []
+                }));
+                groups.len() - 1
+            });
+            groups[index]["shots"].as_array_mut().unwrap().push(item);
+        }
+    }
+    Ok(Plan {
+        key,
+        name,
+        groups,
+        total: shot_ids.len(),
+    })
+}

@@ -11,6 +11,7 @@ pub(crate) mod deployments;
 mod member_reset;
 pub mod otp;
 mod phone_reset;
+pub(crate) mod reports;
 mod shared;
 mod trial_reset;
 mod updates;

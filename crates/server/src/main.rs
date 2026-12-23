@@ -283,6 +283,7 @@ impl Hub {
 
 #[derive(Clone)]
 struct App {
+    reports: Option<Arc<store::reports::Relay>>,
     log: admin::Log,
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
@@ -724,6 +725,7 @@ async fn main() -> anyhow::Result<()> {
         shared.transitions = shared_pc::update_trial::Reservations::restore(&store)?;
     }
     let app = App {
+        reports: store::reports::Relay::load(&auth, &store)?,
         log,
         hub: Arc::new(Mutex::new(Hub {
             store,
@@ -813,6 +815,7 @@ async fn main() -> anyhow::Result<()> {
         limits.route(Group::AgentSocket, get(sockets::agent)),
     )
     .layer(axum::extract::DefaultBodyLimit::max(4096))
+    .merge(store::reports::routes(&limits))
     .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     println!("Link server listening on http://{}", listener.local_addr()?);

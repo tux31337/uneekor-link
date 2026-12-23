@@ -4,6 +4,15 @@
 
 **서울 지원 범위**는 [시작하기](README.md#개발-환경-준비)에서 확인한다. [신청 취소와 나가기](#본인-신청-취소와-나가기), [PC 등록 해제](#owner의-pc-등록-해제), [휴대폰 목록](#휴대폰-관리와-이메일-otp)은 018부터 지원한다. 종료·제품 조회·[게임 실행](#게임-실행-v7-api)은 버전과 PC별 `supported_actions`를 함께 확인한다.
 
+## Power-U 리포트 중계
+
+로컬 계정 모드의 [별도 OpenAPI](../api/report-relay.yaml)를 사용한다. 서울에는 미배포다. PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다. SDK에서 `createLinkClient`로 만든 클라이언트와 기존 RN 앱의 독립 HTTP 래퍼가 같은 계약을 사용한다.
+
+1. 승인한 선택으로 [매핑표](../work/report-mapping.md)의 샷만 고정한다. UUID와 날짜, 볼, 샷 배열을 담아 `createReportJob(input)`을 호출한다. [실행 예시](../../scripts/smoke-report.mjs)를 참조한다. 정상 접수는 HTTP 202와 `{"job_id":"…","state":"queued","phase":"report","sent":0,"total":3}`이다. 같은 요청이 이미 있으면 그 작업의 최신 상태가 온다.
+2. 응답을 잃으면 `reportJobByKey(requestKey)`로 찾는다. 재전송은 같은 키와 내용으로만 한다. 409는 내용 충돌 또는 별도 진행 작업, 413은 본문 초과다. 422의 `field`는 첫 오류 위치다. 예를 들어 `sessions[0].shots[2].clubSpeed`는 첫 세션 세 번째 샷의 클럽 속도다. 404는 비활성 또는 본인 작업 없음이다.
+3. `queued`, `sending`, `stopping` 동안만 `reportJob(jobId)`로 조회한다. 진행률은 확인한 sent / total이다. `stopReportJob(jobId)`는 이미 보낸 요청 결과를 기록한 뒤 멈춘다. `paused`, `auth_required`에서는 유효한 로그인으로 `resumeReportJob(jobId)`를 호출한다. `profile_missing`은 프로필 생성이 필요하다. `failed`와 `unknown`에서는 외부 기록을 확인한다. 재개로 중복 전송하지 않는다.
+4. `done`에서만 result가 열린다. 완료 카드에는 job_id를 남기고 목록과 개수를 갱신한다. 열 때 본인 작업을 다시 읽어 뷰어에 report_id, url_key, name을 전달한다. 공유 창에는 result.url을 그대로 넘긴다. URL과 키를 로그나 채팅에 남기지 않는다.
+
 ## 로그인과 첫 요청
 
 기본 주소는 `https://54.180.163.150/shared`다. [Swagger](../api/openapi.yaml)의 경로 앞에 기본 주소를 붙인다. 아래 HTTP 예제에는 `/shared`가 이미 들어 있다. 꺾쇠 안의 값은 현재 로그인 세션에서 가져온다.
