@@ -11,15 +11,20 @@ description: Uneekor Link의 구조·기술 선택을 설명하거나 팀 공유
 - 저장소 루트에서 `node .agents/skills/link-architecture/scripts/inspect.mjs`를 실행하면 소스의 버전·기한과 명세의 동작·상태를 따로 읽을 수 있다. 누락된 항목은 아래 원본에서 직접 확인한다. 로컬 패키지 버전, 전체 열거형, 계획된 API만으로 배포 여부를 판단하지 않는다.
 - 제어 가능 여부는 협상한 버전, 해당 PC의 `supported_actions`, 실제 런처 지원, 로그인·단말과 역할을 함께 본다. 현재 상태, 마지막 명령의 결과, 검증을 마친 범위를 구분한다.
 
+## 배포 경계를 나눈다
+
+- 서울 개발 서버의 앱·Agent `/shared`와 허용망의 [관리자 웹](../../../docs/work/023-admin-web.md#서울-개발용-로그인-정책-배포) `/admin/`을 별도 화살표로 표시한다. 진단 조회, 관리자 계정 관리와 PC 제어 권한을 구분한다. 이전 SSH 전용 조회자 절차와 [격리 초기화·가상 PC](../../../docs/work/023-link-admin.md#다음-작업-시작점)를 실제 관리 메뉴로 그리지 않는다.
+- 배포, 로컬·격리 검증, 기획 상태를 색과 글자로 함께 표시한다. 실험용 API는 [내부 계약](../../../docs/api/README.md#공개-명세와-내부-경로)을 확인하고, 서울 적용 여부는 배포 기록으로 확인한다.
+
 ## 필요한 그림의 근거를 추적한다
 
 | 설명할 내용 | 대조할 원본과 놓치기 쉬운 구분 |
 | --- | --- |
 | 서비스 개요 | [시작하기](../../../README.md)와 [원격 제어 기획](../../../docs/remote-control.md). 휴대폰에서 누른 동작 하나를 골라 요청부터 실제 관찰까지 설명한다. |
-| 시스템 구성 | [모바일 SDK](../../../packages/mobile-client/src/index.ts), [공개 경로](../../../deploy/shared/routes.caddy), [서버](../../../crates/server/src/main.rs), [Agent 빌드](../../../windows/Agent/UneekorLinkAgent.csproj), [런처 연결](../../../windows/Agent/LauncherTarget.cs). 앱·Agent의 서버 연결과 PC 내부 통신을 나눈다. [Rust 모의 실행기](../../../crates/windows-agent/src/main.rs)와 배포되는 Agent를 구별한다. |
+| 시스템 구성 | [PC 탭 연동](../../../docs/integration/mobile.md), [모바일 SDK](../../../packages/mobile-client/src/index.ts), [공개 경로](../../../deploy/shared/routes.caddy), [서버](../../../crates/server/src/main.rs), [Agent 빌드](../../../windows/Agent/UneekorLinkAgent.csproj), [런처 연결](../../../windows/Agent/LauncherTarget.cs). 앱·Agent의 서버 연결과 PC 내부 통신을 나눈다. [Rust 모의 실행기](../../../crates/windows-agent/src/main.rs)와 배포되는 Agent를 구별한다. |
 | 명령 시퀀스 | [HTTP](../../../docs/api/openapi.yaml), [WebSocket](../../../docs/api/websocket.md), [실제 메시지 처리](../../../crates/server/src/sockets.rs). 접수와 성공을 구분하고 시작 허가 저장, PC 기록, 관찰, 결과 확인 응답의 순서를 대조한다. HTTP 응답과 앱 구독 도착 순서는 고정되지 않는다. |
 | 등록·권한 | [모바일](../../../docs/integration/mobile.md), [런처](../../../docs/integration/launcher.md), [PC 공유](../../../crates/server/src/shared_pc.rs), [단말 검증](../../../crates/server/src/first_pc.rs). 첫 소유자와 추가 사용자의 승인 주체, 신청 중과 승인 후의 차이를 그린다. |
-| 연결 복구 | [저장·복구](../../../crates/server/src/store.rs)와 [공유 프로토콜](../../../crates/protocol/src/lib.rs). HTTP 재전송의 요청 키와 접수 후 명령 ID를 구분한다. 허가 기록 전후의 단절, 늦게 온 결과, 같은 등록에서의 재접속을 나눈다. |
+| 연결 복구 | [저장·복구](../../../crates/server/src/store.rs)와 [Agent 저널](../../../windows/Agent/Journal.cs), [앱 복구 검증](../../../docs/work/020-pc-readiness.md), [공유 프로토콜](../../../crates/protocol/src/lib.rs). HTTP 재전송의 요청 키와 접수 후 명령 ID를 구분한다. 허가 기록 전후의 단절, 늦게 온 결과, 같은 등록에서의 재접속을 나눈다. |
 | 기술 선택 | [워크스페이스](../../../Cargo.toml), [서버 의존성](../../../crates/server/Cargo.toml), [배포 서비스](../../../deploy/shared/link-shared.service). 기술마다 실제 사용 위치와 이점, 비용을 연결한다. 설계상의 이점과 측정된 성능을 구분한다. |
 
 ## 결과물 작성과 확인

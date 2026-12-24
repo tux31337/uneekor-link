@@ -1,6 +1,8 @@
 /target/
 /windows/**/bin/
 /windows/**/obj/
+/output/pdf/Uneekor-Link-Architecture.pdf
+__pycache__/
 /state/
 /node_modules/
 /scripts/phone/node_modules/
