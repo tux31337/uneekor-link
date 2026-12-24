@@ -52,7 +52,7 @@ internal static class ServiceRegistration
         new FileInfo(path).SetAccessControl(access);
     }
 
-    internal static int Register(int pid)
+    internal static int Register(int pid, string? renewFrom = null)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User!;
@@ -67,6 +67,7 @@ internal static class ServiceRegistration
             !string.Equals(source, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return 12;
         var saved = GameService.Registration.Capture(user, path, source);
         RefinePackage.Load();
+        if (renewFrom != null) return Renew(user, saved, source, renewFrom);
         dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
         scheduler.Connect();
         object folder = scheduler.GetFolder(@"\");
@@ -122,6 +123,75 @@ internal static class ServiceRegistration
                 Directory.Delete(GameService.Root, false);
             }
             return stage;
+        }
+    }
+
+    internal static bool CanRenew(GameService.Registration old, GameService.Registration next,
+        string receiptHash, string expected) =>
+        old.Owner == next.Owner && string.Equals(old.Launcher, next.Launcher, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(receiptHash, expected, StringComparison.OrdinalIgnoreCase) && old != next;
+
+    // Only an explicit same-user elevation can approve a different build. The
+    // SCM entry, fixed actions, ACLs and every install claim stay in place.
+    private static int Renew(SecurityIdentifier user, GameService.Registration next, string source, string expected)
+    {
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+            @"SYSTEM\CurrentControlSet\Services\" + GameService.Name);
+        if (key?.GetValue("ImagePath") as string != GameService.Command ||
+            key.GetValue("ObjectName") as string != "LocalSystem" ||
+            key.GetValue("Type") is not 16 || key.GetValue("Start") is not 2 ||
+            GameService.RunningPid() <= 0) return 13;
+
+        void CheckExisting()
+        {
+            Deployment.VerifyService();
+            if (!CanRenew(GameService.Registration.Read(), next, GameService.Digest(GameService.Receipt), expected))
+                throw new UnauthorizedAccessException();
+            RefineTask.Approved(true);
+            RefineTask.Approved(false);
+        }
+        Deployment.VerifyService();
+        using var exclusive = new FileStream(Path.Combine(GameService.Root, "renew.lock"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        CheckExisting();
+        using var service = new ServiceController(GameService.Name);
+        string suffix = "." + Guid.NewGuid().ToString("N");
+        string image = GameService.Executable, receipt = GameService.Receipt;
+        string staged = image + suffix, pending = receipt + suffix;
+        string oldImage = staged + ".bak", oldReceipt = pending + ".bak";
+        Write(staged, File.ReadAllBytes(source));
+        Write(pending, JsonSerializer.SerializeToUtf8Bytes(next));
+        if (GameService.Digest(staged) != next.ServiceHash) throw new InvalidDataException();
+        void Start()
+        {
+            service.Start();
+            service.WaitForStatus(ServiceControllerStatus.Running, Limit);
+            if (GameService.RunningPid() <= 0) throw new InvalidOperationException();
+        }
+        service.Stop();
+        try
+        {
+            service.WaitForStatus(ServiceControllerStatus.Stopped, Limit);
+            CheckExisting();
+            File.Replace(staged, image, oldImage);
+            File.Replace(pending, receipt, oldReceipt);
+            Deployment.Verify();
+            next.Verify(user, next.Launcher);
+            Start();
+            return 0;
+        }
+        catch
+        {
+            service.Refresh();
+            if (service.Status == ServiceControllerStatus.StartPending)
+                service.WaitForStatus(ServiceControllerStatus.Running, Limit);
+            if (service.Status == ServiceControllerStatus.Running) service.Stop();
+            service.WaitForStatus(ServiceControllerStatus.Stopped, Limit);
+            if (File.Exists(oldReceipt)) File.Replace(oldReceipt, receipt, null);
+            if (File.Exists(oldImage)) File.Replace(oldImage, image, null);
+            Deployment.VerifyService();
+            Start();
+            return 18;
         }
     }
 }

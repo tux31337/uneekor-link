@@ -91,14 +91,16 @@ internal sealed class RefineClient : ICatalogInstaller
     {
         bool view = plan.Id == DesktopPackage.ViewRelease;
 #if LINK_GAME_SERVICE
-        if (!GameService.Ready ||
+        if (!GameService.Ready || InstallClaims.Next(view) == null) return false;
 #elif LINK_INTERNAL_DEMO
-        if (!ViewSetupConsent.Desktop ||
+        if (!ViewSetupConsent.Desktop) return false;
 #else
-        if (!(view ? ViewSetupConsent.Enabled : Environment.GetEnvironmentVariable("UNEEKOR_LINK_REFINE_UPDATE") == "1") ||
+        if (!(view ? ViewSetupConsent.Enabled : Environment.GetEnvironmentVariable("UNEEKOR_LINK_REFINE_UPDATE") == "1")) return false;
 #endif
-            !DesktopPackage.Matches(plan, view, plan.Image.AbsoluteUri, plan.Version) ||
-            File.Exists(view ? ViewPackage.Claim : RefinePackage.Claim)) return false;
+#if !LINK_GAME_SERVICE
+        if (File.Exists(view ? ViewPackage.Claim : RefinePackage.Claim)) return false;
+#endif
+        if (!DesktopPackage.Matches(plan, view, plan.Image.AbsoluteUri, plan.Version)) return false;
         try
         {
             if (!string.Equals(Environment.ProcessPath, RefinePackage.Launcher, StringComparison.OrdinalIgnoreCase))

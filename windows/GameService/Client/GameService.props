@@ -16,7 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="Link\AgentPipe.cs;Link\GameUpdates\GameDayRefinePackage.cs;Link\GameUpdates\GameDayRefineClient.cs;Link\GameUpdates\GameDayRefine.cs;Link\GameUpdates\GameDayDownload.cs" />
-    <Compile Include="$(GameServiceRoot)..\Shared\AgentPipe.cs;$(GameServiceRoot)GameService.cs;$(MSBuildThisFileDirectory)*.cs" />
+    <Compile Include="$(GameServiceRoot)..\Shared\AgentPipe.cs;$(GameServiceRoot)GameService.cs;$(GameServiceRoot)InstallClaims.cs;$(MSBuildThisFileDirectory)*.cs" />
     <Compile Include="$(GameUpdateRoot)GameDayRefinePackage.cs;$(GameUpdateRoot)GameDayRefineClient.cs;$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayDownload.cs" />
     <Compile Include="$(GameServiceRoot)..\..\scripts\wpf-pilot\registration\RegistrationFlow.cs;$(GameServiceBuild)\GameServicePin.g.cs" />
     <Content Include="$(GameServiceBuild)\service\UneekorGameService.exe" Link="GameService\UneekorGameService.exe" CopyToOutputDirectory="PreserveNewest" />

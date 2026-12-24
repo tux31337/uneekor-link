@@ -113,6 +113,12 @@ node scripts/smoke-account.mjs --shared-wpf --auto-setup --game-start
 
 [네 제품 다운로드](docs/api/game-download.md#제품별-다운로드)의 `start`는 파일만 받는다. 최초 설정을 마친 PC에서만 VIEW `setup`과 Refine+ `update`가 설치를 요청한다. 설치 완료와 게임 실행 가능 여부는 따로 확인한다.
 
+모바일 `hj/new-app-test` 작업본에서는 Agent에서 PC를 고르고 **다운로드 및 설치**를 연다. PC 상세의 소프트웨어 목록에서도 같은 작업을 할 수 있다. [수정한 런처와 서비스](docs/work/025-game-download.md#view-설치-판정-대조)에서는 설치를 마친 VIEW를 제거한 뒤에도 PC가 해당 버전의 새 설치를 허용하면 **지금 설치**가 활성화된다. 파일만 받은 상태에서 원격 설치 허가가 없으면 [설치 버튼이 비활성화된다](docs/work/025-game-download.md#모바일-설치-버튼-확인).
+
+**Link WPF 작업본**에서는 장비를 선택하거나 연결하지 않아도 [현재 PC에 활성화된 라이선스](docs/work/025-game-download.md#장비-없이-다운로드-가능-여부-확인)로 설치·업데이트·최신 상태를 조회할 수 있다. 게임 실행 시에는 기존 장비 검사를 거친다. AppTeam PC의 12월 24일 오후 승인본에 반영했다.
+
+**등록된 검수 PC에서 빌드 교체** · [승인본 갱신 절차](docs/work/025-game-download.md#승인본-갱신과-복구)에 따라 `-StageOnly`로 별도 빌드한다. 새 빌드를 기존 등록 경로에 적용할 때만 이전 등록 파일의 SHA-256과 같은 Windows 사용자의 관리자 승인이 필요하다. 일반 실행과 기존 QR 등록, 이전 설치 기록은 유지한다.
+
 **서비스 단독 검사**는 Windows x64의 일반 권한 콘솔에서 실행한다. 테스트가 서비스와 지문을 빌드한다. 인접 런처나 기존 `target` 폴더는 필요 없다. 서비스 등록과 실제 설치는 수행하지 않는다.
 
 ```powershell

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { once } from 'node:events';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { scratch, launch, stop, waitFor } from '../processes.mjs';
 import { root } from '../local-tls.mjs';
@@ -10,6 +11,16 @@ import { root } from '../local-tls.mjs';
 const exe = path => process.env.LINK_TEST_ARTIFACTS ? join(process.env.LINK_TEST_ARTIFACTS, 'bin', path)
     : fileURLToPath(new URL('../../target/agent012/bin/' + path, import.meta.url));
 export const Launcher = exe('VerifyShared/debug/UneekorLauncher.exe');
+
+// The simulated phones share one IP. Retry once with the original key after the server's wait.
+export async function submitWithRetry(send) {
+    try { return await send(); }
+    catch (error) {
+        if (error.status !== 429 || !(error.retryAfterSeconds > 0 && error.retryAfterSeconds <= 10)) throw error;
+        await delay(error.retryAfterSeconds * 1000);
+        return send();
+    }
+}
 
 export async function preparePending(env, origin) {
     const setup = launch('prepare-pc', ['--pending'], { ...env, LINK_TEST_ORIGIN: origin }, Launcher);

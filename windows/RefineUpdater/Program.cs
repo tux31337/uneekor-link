@@ -55,8 +55,10 @@ internal static class Program
             if (!view && args.Length != 0) return Setup.Configure(args, identity.User!);
 #endif
             var release = view ? null : RefinePackage.Load();
+#if !LINK_GAME_SERVICE
             var claim = view ? ViewPackage.Claim : RefinePackage.Claim;
             if (File.Exists(claim)) return 5;
+#endif
             using var pipe = new NamedPipeClientStream(".", RefinePackage.Pipe(view), PipeDirection.InOut,
                 PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             await pipe.ConnectAsync(5000);
@@ -72,6 +74,8 @@ internal static class Program
             await pipe.ReadExactlyAsync(job, timeout.Token);
             var id = new Guid(job);
             await GameService.Exchange(GameService.Worker, GameService.Frame(view, id, launcher), timeout.Token);
+            var claim = InstallClaims.Next(view, id);
+            if (claim == null) return 5;
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
 #endif
             CheckPc(view);

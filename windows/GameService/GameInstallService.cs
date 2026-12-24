@@ -33,6 +33,9 @@ internal sealed class GameInstallService : ServiceBase
             }
             if (args is ["--register", var value] && int.TryParse(value, out int pid) && pid > 0)
                 return ServiceRegistration.Register(pid);
+            if (args is ["--renew", var process, var previous] && int.TryParse(process, out int caller) && caller > 0 &&
+                previous.Length == 64 && previous.All(Uri.IsHexDigit))
+                return ServiceRegistration.Register(caller, previous);
             return Program.RunWorker(args).GetAwaiter().GetResult();
         }
         catch (Exception ex)
@@ -124,7 +127,7 @@ internal sealed class GameInstallService : ServiceBase
                 var request = await Read(requests, owner, registration.Launcher, token);
                 registration.Verify(owner, registration.Launcher);
                 bool view = request[0] == 1;
-                if (File.Exists(view ? ViewPackage.Claim : RefinePackage.Claim)) continue;
+                if (InstallClaims.Next(view, new Guid(request.AsSpan(1, 16))) == null) continue;
 
                 // Session 0 must never run NSIS. Only dispatch the protected action
                 // in the consenting user's interactive session, without credentials.

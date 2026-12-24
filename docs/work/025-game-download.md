@@ -4,9 +4,78 @@
 
 ## 다음 작업
 
-**Link 진행 표시 반영 후 검수** · 런처를 다음에 완전히 종료했다가 다시 실행하면 새 화면을 불러온다. [검수 기준](#refine-243-설치-결과와-진행-표시)은 별도 모의 작업이나 다음 정상 요청에서 확인한다. 설치가 끝난 VIEW와 Refine+는 다시 설치하지 않는다. 모바일 화면은 [단계별 표시 계약](../api/game-download.md#작업-단계별-표시)을 기준으로 모바일 담당자가 후속 구현한다.
+**AppTeam PC 실기** · [VIEW 재설치와 실행 결과](#appteam-pc-승인본과-pixel-대조)를 유지한다. 다음 정상 런처 실행 때 Pixel에서 제품 목록을 갱신하고 장비·사용권이 유효할 때 양쪽의 최신 표시와 실행 버튼을 대조한다. 진행률 확인만을 위해 기존 제품을 제거하거나 다시 설치하지 않는다.
 
-- VIEW와 Refine+의 설치와 모바일 시작 버튼 활성화까지 확인했다. PC 화면 직접 확인과 [실제 게임 실행](../remote-control.md#게임-완전-자동-설치)은 장비와 사용권이 유효한 빈 타석에서 별도로 진행한다.
+**장비 없는 다운로드 조회** · [활성 라이선스와 게임 실행 조건](#장비-없이-다운로드-가능-여부-확인)을 장비 미선택·미연결 환경에서 대조한다.
+
+**Link 진행 표시** · 모바일 Agent의 [제품 행](../../../uneekor-mobileapp/src/features/agent/components/game-install.tsx)과 새 런처에 [단계별 표시 계약](../api/game-download.md#작업-단계별-표시)을 적용했다. 실제 수신·일시정지·중단 때만 용량과 퍼센트를 표시한다. 보관 파일을 재사용하면 재수신을 생략할 수 있다. 파일 확인·설치·결과 확인은 숫자 없는 진행 표시로 구분한다.
+
+- 오전에 VIEW와 Refine+의 설치와 모바일 시작 버튼 활성화까지 확인했다. 오후에는 VIEW가 제거된 상태에서 검수를 시작해 재설치와 [실제 게임 실행](../remote-control.md#게임-완전-자동-설치)을 확인했다.
+## AppTeam PC 승인본과 Pixel 대조
+
+**2026-12-24 KST** · Pixel 9 Pro의 `com.uneekor.app.linkqa`와 USB Metro 8796, 등록된 Owner의 AppTeam PC에서 확인했다. 기존 런처 홈은 VIEW **지금 설치**가 활성이고 앱은 **Downloaded · Not installed**와 비활성 **Install**이었다. Pixel에서 런처를 정상 종료하고 새 로컬 빌드를 적용했다. 14:15:59~14:16:00 서비스가 재시작하고 등록 결과 `Installed (0)`을 기록했다. Agent와 장비가 다시 연결됐다. 재접속 직후 로그인 복원보다 먼저 시작한 조회에서 계정 불일치가 남아, 모바일이 이전 제안을 비우고 목록만 최대 두 번 다시 묻게 했다. 실제로 계정이 다르면 계속 차단한다.
+
+**설치 전** · 14:23까지 기존 보호 기록 2개는 백업 SHA-256과 같았다. VIEW의 설치 폴더와 HKCU 키가 없고 기존 설치기 1,380,713,424 B를 유지했다. 마지막 완료 작업은 Refine+ `518aaa12`였고 새 설치 요청과 실행은 0건이었다. 14:23:57 Pixel PC 상세에 VIEW 2026.7.30 **Install Now**가 활성으로 표시됐다. [QA 번들 검사](../../scripts/game-install/check-install-client.mjs)에서 두 설치 헤더와 배포 ID를 확인했다. 화면 근거는 `target/025-appteam-1224/evidence/before.png`, `renewed-readonly.png`다.
+
+**설치와 실행 결과** · Windows 화면 제어가 Esc로 중단된 사이 새 VIEW 작업이 완료됐다. 이후 조회만 했으며 설치나 실행을 다시 요청하지 않았다.
+
+- 14:25:31~14:26:05 새 작업 `a2b301fa`의 설치기가 종료 코드 0으로 끝났다. `view-2026.7.30.claim.000001`의 작업 ID와 결과 ID가 같고 `installed=true`다. 기존 VIEW `73a2425c`와 Refine+ `518aaa12` 보호 기록의 SHA-256은 모두 백업과 일치했다.
+- 저장된 작업은 `completed`, 순번 6, 1,380,713,424 / 1,380,713,424 B였다. [기존 파일 재사용 경로](../../windows/GameUpdateTrial/GameDayDownload.cs)와 일치하며 원본의 수정 시각은 12월 23일 그대로였다. 이 수치는 새로 내려받은 양을 뜻하지 않는다. HKCU와 `C:\Uneekor\VIEW\VIEW.exe`가 모두 2026.7.30이고 14:26:44 런처가 같은 최신 버전을 확인했다.
+- 14:27:09 WPF가 VIEW 2026.7.30의 시작을 기록하고 14:27:12 프로세스를 감지했다. 14:27:52 런처가 종료됐다. 이후 Pixel의 AppTeam PC 상세에 **Started VIEW**, **The game started on the PC.**, **Online · Launcher closed**가 남았다. 화면 근거는 `target/025-appteam-1224/evidence/view-started-history.png`다. 서비스와 Agent는 실행 중이었다.
+- 이번 설치 버튼을 누른 순간, 전송·설치 도중 양쪽 화면과 실행 버튼 전환은 직접 관찰하지 못했다. 다음 정상 전송에서 실제 수신 중에만 용량과 퍼센트를 표시하고 검증·설치·확인 중에는 단계만 표시하는지 대조한다.
+
+| 제품 | 런처와 앱의 판정 | 원격 범위 |
+| --- | --- | --- |
+| VIEW | 미설치이고 정식 설치본이 있으면 설치 대상이다. 이전 성공 이력만으로 차단하지 않는다. 재설치 후 2026.7.30 최신과 실행을 확인했다. | `setup_release`와 개별 제안이 일치한 2026.7.30만 자동 설치한다. 다른 제안은 파일 수신만 가능하다. |
+| GameDay | 2026.11.9 최신. 장비와 듀얼 디스플레이를 확인해야 실행한다. | 신규·업데이트 파일을 받는다. 필수 업데이트 중에는 실행할 수 없다. |
+| Refine | HKCU 단독본 2.3.0과 통합본의 현재 버전을 구분한다. 이 PC의 제품 행에는 2.4.3이 표시됐다. | 2.4 이상 통합 배포는 인가된 하나의 작업을 공유한다. v7에 단독 실행 명령이 없다. |
+| Refine+ | 2.4.3 최신. Refine 전용 권한으로 Plus 실행을 허용하지 않는다. | 2.4.2에서 승인된 2.4.3으로만 자동 업데이트한다. |
+| AIMY | PC 등록 0.1.22. 앱에서 사용권과 실행 가능 여부를 조회한다. | 원격 시작 대상이다. 전송 목록에는 없어 설치·업데이트가 필요하면 PC 안내를 표시한다. |
+
+앱과 웹은 [공통 설치·업데이트·진행 판정](../../../uneekor-mobileapp/src/data/link/software-policy.ts)을 각 저장소에 두고 [대조 검사](../../scripts/game-install/check-product-policy.mjs)에서 비교한다. 선택 업데이트는 실행 자격이 유효하면 시작 버튼도 유지한다. 등록된 Owner, PC 허가, 최근 30초 이내의 실행 조회, 장비·점유 및 서비스 검사는 별도다. 실행 가능 표시만으로 설치나 게임 시작을 요청하지 않는다.
+
+**검사** · 모바일 150건, 런처 웹 `jm/link-test` 소스 사본 3,685건 통과와 1건 건너뜀, 양쪽 타입·서식 검사, 웹 린트와 정적 페이지 38개 빌드 통과. 모바일 린트 오류 0건, 기존 Axios 경고 1건. [제품 대조 검사](../../scripts/game-install/check-product-policy.mjs)로 다섯 제품의 권한·실행 조건 및 6개 언어의 전송 상태 144건을 대조했다. 별도 WPF 실행 판정 298건, 활성 라이선스 54건, 네 제품의 파일 전송과 두 제품의 모의 설치·거부·복구, 서비스 지문·등록·이전 작업 재실행 차단을 확인했다.
+
+**소스 범위** · Link에만 변경을 기록한다. 모바일 `hj/new-app-test`와 WPF는 미커밋 작업본이다. 검수 중 런처 웹 작업본의 브랜치가 바뀌어 빌드 당시 소스와 원래 브랜치의 검사 설정으로 재검증했다. 이 PC에서는 `node scripts/game-install/check-product-policy.mjs target/025-appteam-1224/link-web`로 재현한다. 인자를 생략하면 인접 웹 저장소에서 같은 변경을 읽는다.
+
+## 승인본 갱신과 복구
+
+1. [서비스 빌드](#서비스-빌드와-검사)에 `-StageOnly`를 추가한다. 출력된 `target/025-service-*/launcher`와 그 부모 폴더를 각각 런처 검사 경로와 `GameServiceBuild`에 사용한다. 게임·전송·설치가 없고 두 예약 작업이 대기 상태인지 확인한다.
+2. 이전 등록 파일과 서비스 실행본, 모든 보호 기록과 예약 작업 XML, 런처 폴더, 앱 설정과 레지스트리를 로컬에 백업한다. 실행 중인 승인본을 정상 종료한다. 기존 Owner와 서비스·런처 지문을 대조한 다음 검증된 새 폴더 내용을 같은 경로에 반영한다.
+3. 기존 `%ProgramFiles%\UneekorLauncherGameInstall025\registration.json`의 SHA-256을 구해 일반 권한으로 `UneekorLauncher.exe /renewGameService <이전 등록 파일 SHA-256>`를 실행한다. 같은 콘솔 사용자가 관리자 승인을 한다. [갱신 코드](../../windows/GameService/ServiceRegistration.cs)는 사용자·경로·기존 등록·서비스 구성·예약 작업을 확인한 뒤 서비스 EXE와 등록 파일만 교체한다. 기존 보호 기록과 작업 정의는 갱신 대상에서 제외한다. 일반 시작에서는 충돌한 등록을 교체하지 않는다.
+4. 적용 후 서비스 실행, 등록과 실제 파일의 지문, 두 예약 작업과 이전 보호 기록을 대조한다. 갱신 실패로 이전 등록을 유지한 경우에는 런처도 종료하고 그 등록과 일치하는 이전 실행 폴더를 복구한다. 승인 뒤 되돌릴 때는 전송·작업이 없는 상태에서 이전 승인본과 보호 폴더의 대응하는 EXE·등록 파일 백업을 함께 복구하고 서비스와 런처를 재검증한다. 이전 시점의 작업 저널이나 보호 기록을 현재 기록 위에 복사하지 않는다.
+
+**AppTeam PC** · `target/025-appteam-1224/before`에 기존 런처 922개와 서비스 폴더 4개 파일의 해시, 실행본과 설정을 보관했다. 서비스 폴더에도 이전 EXE와 등록 파일의 `.bak`가 있다. `target/025-service-a71f4c0f/launcher`의 x64 Release WPF DLL SHA-256은 `712BCBD36F85C886EA6CAA0FA82F95E17E43FEE55ACF1FAC5AC646A247F55886`, 서비스는 `F1A83F52F7D3DA11D4EB543F592FB2EAE60E0CD54A86EFFC5DC10ECCF3F6CA92`다. 실제 적용 위치는 `C:\work\uneekor-launcher\Build\GameService025`이고 정적 웹은 `target/025-demo-1224ac01/web/build`의 487개와 일치했다. 백업과 검수 자료는 외부에 공유하거나 커밋하지 않는다.
+
+## VIEW 설치 판정 대조
+
+**2026-12-24 · 승인본 갱신 전** · [런처 웹](../../../uneekor-launcher-web/src/features/software/lib/software-state.ts)은 현재 설치 상태와 배포 가능한 버전을 확인한다. [기존 승인본](#모바일-설치-버튼-확인)은 같은 버전의 보호 기록이 있으면 VIEW를 제거한 뒤에도 원격 설치를 차단했다.
+
+- [PC의 제품 조회](../../../uneekor-launcher/UneekorLauncher/Software/Availability/DownloadCatalog.cs)는 런처 카드와 같은 `Util.IsInstalled`를 확인한다. 별도 파일 검사와 결과가 다르거나 설치 중이면 새 설치를 제안하지 않는다. 사용권, 정식 배포본, 실행 중인 프로세스와 원격 설치 동의도 확인한다.
+- [런처·서비스·실행 작업의 공통 검사](../../windows/GameService/InstallClaims.cs)는 지난 작업의 ID와 정상 종료, 설치 성공을 모두 확인한다. 새 작업만 최종 허가 후 별도 보호 기록을 만든다. 기존 기록을 덮어쓰지 않으며 중복·미완료·실패·손상 기록은 계속 차단한다. Refine+의 기존 차단 기준은 유지한다.
+- [모바일 제품별 판정](../../../uneekor-mobileapp/src/data/link/game-install.ts)은 과거 완료 이력보다 현재 제품 제안을 우선한다. [VIEW 설치 조건](../api/game-download.md#view-신규-설치-요청)을 충족하면 **지금 설치**가 활성화된다. 다운로드만 가능한 경우에는 설치 요청을 보내지 않는다.
+- **검증** · 기존 PC에서 변경한 코드를 읽기 전용으로 검사했다. 두 경로 모두 VIEW를 미설치로 판정했고 기존 작업 ID를 거부하며 새 ID를 위한 별도 기록 경로를 선택했다. 원본은 그대로였다. [서비스 모의 검사](../../windows/GameService/Tests/ServiceTests.cs), 런처 웹 146건, 모바일 148건과 6개 언어의 양쪽 화면 비교 36건을 통과했다. 실제 설치와 승인본 교체는 하지 않았다.
+- **격리 빌드** · `target/025-view-parity-94a7d2e1/launcher` 아래 `UneekorLauncher.dll`의 SHA-256은 `BF72F79519CE6915A6DCEA969674F97C86E4112298F506CAC5B589A53157EE14`, `GameService/UneekorGameService.exe`는 `AC88EA7332100D676F6E459B6629C7A562CAA6818042B2FF7284E7FE4502B3A5`다. 기존 PC에 등록한 파일과 구분한다.
+- **후속 확인** · [AppTeam PC의 갱신 결과](#appteam-pc-승인본과-pixel-대조)에서 VIEW의 정상 설치 이력이 남고 현재 파일과 등록이 없는 상태를 검수했다. 단순 조회와 재진입만으로 전송·설치가 시작되지 않아야 한다.
+
+## 모바일 설치 버튼 확인
+
+**2026-12-24 오후 · Pixel 9 Pro와 AppTeam PC** · 모바일 `hj/new-app-test`의 `fc1c111d` 기반 작업본을 기존 검수용 앱에서 USB 8796으로 열었다. Agent에서 기존 PC를 선택하고 **다운로드 및 설치**로 들어가 [PC 상세와 같은 목록](../../../uneekor-mobileapp/src/features/agent/components/pc-software.tsx)을 확인했다. 조회 당시 GameDay 2026.11.9와 Refine+ 2.4.3은 최신이고 AIMY와 함께 시작 가능했다. Refine은 2.4.3 최신으로 표시됐다.
+
+- **VIEW 2026.7.30** · 사용권은 유효하고 실행 판정은 `not_installed`였다. 목록은 `downloaded`, `release_id=null`이고 `setup_release`가 없었다. `install_supported=true`는 마지막 작업인 Refine+의 완료 이력으로도 설정된다. [앱의 제품별 판정](../../../uneekor-mobileapp/src/data/link/game-install.ts)으로 VIEW 설치를 비활성화하고 PC 런처 안내를 표시했다.
+- **오전 결과와 기존 승인본** · 두 제품의 보호 기록은 작업 ID가 일치하고 종료 코드 0, `installed=true`였다. 당시 VIEW의 설치 폴더와 HKCU 제품 키가 없고 서비스의 `view-2026.7.30.claim`은 남아 있었다. 기존 승인본의 런처와 서비스가 같은 버전의 재실행을 차단했다. 앱 응답에는 개별 차단 사유가 없었다. 보호 기록, 등록, 수신 원본은 변경하지 않았다.
+- **검증** · [모바일 회귀 검사](../../../uneekor-mobileapp/tests/link-install.cjs) 147건, 타입 검사와 변경 소스의 린트·포맷 검사를 통과했다. [앱 검사](../../../uneekor-mobileapp/tests/link-install.cjs)에서 다운로드 전용, 허용된 설치, 목록 갱신 직전의 옛 버튼과 중복 탭, 다른 제품 복구 중 차단을 확인했다. [클라이언트 검사](../../scripts/game-install/check-install-client.mjs)에서 두 요청 헤더와 모의 설치·업데이트를 대조했다. 실기에서는 설치기나 게임을 실행하지 않았다.
+- **다음 확인** · [VIEW 설치 조건](../api/game-download.md#view-신규-설치-요청)을 만족하는 별도 PC에서 `setup_release`와 VIEW의 배포 ID가 같을 때만 설치 버튼이 활성화되는지 확인한다. Refine+는 [업데이트 조건](../api/game-download.md#refine-업데이트-요청)을 적용한다. 조회와 화면 재진입만으로 설치·전송을 시작하지 않아야 한다.
+
+## 장비 없이 다운로드 가능 여부 확인
+
+**2026-12-24 · 로컬 검증 완료, 배포 전** · 기존 [실행 조회](../../../uneekor-launcher/UneekorLauncher/Software/Availability/AvailabilityQuery.cs)는 선택한 장비 모델과 일련번호가 있어야 시작하며 장비와 제품의 사용권을 함께 인증했다. [Link 다운로드 조회](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/DownloadLicenses.cs)는 로그인한 Owner와 현재 PC만 기준으로 삼는다. 기존 런처의 수동 설치·게임 시작, Agent, 서버와 모바일의 메시지 형식은 유지한다.
+
+- [읽기 전용 요청](../../../uneekor-launcher/UneekorLauncher/Network/WebApiNew.cs)으로 [계정의 소프트웨어 목록](../../../uneekor-api/src/launcher/device/launcher-device.controller.ts#L195)을 조회한다. `status=activated`이고 `machine_code`가 이 PC와 일치하며 만료되지 않은 항목의 `name`을 [단품·구독별 권한](../../../uneekor-launcher/UneekorLauncher/Software/Availability/AvailabilityRules.cs)에 대조한다. 장비 일련번호, 스캔 결과와 판매용 표시 이름은 사용하지 않는다. 권한이 없으면 `license_required`, 조회 실패나 판정 불명이면 `check_failed`로 처리한다.
+- [Link 명령 처리기](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/LinkCommandHandler.cs)가 [네 제품 목록과 GameDay 전용 요청](../../../uneekor-launcher/UneekorLauncher/Software/Availability/DownloadCatalog.cs)에 같은 기준을 쓴다. 시작·재개와 설치 허가 직전에 다시 검사한다. 정식판 버전과 배포 파일, 잠금·점유 및 Owner 허가 검사는 유지한다. 설치 후 등록·파일·런처 버전을 확인하고 이전 실행 조회를 무효화한다. 게임 시작은 기존 장비 검사를 통과해야 한다.
+
+**실기 기준** · 별도 검수 PC에서 같은 Owner로 장비 미선택과 선택 후 미연결 상태를 각각 준비한다. 휴대폰에서 전송을 시작하지 않고 목록을 새로 조회한다. 두 상태에서 해당 PC의 활성 제품과 버전별 표시가 같고, 다른 PC의 권한으로 파일을 받을 수 없으며, 시작 버튼이 활성화되지 않아야 한다. [Debug 실행 경로](#로컬-debug-x64에서-실행)는 승인본으로 실행을 넘길 수 있어 실제 실행 경로와 지문을 먼저 확인한다. AppTeam PC의 새 승인본은 장비가 연결된 상태에서 검수했다.
+
 ## 런처 3.0.4 첫 실행과 서비스 등록
 
 **2026-12-24 · 사내 검수** · [WPF 런처](../../../uneekor-launcher/UneekorLauncher/UneekorLauncher.csproj) 첫 실행에서 직접 동의를 받고 서비스를 등록한다. 기존 검수 PC에서는 최초 등록을 반복하지 않는다.

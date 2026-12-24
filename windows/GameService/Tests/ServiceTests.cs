@@ -22,6 +22,7 @@ internal static class ServiceTests
             Expect(!new WindowsPrincipal(current).IsInRole(WindowsBuiltInRole.Administrator), "Use a non-elevated desktop");
             await Verify.Main();
             CheckProgress();
+            CheckViewClaims();
             Expect(RegistrationFlow.Service == GameService.Name && !GameService.Ready, "Default availability");
             var owner = current.User!;
             if (args.Length > 1) throw new ArgumentException("Expected at most one launcher directory");
@@ -39,6 +40,57 @@ internal static class ServiceTests
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+    }
+
+    private static void CheckViewClaims()
+    {
+        var temp = Directory.CreateTempSubdirectory("uneekor-view-claims-");
+        try
+        {
+            var id = Guid.NewGuid();
+            var next = Guid.NewGuid();
+            var start = DateTime.UtcNow.AddSeconds(-2);
+            byte[] Receipt(Guid recorded, int exit = 0, bool installed = true) =>
+                JsonSerializer.SerializeToUtf8Bytes(new { id = recorded, pid = 42, exit, installed, start, end = DateTime.UtcNow });
+            string First(string name) => Path.Combine(temp.FullName, name + ".claim");
+            string first = First("view");
+            Expect(InstallClaims.NextView(first, null) == first && !File.Exists(first), "read-only first offer");
+            Expect(InstallClaims.NextView(first, Guid.Empty) == null, "empty job");
+            File.WriteAllBytes(first, id.ToByteArray());
+            Expect(InstallClaims.NextView(first, next) == null, "unconfirmed attempt");
+            using (var marker = File.Open(first, FileMode.Append, FileAccess.Write, FileShare.None))
+            {
+                marker.Write(Receipt(id));
+                Expect(InstallClaims.NextView(first, next) == null, "still writing result");
+            }
+            var original = File.ReadAllBytes(first);
+            var second = InstallClaims.NextView(first, next);
+            Expect(second == first + ".000001" && InstallClaims.NextView(first, null) == second &&
+                InstallClaims.NextView(first, id) == null, "fresh job only after verified success");
+            using (var slot = File.Open(second!, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                slot.Write(next.ToByteArray());
+            Expect(InstallClaims.NextView(first, null) == null, "second attempt incomplete");
+            using (var slot = File.Open(second!, FileMode.Append, FileAccess.Write, FileShare.None))
+                slot.Write(Receipt(next));
+            Expect(InstallClaims.NextView(first, id) == null && InstallClaims.NextView(first, next) == null &&
+                InstallClaims.NextView(first, Guid.NewGuid()) == first + ".000002" &&
+                File.ReadAllBytes(first).SequenceEqual(original), "history and replay after second success");
+            File.WriteAllBytes(first + ".000003", original);
+            Expect(InstallClaims.NextView(first, null) == null, "gap in history");
+
+            foreach (var (name, bytes) in new (string, byte[])[] {
+                ("failed", Receipt(id, exit: 1)), ("missing", Receipt(id, installed: false)),
+                ("other", Receipt(next)), ("partial", Receipt(id)[..^2]),
+                ("incomplete", JsonSerializer.SerializeToUtf8Bytes(new { id, installed = true, exit = 0 }))
+            })
+            {
+                string path = First(name);
+                File.WriteAllBytes(path, [.. id.ToByteArray(), .. bytes]);
+                Expect(InstallClaims.NextView(path, null) == null && InstallClaims.NextView(path, next) == null, name);
+            }
+            Console.WriteLine("VIEW receipts: verified prior installs retained, incomplete results and replay blocked");
+        }
+        finally { temp.Delete(true); }
     }
 
     private static void CheckProgress()
@@ -68,6 +120,11 @@ internal static class ServiceTests
         string launcher = Path.Combine(Path.GetFullPath(directory), "UneekorLauncher.exe");
         string service = Path.Combine(Path.GetDirectoryName(launcher)!, "GameService", GameService.FileName);
         var approved = GameService.Registration.Capture(owner, launcher, service);
+        var prior = approved with { AssemblyHash = new string('1', 64) };
+        string expected = new string('A', 64);
+        Expect(ServiceRegistration.CanRenew(prior, approved, expected, expected), "explicit renewal");
+        Expect(!ServiceRegistration.CanRenew(approved, approved, expected, expected) &&
+            !ServiceRegistration.CanRenew(prior, approved, expected, new string('B', 64)), "stale renewal");
         // Executing Debug's selector also runs the launcher's module initializer.
         // Resolve its dependencies beside the tested DLL, without running WPF Main.
         var dll = Path.ChangeExtension(launcher, ".dll");
@@ -87,6 +144,7 @@ internal static class ServiceTests
             CheckDebugStartup(owner, assembly, startup, Path.GetDirectoryName(launcher)!);
         foreach (var other in new[] { approved with { Owner = "S-1-5-18" }, approved with { Launcher = launcher + ".other" } })
         {
+            Expect(!ServiceRegistration.CanRenew(prior, other, expected, expected), "unrelated renewal");
             try { other.Verify(owner, launcher); throw new Exception("different registration accepted"); }
             catch (UnauthorizedAccessException) { }
         }
@@ -197,9 +255,10 @@ internal static class ServiceTests
         var instance = Guid.NewGuid();
         var request = new DownloadRequest(view ? "setup" : "update", Guid.NewGuid(), release_id: plan.Id);
         var install = new Install(source, result);
+        bool offered = true;
         int checks = 0;
         GameDayDownload Open() => new(cache, device, account, instance, default, () => null,
-            _ => throw new InvalidOperationException(), transport, reserved: () => true, resolve: _ => plan,
+            _ => throw new InvalidOperationException(), transport, reserved: () => true, resolve: _ => offered ? plan : null,
             recheck: (_, _) => Task.FromResult<string?>(null), updater: install, confirm: (_, _) =>
             {
                 checks++;
@@ -209,6 +268,24 @@ internal static class ServiceTests
         long Deadline() => DateTimeOffset.UtcNow.AddSeconds(4).ToUnixTimeMilliseconds();
         JsonElement Send(Guid? grant) => pc.Handle(new(Guid.NewGuid(), device, instance, account, Deadline(),
             request, true, catalog: true, setup_session: view ? grant : null, update_session: view ? null : grant));
+        async Task Decide(Guid job)
+        {
+            var poll = JsonSerializer.SerializeToElement(new { type = "game_install_poll", expires_at_ms = Deadline() });
+            JsonElement target;
+            using var limit = new CancellationTokenSource(4000);
+            do
+            {
+                await Task.Delay(15, limit.Token);
+                target = pc.Permission(poll).GetProperty("target");
+            } while (target.ValueKind != JsonValueKind.Object);
+            Expect(target.GetProperty("job_id").GetGuid() == job &&
+                target.GetProperty("request_key").GetGuid() == request.request_key &&
+                target.GetProperty("session").GetGuid() == session &&
+                pc.Permission(poll).GetProperty("target").ValueKind == JsonValueKind.Null, "wrong final permit");
+            pc.Permission(JsonSerializer.SerializeToElement(new { type = "game_install_decision", target,
+                approved = result != "deny", expires_at_ms = Deadline() }));
+            await pc.WhenIdle;
+        }
         try
         {
             try
@@ -227,21 +304,7 @@ internal static class ServiceTests
                 Console.WriteLine($"{plan.Id} space: stopped before grant, starts=0");
                 return;
             }
-            var poll = JsonSerializer.SerializeToElement(new { type = "game_install_poll", expires_at_ms = Deadline() });
-            JsonElement target;
-            using var limit = new CancellationTokenSource(4000);
-            do
-            {
-                await Task.Delay(15, limit.Token);
-                target = pc.Permission(poll).GetProperty("target");
-            } while (target.ValueKind != JsonValueKind.Object);
-            Expect(target.GetProperty("job_id").GetGuid() == job &&
-                target.GetProperty("request_key").GetGuid() == request.request_key &&
-                target.GetProperty("session").GetGuid() == session &&
-                pc.Permission(poll).GetProperty("target").ValueKind == JsonValueKind.Null, "wrong final permit");
-            pc.Permission(JsonSerializer.SerializeToElement(new { type = "game_install_decision", target,
-                approved = result != "deny", expires_at_ms = Deadline() }));
-            await pc.WhenIdle;
+            await Decide(job);
             var expected = result switch {
                 "deny" => UpdatePhase.Stopped, "ok" => UpdatePhase.Completed, _ => UpdatePhase.RepairRequired
             };
@@ -255,6 +318,33 @@ internal static class ServiceTests
             Expect(install.Calls == 1 && pc.Current?.Phase == expected &&
                 RetainedPackage.Find(device, account, plan, originals) == source, "duplicate or lost fixture");
             Console.WriteLine($"{plan.Id} {result}: {expected}, starts={install.Starts}, replay suppressed");
+            if (!view || expected == UpdatePhase.Stopped) return;
+            var original = request;
+            request = new DownloadRequest("setup", Guid.NewGuid(), release_id: plan.Id);
+            if (expected == UpdatePhase.RepairRequired)
+            {
+                Expect(Send(session).TryGetProperty("error", out _) && install.Calls == 1, "repair blocks another setup");
+                return;
+            }
+            offered = false;
+            Expect(Send(session).TryGetProperty("error", out _) && install.Calls == 1, "already installed");
+
+            // Simulate a fresh catalog after removal, without touching a real installation.
+            offered = true;
+            install = new Install(source, result);
+            pc = Open();
+            Expect(Send(null).TryGetProperty("error", out _) && install.Calls == 0, "no inherited permission");
+            session = Guid.NewGuid();
+            var next = Send(session).GetProperty("job").GetProperty("job_id").GetGuid();
+            Expect(next != job && Send(session).GetProperty("job").GetProperty("job_id").GetGuid() == next,
+                "independent new job, duplicate tap suppressed");
+            await Decide(next);
+            Expect(pc.Current?.Phase == UpdatePhase.Completed && checks == 2 && install.Starts == 1, "fresh approval");
+            request = original;
+            pc = Open();
+            Expect(Send(session).GetProperty("job").GetProperty("job_id").GetGuid() == job &&
+                pc.Current?.JobId == next.ToString() && install.Calls == 1, "first request still cannot run again");
+            Console.WriteLine("VIEW removed: new offer and permit required, first and second keys each executed once");
         }
         finally { await pc.WhenIdle; temp.Delete(true); }
     }

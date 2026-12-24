@@ -1,5 +1,6 @@
 param(
-    [string]$WebRoot = "$PSScriptRoot\..\..\..\uneekor-launcher-web\build"
+    [string]$WebRoot = "$PSScriptRoot\..\..\..\uneekor-launcher-web\build",
+    [switch]$StageOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -8,6 +9,12 @@ $web = (Resolve-Path -LiteralPath $WebRoot).Path
 $project = "$native\UneekorLauncher\UneekorLauncher.csproj"
 $build = "$root\target\025-service-start"
 $out = "$native\Build\GameService025"
+if ($StageOnly) {
+    $build = Join-Path "$root\target" ("025-service-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $out = Join-Path $build 'launcher'
+} elseif (Test-Path -LiteralPath "$env:ProgramFiles\UneekorLauncherGameInstall025\registration.json") {
+    throw 'Already registered. Use -StageOnly and explicitly approve the replacement after verification.'
+}
 foreach ($page in 'index.html','home\index.html','settings\software\index.html','settings\link\index.html','version.txt') {
     if (!(Test-Path -LiteralPath "$web\$page")) { throw "Missing launcher web page $page" }
 }

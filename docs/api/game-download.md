@@ -10,6 +10,8 @@
 
 동일 계정으로 다시 로그인하면 수신 기록을 유지하고 이전 설치 허가는 만료한다. 명시적 로그아웃과 계정 변경 때는 복구 기록과 해당 임시 파일을 정리한다. 설치 중이거나 복구가 필요하면 결과 확인을 위한 기록을 보존한다.
 
+VIEW를 제거한 뒤 같은 버전을 다시 설치할 때도 현재 PC의 제품별 응답을 확인한다. 이전 작업의 `job.phase="completed"`는 이력으로만 취급한다. 새 설치 제안이 있으면 Owner가 **지금 설치**를 누를 때 새 `request_key`로 요청하고 새 작업의 일회성 허가를 받는다. 목록을 조회하거나 화면에 다시 들어갈 때는 설치를 요청하지 않는다.
+
 Owner가 `install_supported=true`, `setup_release="view-release-setup-2026.7.30"`, `view`의 `state="setup"`과 동일한 배포 ID를 받았을 때만 아래 요청을 보낸다.
 
 ```json
@@ -52,6 +54,8 @@ Owner가 `install_supported=true`, `setup_release="view-release-setup-2026.7.30"
 - [실기 사례](../work/025-game-download.md#refine-243-설치-결과와-진행-표시)의 Refine+는 15.43 GiB 수신 뒤 설치에 8분 56초가 걸렸다. 이때 `installing` → `checking` → `completed`에서 수신량 표시는 모두 숨긴다. `operation`, `install_supported`, `catalog.products[].state`는 요청 종류나 지원 상태를 판별할 때 사용한다.
 
 ## 제품별 다운로드
+
+**2026-12-24 Link WPF 작업본** · 현재 PC에 활성화된 제품별 사용권이 있으면 장비 미선택·미연결 상태에서도 `catalog.products`에서 설치·업데이트·최신 여부를 확인할 수 있다. 사용권이 없으면 `license_required`, 조회가 실패하면 `check_failed`다. 앱은 전송 버튼을 이 목록과 배포 ID로 결정한다. 게임 시작에는 별도로 새 실행 가능 여부 조회와 장비 확인이 필요하다. AppTeam PC에서는 장비를 연결해 실기로 검수했고, [미선택·미연결 조건](../work/025-game-download.md#장비-없이-다운로드-가능-여부-확인)은 격리 환경에서 검사했다.
 
 **2026-12-23 서울 DEV 배포** · [기존 인증·제어 본문](#요청)과 PC별 활성화 설정을 유지한다. 등록된 Owner 앱과 SDK의 `softwareDownload(deviceId, controllerToken, control?)`는 GET·POST 모두 `/v1/devices/{device_id}/gameday-update?catalog=true`를 쓴다. Caddy는 경로로만 매칭하고 쿼리를 전달하므로 [서울 설정](../../deploy/shared/025-download.caddy)을 그대로 쓴다. 설치 경로와 다른 메서드를 열지 않는다. 기존 `gameDownload`는 쿼리를 붙이지 않는다.
 
