@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { copyFile, open, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline/promises';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { json } from 'node:stream/consumers';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { launch, scratch, stop, waitFor } from '../processes.mjs';
 import { makeCatalog } from '../sign-agent-catalog.mjs';
 import { host as loopback, listen } from '../local-tls.mjs';
@@ -19,9 +20,9 @@ import { attachAgentSockets, prepareProfile } from './agent-update.mjs';
 import { Launcher, startLauncher } from './shared-agent.mjs';
 
 // Observe the first full report and interleave a real Admin change just before the final permit.
-export async function deploymentRelay(port) {
+export async function deploymentRelay(port, noResultDelay = false) {
     const checks = [], transitions = [];
-    let beforePermit, stall, beforeReserve, reservationFailure;
+    let beforePermit, stall, beforeReserve, beforeRelease, reservationFailure;
     function pauseUntilResumed(res, pause) {
         return new Promise(resolve => {
             res.once('close', resolve);
@@ -49,9 +50,10 @@ export async function deploymentRelay(port) {
         if (url.host !== loopback + ':' + port || req.method !== 'POST' ||
             !['/v1/pc/updates','/v1/pc/transition'].includes(url.pathname)) return res.writeHead(404).end();
         const body = await json(req);
-        if (body.state && !url.search) checks.push({
+        const check = body.state && !url.search && {
             device: body.device_id, at: Date.now(), phase: body.state, revision: body.revision, running: body.running,
-        });
+        };
+        if (check) checks.push(check);
         const transition = body.request && { ...body.request, revision: body.revision, release: body.release };
         if (transition) transitions.push(transition);
         if (transition?.operation === 'reserve') {
@@ -72,32 +74,51 @@ export async function deploymentRelay(port) {
             beforePermit = undefined;
             await change();
         }
+        const release = transition?.operation === 'release' && beforeRelease;
+        if (release) {
+            beforeRelease = undefined;
+            await pauseUntilResumed(res, release.pause);
+            if (res.destroyed) return;
+            if (release.failure === 'unavailable') {
+                Object.assign(transition, { status: 503, error: 'unavailable' });
+                return res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":"unavailable"}');
+            }
+        }
         const response = await fetch(url, {
             method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
             headers: { 'x-forwarded-for': loopback, authorization: req.headers.authorization,
                 'content-type': 'application/json' }, body: JSON.stringify(body),
         });
         const raw = await response.text();
+        if (check && response.ok) check.online = JSON.parse(raw).online;
         if (transition) {
             const reply = JSON.parse(raw);
             Object.assign(transition, { status: response.status, granted: reply.ticket, error: reply.error });
         }
-        res.writeHead(response.status, { 'content-type': 'application/json' }).end(raw);
+        // Record the server's complete reply before corrupting only the selected response.
+        res.writeHead(response.status, { 'content-type': 'application/json' });
+        res.end(release?.failure === 'truncated' && response.ok ? raw.slice(0, 1) : raw);
     }
     const server = createServer((req, res) => forward(req, res).catch(error => {
         console.error('Deployment relay failed', error.message);
         res.destroy();
     }));
     const notices = [], heartbeats = [];
+    const delivery = new Map();
     const agents = attachAgentSockets(server, port, (device, frame) => {
         if (frame.type === 'policy_changed') notices.push({ device, revision: frame.revision });
         if (frame.type === 'heartbeat_ack') heartbeats.push(device);
-    });
+        if (noResultDelay && (frame.type === 'finished' || frame.type === 'result_ack')) {
+            const times = delivery.get(frame.command_id) ?? {};
+            times[frame.type] = Date.now();
+            delivery.set(frame.command_id, times);
+        }
+    }, noResultDelay ? 7 : 6);
     const upstream = loopback + ':' + await listen(server);
     return {
         route: '\n\t@policy {\n\t\tmethod POST\n\t\tpath /v1/pc/updates /v1/pc/transition\n\t}\n\treverse_proxy @policy ' + upstream +
             '\n\treverse_proxy /v1/pc/updates/A ' + upstream + '\n\treverse_proxy /v1/agent ' + upstream,
-        checks, transitions, agents, notices, heartbeats,
+        checks, transitions, agents, notices, heartbeats, delivery,
         get reservations() { return transitions.filter(t => t.operation === 'reserve').map(t => t.revision); },
         get permits() {
             return transitions.filter(t => t.operation === 'stopped')
@@ -106,6 +127,7 @@ export async function deploymentRelay(port) {
         interrupt(change) { beforePermit = change; },
         stallDownload(callback) { stall = callback; },
         stallReservation(callback) { beforeReserve = callback; },
+        stallRelease(pause, failure) { beforeRelease = { pause, failure }; },
         failNextReservation(failure) { reservationFailure = failure; },
         close() { agents.close(); },
     };
@@ -220,6 +242,22 @@ function stopProfile(config) {
         "'); [void]$event.Set(); $event.Dispose() } catch [Threading.WaitHandleCannotBeOpenedException] { exit 0 }"], { windowsHide: true });
 }
 
+async function checkWatcherStart(child, running, finished) {
+    // Read Windows' creation time after the first policy request, without blocking the relay.
+    assert.ok(Number.isSafeInteger(child.pid) && child.pid > 0 && child.exitCode === null);
+    const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command',
+        `([DateTimeOffset](Get-Process -Id ${child.pid} -ErrorAction Stop).StartTime).ToUnixTimeMilliseconds()`],
+        { windowsHide: true, timeout: 10000 });
+    const created = Number(stdout);
+    const started = running.updated_at_ms;
+    assert.ok(Number.isSafeInteger(started) && started >= running.created_at_ms);
+    assert.ok(Number.isSafeInteger(created) && Number.isSafeInteger(finished));
+    assert.ok(started <= created && created < finished,
+        `Expected running ${started} <= watcher ${created} < finished ${finished} for ${running.id}`);
+    console.log('PASS: v7', running.id, 'running', started, 'watcher PID', child.pid, 'created', created,
+        'finished', finished, 'gaps', created - started + 'ms,', finished - created + 'ms');
+}
+
 async function locked(folder, name) {
     try {
         const lock = await open(join(folder, name), 'r+');
@@ -231,7 +269,8 @@ async function locked(folder, name) {
     }
 }
 
-export async function checkDeployments({ origin, app, owner, admin, restart, relay, confirmationExpiry }) {
+export async function checkDeployments({ origin, app, owner, admin, restart, relay,
+    confirmationExpiry, fullConfirmation, holdAckThroughTimeout, noResultDelay, disconnectAt, releaseMode }) {
     const profile = await prepareProfile(origin, 'managed');
     const { folder, env, Agent, config } = profile;
     const base = () => 'http://127.0.0.1:' + admin.port;
@@ -293,7 +332,8 @@ export async function checkDeployments({ origin, app, owner, admin, restart, rel
         } finally { await stop(registration.child); }
         const id = await waitFor(async () => (await view()).devices.find(d => d.online)?.device_id, 'managed PC');
         const credentials = join(folder, 'pc.dpapi');
-        const original = await Promise.all([digest(config), digest(credentials)]);
+        const profileDigests = () => Promise.all([digest(config), digest(credentials), digest(join(folder, 'updater.json'))]);
+        const original = await profileDigests();
         const change = (action, release, revision) => ({
             action, release, revision, request_id: randomUUID(), reason: 'smoke', channel: 'DEV', devices: [id],
         });
@@ -329,7 +369,7 @@ export async function checkDeployments({ origin, app, owner, admin, restart, rel
         if (confirmationExpiry) {
             await stop(host.child);
             await checkConfirmationExpiry();
-            assert.deepEqual(await Promise.all([digest(config), digest(credentials)]), original);
+            assert.deepEqual(await profileDigests(), original);
             return;
         }
         const first = change('deploy', 'A', 0);
@@ -379,18 +419,38 @@ export async function checkDeployments({ origin, app, owner, admin, restart, rel
             .map(c => c.phase);
         async function checkConfirmationExpiry() {
             const { agents, transitions, checks } = relay;
+            const duringConfirmation = disconnectAt === 'long' || disconnectAt === 'short';
+            const restartAfterFailure = releaseMode === 'restart';
+            const releaseFailure = restartAfterFailure ? 'unavailable' : releaseMode;
+            const failBeforeForward = releaseFailure === 'unavailable';
             const connections = agents.devices.length;
             const a = await digest(profile.source('A')), b = await digest(profile.source('B'));
             const backup = join(folder, 'update', 'previous.exe');
-            const watch = () => launch('confirmation-updater', ['--watch'], env, updater);
-            const initial = watch();
-            let revision, deadline, ticket;
-            try {
+            const watchEnv = fullConfirmation ? { ...env, LINK_TEST_FULL_CONFIRMATION: '1' } : env;
+            const watch = () => launch('confirmation-updater', ['--watch'], watchEnv, updater);
+            const probes = offset => checks.slice(offset).filter(c =>
+                c.device === id && c.running === 'B' && c.phase === 'waiting' && c.revision === revision);
+            const waitForProbes = (watcher, offset, count, label, prior = 'reported') => waitFor(() => {
+                const output = watcher.output.text.trim();
+                if (watcher.child.exitCode !== null || (output && output !== prior))
+                    throw new Error('Updater during ' + label + ': ' + output);
+                return probes(offset).filter(c => c.online !== undefined).length >= count;
+            }, label, fullConfirmation ? 30000 : 15000);
+            let revision, deadline, ticket, waiting;
+            const pendingTicket = () => ({ Ticket: ticket, Revision: revision, Release: 'B' });
+            const releaseRequest = () => ({ device_id: id, operation: 'release', revision, release: 'B', ticket });
+            const expiredRelease = () => ({ ...releaseRequest(), status: 409, granted: undefined, error: 'transition_changed' });
+            const firstRelease = () => {
+                if (disconnectAt !== 'short') return expiredRelease();
+                if (failBeforeForward) return { ...releaseRequest(), status: 503, error: 'unavailable' };
+                return { ...releaseRequest(), status: 200, granted: ticket, error: undefined };
+            };
+            async function startConfirmation(initial) {
                 await waitFor(() => initial.output.text.includes('reported'), 'watching A before deployment');
-                // A must be able to reserve and exit. Only delay the connection of its replacement.
+                // The 600ms trial needs B offline until the first probe times out.
                 let sent;
                 relay.interrupt(() => {
-                    agents.pauseConnections();
+                    if (!fullConfirmation) agents.pauseConnections();
                     sent = Date.now();
                 });
                 ({ revision } = await http(admin.dev, { ...change('deploy', 'B', 0), required: true }));
@@ -408,47 +468,307 @@ export async function checkDeployments({ origin, app, owner, admin, restart, rel
                 }
                 deadline = confirmationDeadline(id, ticket);
                 assert.ok(deadline >= sent + 180000 && deadline <= Date.now() + 180000);
-                await waitFor(() => initial.output.text.includes('waiting'), 'B waiting for connection', 40000);
-                assert.equal((await readReceipt(attempt)).Phase, 'WaitingForConnection');
-                assert.equal((await dev()).online, false);
-                assert.equal(agents.devices.length, connections);
-            } finally {
-                await stop(initial.child);
-                agents.resume();
+                if (fullConfirmation) {
+                    await waitFor(async () => agents.devices.length > connections && (await dev()).online, 'B online during confirmation');
+                    const first = await waitFor(() => probes(0).find(c => c.online), 'first healthy B probe');
+                    const offset = checks.indexOf(first);
+                    await waitForProbes(initial, offset, 3, 'initial B confirmation');
+                    const samples = probes(offset);
+                    assert.ok(samples.every(c => c.online), 'B must be healthy before the interruption');
+                    assert.ok(samples.at(-1).at - samples[0].at >= 10000, 'expected full 5s probe intervals');
+                    assert.equal((await readReceipt(attempt)).Phase, 'Prepared');
+                    assert.ok(await locked(folder, 'updater.lock'));
+                    assert.equal((await dev()).online, true);
+                    if (!duringConfirmation)
+                        console.log('PASS: interrupting the watcher during B confirmation with B still online');
+                } else {
+                    await waitFor(() => initial.output.text.includes('waiting'), 'B waiting for connection', 40000);
+                    assert.equal((await readReceipt(attempt)).Phase, 'WaitingForConnection');
+                    assert.equal((await dev()).online, false);
+                    assert.equal(agents.devices.length, connections);
+                }
             }
-            const waiting = await readReceipt(attempt);
-            const pending = { Ticket: ticket, Revision: revision, Release: 'B' };
             const rejected = [];
-            const checkB = async phase => {
+            const expectedConnections = [id];
+            const checkB = async (phase, online = true) => {
                 const pc = await dev();
-                assert.deepEqual([pc.online, pc.revision, pc.running, pc.state], [true, revision, 'B', phase]);
+                assert.deepEqual([pc.online, pc.revision, pc.running, pc.state], [online, revision, 'B', phase]);
                 assert.ok(await locked(folder, 'agent.lock'));
-                assert.deepEqual(agents.devices.slice(connections), [id], 'B kept its first connection');
+                assert.deepEqual(agents.devices.slice(connections), expectedConnections, 'B connections');
                 assert.equal(await digest(Agent), b);
                 assert.equal(await digest(backup), a);
                 assert.deepEqual(await owner.openLauncher(id, firstKey, token), originalResult);
                 assert.equal(await journal(opened), receipt);
                 assert.equal(await readFile(join(folder, 'actions'), 'utf8'), 'Open\n');
             };
-            const checkWaiting = async () => {
-                await checkB('waiting');
+            const checkWaiting = async online => {
+                await checkB('waiting', online);
                 assert.deepEqual(await readReceipt(attempt), waiting);
-                assert.deepEqual((await readReceipt(state)).Pending, pending);
+                assert.deepEqual((await readReceipt(state)).Pending, pendingTicket());
                 assert.equal(transitions.length, 3);
                 assert.ok(!checks.some(c => c.phase === 'verified'));
             };
-            const blocked = async () => {
-                const key = randomUUID();
+            const rejectStatus = async key => {
                 await assert.rejects(owner.sendCommand(id, 'launcher.status', key, token),
                     { status: 409, code: 'update_in_progress' });
                 const remaining = deadline - Date.now();
                 assert.ok(remaining > 0, 'rejection before the original deadline');
-                rejected.push(key);
                 assert.equal(confirmationDeadline(id, ticket), deadline);
-                await checkWaiting();
-                checkAdmission(id, [opened.id], rejected, agents.frames);
+                checkAdmission(id, [opened.id], [...rejected, key], agents.frames);
                 return remaining;
             };
+            const blocked = async (online = true) => {
+                const key = randomUUID();
+                const remaining = await rejectStatus(key);
+                rejected.push(key);
+                await checkWaiting(online);
+                return remaining;
+            };
+            async function checkConfirmationDisconnect(watcher) {
+                await blocked();
+                const lastOnline = probes(0).at(-1);
+                const offset = checks.length;
+                agents.disconnect(id);
+                await waitFor(async () => !(await dev()).online, 'B command socket offline');
+                console.log('PASS: B command socket offline during confirmation, watcher still running');
+                if (disconnectAt === 'short') return checkShortDisconnect(watcher, offset);
+                return checkLongDisconnect(watcher, offset, lastOnline);
+            }
+            async function checkLongDisconnect(watcher, offset, lastOnline) {
+                // The 155s probe budget starts after the server saves the 180s fence.
+                const approved = deadline - 180000;
+                await delay(Math.max(0, approved + 150000 - Date.now()));
+                await checkWaiting(false);
+                assert.ok(await locked(folder, 'updater.lock'));
+                assert.ok(await locked(join(folder, id), 'session.lock'));
+                await waitFor(() => watcher.output.text.includes('waiting'), '155s confirmation timeout', 20000);
+                const offline = probes(offset);
+                assert.deepEqual(checks.slice(offset), offline);
+                assert.ok(offline.length > 0 && offline.every(c => c.online === false),
+                    'policy reports must still reach the server');
+                // A final "waiting" report alone would hide a stalled policy connection.
+                let previous = lastOnline.at;
+                for (const sample of offline) {
+                    assert.ok(sample.at - previous < 10000, 'missing a 5s policy probe while B is offline');
+                    previous = sample.at;
+                }
+                const elapsed = offline.at(-1).at - approved;
+                assert.ok(elapsed >= 155000 && elapsed < 180000, 'timeout before the original fence expires');
+                assert.ok(await locked(folder, 'watch.lock'));
+                assert.equal(await locked(folder, 'updater.lock'), false);
+                waiting = { ...waiting, Phase: 'WaitingForConnection' };
+                await checkWaiting(false);
+                console.log('PASS:', offline.length, 'offline B reports, WaitingForConnection after', elapsed + 'ms, A backup intact');
+
+                await delay(Math.max(0, deadline - Date.now() - 1500));
+                const remaining = await blocked(false);
+                await delay(Math.max(0, deadline - Date.now() + 100));
+                const key = randomUUID();
+                const submit = () => owner.sendCommand(id, 'launcher.status', key, token);
+                await assert.rejects(submit(), { status: 409, code: 'device_offline' });
+                checkAdmission(id, [opened.id], [...rejected, key], agents.frames);
+                await checkWaiting(false);
+                const retry = checks.length;
+                expectedConnections.push(id);
+                agents.resume();
+                await waitFor(async () => agents.devices.length === connections + 2 && (await dev()).online,
+                    'B reconnect after fence expiry', 25000);
+                const connected = Date.now();
+                const status = await checkReconnectedStatus(submit);
+                assert.ok(status.result.created_at_ms >= deadline);
+                await checkWaiting();
+                console.log('PASS: blocked', remaining + 'ms before expiry, then device_offline, B reconnected',
+                    connected - deadline + 'ms after expiry and completed the same key');
+
+                const first = await waitFor(() => probes(retry).find(c => c.online), 'automatic B confirmation retry', 75000);
+                assert.deepEqual(checks[retry], { device: id, at: checks[retry].at, phase: 'waiting', running: null,
+                    revision, online: true });
+                assert.equal(checks[retry + 1], first);
+                console.log('PASS: watcher resumed B probes after', first.at - connected + 'ms, checking a fresh 120s');
+                await checkBeforeCommit(first.at);
+                await checkCommit(watcher, retry + 1, first.at, 'first online probe');
+                assert.deepEqual(watcher.output.text.trim().split(/\s+/), ['reported', 'waiting', 'verified']);
+                return status;
+            }
+            async function checkShortDisconnect(watcher, offset) {
+                await waitForProbes(watcher, offset, 1, 'B reported offline during confirmation');
+                assert.equal(checks[offset].online, false);
+                expectedConnections.push(id);
+                agents.resume();
+                const first = await waitFor(() => probes(offset).find(c => c.online), 'B online again in the first probe window');
+                const start = checks.indexOf(first);
+                const offline = checks.slice(offset, start);
+                assert.deepEqual(offline, probes(offset).slice(0, offline.length));
+                assert.ok(offline.every(c => c.online === false));
+                await checkWaiting();
+                assert.ok(await locked(join(folder, id), 'session.lock'));
+                console.log('PASS:', offline.length, 'offline B probes, back online after', first.at - offline[0].at + 'ms');
+
+                // Reuse the rejected key across the release or the original server deadline.
+                let resume;
+                relay.stallRelease(forward => { resume = forward; }, releaseFailure);
+                const key = randomUUID();
+                await checkBeforeCommit(first.at);
+                const forward = await waitFor(() => resume, 'original ticket release');
+                let releasing, savedAt;
+                try {
+                    assert.deepEqual(await readReceipt(attempt), { ...waiting, Phase: 'Committed' });
+                    savedAt = (await stat(attempt, { bigint: true })).mtimeNs;
+                    assert.deepEqual((await readReceipt(state)).Pending, pendingTicket());
+                    await rejectStatus(key);
+                    releasing = Date.now();
+                } finally { forward(); }
+                const afterRelease = await checkCommit(watcher, start, first.at, 'reconnection');
+                assert.deepEqual(watcher.output.text.trim().split(/\s+/), ['reported', 'verified']);
+                if (restartAfterFailure) return checkReleaseAfterRestart(watcher, key, releasing, afterRelease, savedAt);
+                if (failBeforeForward) {
+                    await rejectStatus(key);
+                    await delay(Math.max(0, deadline - Date.now() - 1500));
+                    const remaining = await rejectStatus(key);
+                    await checkB('verified');
+                    assert.deepEqual(await readReceipt(state), afterRelease);
+                    console.log('PASS: 503 kept the original fence, same key blocked', remaining + 'ms before expiry');
+                    await delay(Math.max(0, deadline - Date.now() + 100));
+                }
+                const status = await checkReconnectedStatus(() => owner.sendCommand(id, 'launcher.status', key, token));
+                const accepted = status.result.created_at_ms;
+                if (failBeforeForward) {
+                    assert.ok(accepted >= deadline && accepted < releasing + 60000, 'admission after expiry before retry');
+                    console.log('PASS: same key accepted', accepted - deadline + 'ms after expiry, before release retry');
+                } else {
+                    assert.ok(accepted >= releasing && accepted < deadline, 'release must reopen admission before expiry');
+                    console.log('PASS: rejected before release, accepted', accepted - releasing + 'ms after forwarding release,',
+                        deadline - accepted + 'ms before expiry');
+                }
+                if (releaseFailure) await checkReleaseRetry(watcher, releasing, afterRelease, savedAt);
+                return status;
+            }
+            async function checkReleaseAfterRestart(watcher, key, failedAt, afterRelease, savedAt) {
+                await rejectStatus(key);
+                await checkB('verified');
+                await stop(watcher.child);
+                assert.equal(await locked(folder, 'watch.lock'), false);
+                assert.deepEqual(await readReceipt(state), afterRelease);
+
+                let retry;
+                relay.stallRelease(forward => { retry = { at: Date.now(), forward }; });
+                const restarted = watch();
+                try {
+                    await waitFor(() => retry, 'same ticket release after watcher restart', 15000);
+                    let forwardedAt;
+                    try {
+                        assert.deepEqual(transitions.slice(3), [firstRelease(), releaseRequest()]);
+                        assert.deepEqual((await readReceipt(state)).Pending, pendingTicket());
+                        assert.deepEqual(await readReceipt(attempt), { ...waiting, Phase: 'Committed' });
+                        assert.equal((await dev()).online, true);
+                        assert.deepEqual(agents.devices.slice(connections), expectedConnections, 'B connections after watcher restart');
+                        assert.ok(await locked(join(folder, id), 'session.lock'));
+                        assert.equal(await digest(Agent), b);
+                        assert.equal(await digest(backup), a);
+                        await rejectStatus(key);
+                        forwardedAt = Date.now();
+                    } finally { retry.forward(); }
+
+                    await waitFor(() => restarted.output.text.includes('verified'), 'verified B after successful release');
+                    assert.equal(restarted.output.text.trim(), 'verified');
+                    assert.deepEqual(transitions.slice(3), [firstRelease(),
+                        { ...releaseRequest(), status: 200, granted: ticket, error: undefined }]);
+                    assert.equal(confirmationDeadline(id, ticket), undefined);
+                    assert.equal((await readReceipt(state)).Pending, null);
+                    assert.equal((await stat(attempt, { bigint: true })).mtimeNs, savedAt);
+                    await checkB('verified');
+
+                    const status = await checkReconnectedStatus(() => owner.sendCommand(id, 'launcher.status', key, token));
+                    const accepted = status.result.created_at_ms;
+                    assert.ok(accepted >= forwardedAt && accepted < deadline, 'admission after release and before original expiry');
+                    console.log('PASS: watcher retry', retry.at - failedAt + 'ms after injecting 503, same ticket released with HTTP 200,',
+                        'same key accepted', deadline - accepted + 'ms before expiry');
+                    return status;
+                } finally { await stop(restarted.child); }
+            }
+            async function checkReleaseRetry(watcher, releasing, afterRelease, savedAt) {
+                const offset = checks.length;
+                await checkB('verified');
+                assert.deepEqual(await readReceipt(state), afterRelease);
+                assert.ok(await locked(folder, 'watch.lock'));
+                assert.equal(await locked(folder, 'updater.lock'), false);
+                console.log('PASS: original ticket still pending on the verified PC after', releaseFailure, 'release');
+
+                // Hold the retry so we can check the persisted ticket before the 409 clears it.
+                let retry;
+                relay.stallRelease(forward => { retry = { at: Date.now(), forward }; });
+                await waitFor(() => retry, 'automatic release retry', 75000);
+                const elapsed = retry.at - releasing;
+                try {
+                    assert.ok(elapsed >= 60000 && elapsed < 75000, 'release retry after ' + elapsed + 'ms');
+                    assert.equal(checks.length, offset + 1);
+                    const first = checks[offset];
+                    assert.deepEqual(first, { device: id, at: first.at, phase: 'waiting', revision, running: null, online: true });
+                    assert.ok(first.at - releasing >= 60000, 'policy check before the one-minute retry');
+                    assert.deepEqual(await readReceipt(state), { ...afterRelease, Counter: afterRelease.Counter + 1, Retry: true });
+                } finally { retry.forward(); }
+
+                await waitFor(() => watcher.output.text.trim().split(/\s+/).length >= 3, 'B report after release retry');
+                assert.deepEqual(watcher.output.text.trim().split(/\s+/), ['reported', 'verified', 'verified']);
+                assert.deepEqual(transitions.slice(3), [firstRelease(), expiredRelease()]);
+                // A successful release deletes the row. Expired rows are pruned on server startup.
+                assert.equal(confirmationDeadline(id, ticket), failBeforeForward ? deadline : undefined);
+                const reports = checks.slice(offset);
+                const samples = probes(offset);
+                assert.ok(samples.length >= 2);
+                assert.deepEqual(reports.slice(1, -2), samples);
+                assert.deepEqual(reports.slice(-2).map(c => c.phase), ['ready', 'verified']);
+                assert.ok(reports.slice(1).every(c => c.device === id && c.revision === revision && c.running === 'B' && c.online));
+                const after = await readReceipt(state);
+                assert.ok(after.LastCheck.AtMs > afterRelease.LastCheck.AtMs);
+                assert.deepEqual(after, { ...afterRelease, Counter: afterRelease.Counter + reports.length, Pending: null,
+                    LastCheck: { ...afterRelease.LastCheck, AtMs: after.LastCheck.AtMs } });
+                // A second verified report must not rewrite the committed swap.
+                assert.deepEqual(await readReceipt(attempt), { ...waiting, Phase: 'Committed' });
+                assert.equal((await stat(attempt, { bigint: true })).mtimeNs, savedAt);
+                await checkB('verified');
+                console.log('PASS: same ticket retried after', elapsed + 'ms, 409 transition_changed cleared Pending, B reported again');
+            }
+            async function checkReconnectedStatus(submit) {
+                const status = await submit();
+                const saved = await waitFor(() => journal(status).catch(() => null), 'B acknowledged status after reconnect');
+                const result = await owner.command(status.id, token);
+                assert.deepEqual([result.state, result.outcome, result.observed_at_ms],
+                    ['succeeded', 'launcher_stopped', JSON.parse(saved).observed_at_ms]);
+                assert.deepEqual(await submit(), result);
+                return { submit, result, saved };
+            }
+            async function checkVerified() {
+                await checkRefresh(profile, id);
+                await checkB('verified');
+                // The relay records incoming requests even if they fail or reuse the same ticket.
+                const retries = relay.reservations.slice(initialReservations.length);
+                assert.deepEqual(retries, [], 'unexpected reserve requests during recovery');
+                console.log('PASS: reserve HTTP requests, initial', initialReservations.length, 'recovery', retries.length);
+                assert.equal(transitions.length, releaseFailure ? 5 : 4);
+                assert.equal(checks.filter(c => c.phase === 'verified').length, releaseFailure ? 2 : 1);
+            }
+            const initial = watch();
+            let reconnected, initialReservations;
+            try {
+                await startConfirmation(initial);
+                initialReservations = relay.reservations;
+                assert.deepEqual(initialReservations, [revision], 'one initial reserve before interruption');
+                waiting = await readReceipt(attempt);
+                if (duringConfirmation) reconnected = await checkConfirmationDisconnect(initial);
+            } finally {
+                await stop(initial.child);
+                agents.resume();
+            }
+            if (duringConfirmation) {
+                await checkVerified();
+                const { submit, result, saved } = reconnected;
+                assert.deepEqual(await submit(), result);
+                assert.equal(await journal(result), saved);
+                checkAdmission(id, [opened.id, result.id], rejected, agents.frames);
+                console.log('PASS: one reservation, one commit, no repeated command starts');
+                return;
+            }
             await waitFor(async () => agents.devices.length > connections && (await dev()).online,
                 'B connected without watcher', 25000);
             await blocked();
@@ -459,55 +779,223 @@ export async function checkDeployments({ origin, app, owner, admin, restart, rel
             await delay(Math.max(0, deadline - Date.now() + 100));
             const key = randomUUID();
             const submit = () => owner.sendCommand(id, 'launcher.status', key, token);
-            agents.holdNext('result_ack');
+            if (!noResultDelay) agents.holdNext('finished');
             const status = await submit();
-            const acknowledge = await waitFor(() => agents.held, 'status result after expiry');
-            const result = await owner.command(status.id, token);
-            assert.ok(result.created_at_ms >= deadline);
-            console.log('PASS: rejected', remaining + 'ms before expiry, accepted', result.created_at_ms - deadline + 'ms after');
+            const finish = !noResultDelay && await waitFor(() => agents.held, 'status result after expiry');
+            // The HTTP read can reach the server before it processes the preceding WebSocket 'started'.
+            const running = await waitFor(async () => {
+                const command = await owner.command(status.id, token);
+                return !['accepted', 'delivered'].includes(command.state) && command;
+            }, 'server processing the status start');
+            assert.deepEqual([running.id, running.state, running.outcome, running.observed_at_ms], [status.id, 'running', null, null]);
+            assert.ok(running.created_at_ms >= deadline);
+            console.log('PASS: rejected', remaining + 'ms before expiry, accepted', running.created_at_ms - deadline + 'ms after');
             const path = join(folder, id, status.id + '.pending');
+            const reports = () => agents.frames.filter(f => f.command_id === status.id &&
+                (f.type === 'finished' || f.type === 'result_ack'));
+            const ack = { type: 'result_ack', command_id: status.id };
+            if (noResultDelay) {
+                // Restart while the launcher pipe is being queried. Neither WebSocket frame is held.
+                const offset = checks.length;
+                const observer = watch();
+                let done, result;
+                try {
+                    assert.deepEqual(await submit(), running);
+                    done = await waitFor(() => journal(status).catch(() => null), 'v7 status acknowledgement');
+                    const { finished, result_ack: acknowledged } = relay.delivery.get(status.id);
+                    assert.ok(acknowledged >= finished);
+                    result = await owner.command(status.id, token);
+                    const observation = JSON.parse(done);
+                    assert.equal(observation.kind, 'launcher_stopped');
+                    assert.ok(Number.isSafeInteger(observation.observed_at_ms) && observation.observed_at_ms > 0);
+                    assert.deepEqual(result, { ...running, state: 'succeeded', outcome: observation.kind,
+                        observed_at_ms: observation.observed_at_ms, updated_at_ms: result.updated_at_ms });
+                    await assert.rejects(readFile(path), { code: 'ENOENT' });
+                    await waitForProbes(observer, offset, 1, 'B after v7 watcher restart', '');
+                    assert.equal(checks[offset].running, null);
+                    await checkWatcherStart(observer.child, running, finished);
+                    console.log('v7: first policy request relative to finished', checks[offset].at - finished + 'ms,',
+                        'ack after admission', acknowledged - running.created_at_ms + 'ms');
+                    await checkBeforeCommit(acknowledged);
+                    const clean = checks.findIndex((c, i) => i > offset && c.at >= acknowledged && c.running === 'B');
+                    assert.ok(clean > offset, 'expected a B probe after acknowledgement');
+                    await checkCommit(observer, clean, acknowledged, 'v7 ack');
+                } finally { await stop(observer.child); }
+                await checkVerified();
+                assert.deepEqual(await submit(), result);
+                assert.equal(await journal(status), done);
+                assert.deepEqual(reports(), [{ type: 'finished', command_id: status.id, result: JSON.parse(done) }, ack]);
+                checkAdmission(id, [opened.id, status.id], rejected, agents.frames);
+                console.log('PASS: v7 commands executed once each');
+                return;
+            }
             const saved = await readFile(path, 'utf8');
-            assert.equal(result.outcome, 'launcher_stopped');
-            assert.equal(JSON.parse(saved).observed_at_ms, result.observed_at_ms);
-            assert.deepEqual(await submit(), result);
-            await checkWaiting();
-            const offset = checks.length;
-            const recovery = watch();
-            try {
-                // A healthy trial build would normally commit after two probes (600 ms).
-                await waitFor(() => checks.slice(offset).filter(c => c.running === 'B' && c.phase === 'waiting').length >= 4,
-                    'B probes with unacknowledged result');
-                await checkWaiting();
-                assert.ok(await locked(folder, 'updater.lock'));
+            const observation = JSON.parse(saved);
+            assert.equal(observation.kind, 'launcher_stopped');
+            assert.ok(Number.isSafeInteger(observation.observed_at_ms) && observation.observed_at_ms > 0);
+            const finished = { type: 'finished', command_id: status.id, result: observation };
+            const expectedReports = [finished];
+            const checkPendingRecord = async (expected, online, checking) => {
+                await checkWaiting(online);
+                assert.equal(await locked(folder, 'updater.lock'), checking);
+                assert.ok(await locked(folder, 'watch.lock'));
+                // The Agent owns the same command journal even while its socket is offline.
+                assert.ok(await locked(join(folder, id), 'session.lock'));
                 assert.equal(await readFile(path, 'utf8'), saved);
                 await assert.rejects(journal(status), { code: 'ENOENT' });
-                assert.deepEqual(await submit(), result);
+                assert.deepEqual(await submit(), expected);
+                assert.deepEqual(reports(), expectedReports);
+                checkAdmission(id, [opened.id, status.id], rejected, agents.frames);
+            };
+            const checkPending = async (watcher, offset, expected, online = true) => {
+                await waitForProbes(watcher, offset, 4, 'B probes while status is ' + expected.state);
+                await checkPendingRecord(expected, online, true);
+            };
+            const reconnect = async expected => {
+                agents.disconnect(id);
+                await waitFor(async () => !(await dev()).online, 'B offline before forwarding ' + disconnectAt);
+                const offline = await owner.command(status.id, token);
+                if (disconnectAt === 'finished') {
+                    assert.deepEqual(offline, { ...running, state: 'unknown', outcome: 'interrupted',
+                        updated_at_ms: offline.updated_at_ms });
+                } else {
+                    assert.deepEqual(offline, expected, 'disconnect must preserve the saved result and timestamps');
+                }
+                await checkPending(watching, checks.length, offline, false);
+                console.log('PASS: offline retry returned the same', offline.state, 'command, B kept its pending result');
+                // Discard the old session's held frame and intercept the acknowledgement for B's replay.
+                expectedConnections.push(id);
+                agents.resume(true);
+                expectedReports.push(finished);
+            };
+            const waitForAck = async () => {
+                const forward = await waitFor(() => agents.held, 'status acknowledgement after expiry', 25000);
+                expectedReports.push(ack);
+                return forward;
+            };
+            let result, acknowledge;
+            const beforeResult = checks.length;
+            let watching = watch();
+            try {
+                await checkPending(watching, beforeResult, running);
+                if (disconnectAt === 'finished') {
+                    await reconnect(running);
+                } else {
+                    agents.holdNext('result_ack');
+                    finish();
+                }
+                acknowledge = await waitForAck();
+                result = await owner.command(status.id, token);
+                assert.deepEqual(result, { ...running, state: 'succeeded', outcome: observation.kind,
+                    observed_at_ms: observation.observed_at_ms, updated_at_ms: result.updated_at_ms });
+                assert.ok(Number.isSafeInteger(result.updated_at_ms) && result.updated_at_ms >= running.updated_at_ms);
+                await checkPending(watching, checks.length, result);
+                if (disconnectAt === 'result_ack') {
+                    await reconnect(result);
+                    acknowledge = await waitForAck();
+                    assert.deepEqual(await owner.command(status.id, token), result, 'replay must not rewrite the saved result');
+                    await checkPending(watching, checks.length, result);
+                    console.log('PASS: lost first acknowledgement, replay preserved the success and both timestamps');
+                } else {
+                    console.log(disconnectAt
+                        ? 'PASS: B reconnected and replayed the original result and observation time before acknowledgement'
+                        : 'PASS: watcher restarted during running status, B kept its connection and journal across result delivery');
+                }
+                if (holdAckThroughTimeout) {
+                    await checkAckTimeout();
+                } else {
+                    // Restart after the server saved the result, before B gets its acknowledgement.
+                    await stop(watching.child);
+                    const beforeAck = checks.length;
+                    watching = watch();
+                    await checkPending(watching, beforeAck, result);
+                }
+                const afterAck = checks.length;
                 const released = Date.now();
                 acknowledge();
                 assert.equal(await waitFor(() => journal(status).catch(() => null), 'B saved acknowledgement'), saved);
                 await assert.rejects(readFile(path), { code: 'ENOENT' });
-                await waitFor(() => recovery.output.text.includes('verified'), 'commit B after acknowledgement');
+                if (fullConfirmation) await checkBeforeCommit(released);
+                await checkCommit(watching, afterAck, released, 'ack');
+                if (holdAckThroughTimeout)
+                    assert.deepEqual(watching.output.text.trim().split(/\s+/), ['waiting', 'verified']);
+            } finally { await stop(watching.child); }
+            await checkVerified();
+            assert.deepEqual(await submit(), result);
+            assert.equal(await journal(status), saved);
+            assert.deepEqual(reports(), expectedReports);
+            checkAdmission(id, [opened.id, status.id], rejected, agents.frames);
+            console.log('PASS: two fresh keys rejected before expiry, original and post-expiry commands executed once each');
+
+            async function checkAckTimeout() {
+                // B stays online. Only the unacknowledged journal entry prevents confirmation.
+                const started = checks[beforeResult].at;
+                await delay(Math.max(0, started + 150000 - Date.now()));
+                await checkPendingRecord(result, true, true);
+                await waitFor(() => watching.output.text.includes('waiting'), '155s pending result timeout', 20000);
+                const samples = probes(beforeResult);
+                assert.deepEqual(checks.slice(beforeResult + 1), samples);
+                assert.ok(samples.every(c => c.online));
+                for (let i = 1; i < samples.length; i++)
+                    assert.ok(samples[i].at - samples[i - 1].at < 10000, 'missing a B probe before timeout');
+                const timedOut = samples.at(-1).at;
+                assert.ok(timedOut - started >= 155000, 'full confirmation budget before retry');
+                waiting = { ...waiting, Phase: 'WaitingForConnection' };
+                await checkPendingRecord(result, true, false);
+                console.log('PASS:', samples.length, 'online B reports, still pending after', timedOut - started + 'ms');
+
+                const retry = checks.length;
+                await waitFor(() => checks[retry]?.online, 'automatic check with pending result', 75000);
+                const elapsed = checks[retry].at - timedOut;
+                assert.ok(elapsed >= 60000, 'wait one minute before retry');
+                assert.deepEqual(checks[retry], { device: id, at: checks[retry].at, phase: 'waiting', running: null,
+                    revision, online: true });
+                await waitForProbes(watching, retry + 1, 4, 'B still awaiting acknowledgement on retry', 'waiting');
+                const resumed = probes(retry + 1);
+                assert.deepEqual(checks.slice(retry + 1), resumed);
+                assert.ok(resumed.every(c => c.online));
+                await checkPendingRecord(result, true, true);
+                console.log('PASS: same watcher retried after', elapsed + 'ms, B kept the same result until acknowledgement');
+            }
+            async function checkBeforeCommit(since) {
+                await delay(Math.max(0, since + 119000 - Date.now()));
+                await checkWaiting();
+                assert.ok(await locked(folder, 'updater.lock'));
+            }
+            async function checkCommit(watcher, offset, since, event) {
+                const liveTicket = disconnectAt === 'short';
+                await waitFor(() => watcher.output.text.includes('verified'), 'commit B after ' + event,
+                    fullConfirmation ? 30000 : 15000);
                 const committed = await readReceipt(attempt);
                 assert.deepEqual(committed, { ...waiting, Phase: 'Committed' });
-                assert.deepEqual(transitions.slice(3), [{ device_id: id, operation: 'release', revision, release: 'B',
-                    ticket, status: 409, granted: undefined, error: 'transition_changed' }]);
+                const response = firstRelease();
+                assert.deepEqual(transitions.slice(3), [response]);
                 const after = await readReceipt(state);
-                assert.equal(after.Pending, null);
+                if (liveTicket) assert.equal(confirmationDeadline(id, ticket), failBeforeForward ? deadline : undefined);
+                assert.deepEqual(after.Pending, releaseFailure ? pendingTicket() : null);
                 assert.equal(after.Retry, false);
                 assert.deepEqual([after.LastCheck.Running, after.LastCheck.State], ['B', 'verified']);
                 const verified = checks.filter(c => c.phase === 'verified');
                 assert.equal(verified.length, 1);
-                assert.ok(verified[0].at >= released);
-                console.log('PASS: expired ticket refused, B verified once', verified[0].at - released + 'ms after ack');
-            } finally { await stop(recovery.child); }
-            await checkRefresh(profile, id);
-            await checkB('verified');
-            assert.deepEqual(await submit(), result);
-            assert.equal(await journal(status), saved);
-            checkAdmission(id, [opened.id, status.id], rejected, agents.frames);
-            assert.equal(transitions.length, 4);
-            assert.equal(checks.filter(c => c.phase === 'verified').length, 1);
-            console.log('PASS: two fresh keys rejected before expiry, original and post-expiry commands executed once each');
+                assert.ok(verified[0].at - since >= (fullConfirmation ? 120000 : 0));
+                if (fullConfirmation) {
+                    const samples = probes(offset);
+                    assert.deepEqual(checks.slice(offset), [...samples, verified[0]]);
+                    assert.ok(samples.every(c => c.online), 'continuous B connection during confirmation');
+                    assert.ok(verified[0].at - samples[0].at >= 120000, 'a full confirmation must follow the first clean probe');
+                    if (liveTicket) {
+                        const elapsed = verified[0].at - probes(0)[0].at;
+                        assert.ok(elapsed < 155000, 'B must be verified during the initial confirmation');
+                        assert.ok(samples.at(-1).at - since >= 120000, 'the last healthy probe must cover 120s');
+                        for (let i = 1; i < samples.length; i++)
+                            assert.ok(samples[i].at - samples[i - 1].at < 10000, 'missing a 5s probe after reconnection');
+                        console.log('PASS: first B probe to verified', elapsed + 'ms');
+                    }
+                    console.log('PASS:', samples.length, 'B probes over', samples.at(-1).at - samples[0].at + 'ms after ' + event);
+                }
+                console.log('PASS: B verified once', verified[0].at - since + 'ms after ' + event, 'release HTTP', response.status);
+                return after;
+            }
         }
         async function checkResultHolds(live, point) {
             const reserving = point === 'reserve';
@@ -978,7 +1466,7 @@ export async function checkDeployments({ origin, app, owner, admin, restart, rel
         await delay(10500);
         await http(admin.dev, change('deploy', 'B', deployed + 2));
         assert.equal((await run('verified')).running, 'B');
-        assert.deepEqual(await Promise.all([digest(config), digest(credentials)]), original);
+        assert.deepEqual(await profileDigests(), original);
         assert.equal(await digest(Agent), await digest(profile.source('B')));
         assert.deepEqual(await owner.openLauncher(id, firstKey, token), originalResult);
         assert.equal(await journal(opened), receipt);
@@ -1114,7 +1602,7 @@ export async function checkDeployments({ origin, app, owner, admin, restart, rel
                     assert.equal((await automatic(restore.revision, 'verified', live)).running, 'B');
                     await checkResultHolds(live, 'reserve');
                     await checkLauncherHolds(live);
-                    assert.deepEqual(await Promise.all([digest(config), digest(credentials)]), original);
+                    assert.deepEqual(await profileDigests(), original);
                 } finally { await stop(live.child); }
             }
         } finally { stopProfile(qa.config); }

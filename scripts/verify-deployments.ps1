@@ -1,6 +1,27 @@
-param([switch]$Preview, [switch]$SkipBuild, [switch]$Release, [switch]$ConfirmationExpiry)
+param(
+    [switch]$Preview, [switch]$SkipBuild, [switch]$Release, [switch]$ConfirmationExpiry,
+    [switch]$DisconnectResult, [switch]$DisconnectAck, [switch]$FullConfirmation,
+    [switch]$LongDisconnect, [switch]$ShortDisconnect, [switch]$LoseReleaseReply, [switch]$FailReleaseRequest,
+    [switch]$RestartAfterReleaseFailure, [switch]$HoldAckThroughTimeout, [switch]$NoResultDelay
+)
 $ErrorActionPreference = 'Stop'
 if ($Preview -and $ConfirmationExpiry) { throw 'Choose either -Preview or -ConfirmationExpiry' }
+if (@($DisconnectResult, $DisconnectAck, $LongDisconnect, $ShortDisconnect, $HoldAckThroughTimeout, $NoResultDelay).Where({ $_.IsPresent }).Count -gt 1) {
+    throw 'Choose only one of -DisconnectResult, -DisconnectAck, -LongDisconnect, -ShortDisconnect, -HoldAckThroughTimeout or -NoResultDelay'
+}
+if (@($LoseReleaseReply, $FailReleaseRequest, $RestartAfterReleaseFailure).Where({ $_.IsPresent }).Count -gt 1) {
+    throw 'Choose only one of -LoseReleaseReply, -FailReleaseRequest or -RestartAfterReleaseFailure'
+}
+if (($LoseReleaseReply -or $FailReleaseRequest -or $RestartAfterReleaseFailure) -and -not $ShortDisconnect) {
+    throw '-LoseReleaseReply, -FailReleaseRequest and -RestartAfterReleaseFailure require -ShortDisconnect'
+}
+if (($LongDisconnect -or $ShortDisconnect -or $HoldAckThroughTimeout -or $NoResultDelay) -and -not $FullConfirmation) {
+    throw '-LongDisconnect, -ShortDisconnect, -HoldAckThroughTimeout and -NoResultDelay require -FullConfirmation'
+}
+if (($DisconnectResult -or $DisconnectAck -or $FullConfirmation) -and -not $ConfirmationExpiry) {
+    throw '-DisconnectResult, -DisconnectAck and -FullConfirmation require -ConfirmationExpiry'
+}
+if ($FullConfirmation -and $Release) { throw '-FullConfirmation requires the standalone Debug updater' }
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $oldArtifacts = $env:LINK_TEST_ARTIFACTS
 $oldUpdater = $env:LINK_TEST_UPDATER
@@ -34,6 +55,16 @@ try {
     $mode = if ($Preview) { '--admin-preview' } else { '--admin' }
     $options = @('--deployments', $mode)
     if ($ConfirmationExpiry) { $options += '--confirmation-expiry' }
+    if ($FullConfirmation) { $options += '--full-confirmation' }
+    if ($NoResultDelay) { $options += '--no-result-delay' }
+    if ($HoldAckThroughTimeout) { $options += '--hold-ack-through-timeout' }
+    if ($LongDisconnect) { $options += '--long-disconnect' }
+    if ($ShortDisconnect) { $options += '--short-disconnect' }
+    if ($LoseReleaseReply) { $options += '--lose-release-reply' }
+    if ($FailReleaseRequest) { $options += '--fail-release-request' }
+    if ($RestartAfterReleaseFailure) { $options += '--restart-after-release-failure' }
+    if ($DisconnectResult) { $options += '--disconnect-result' }
+    if ($DisconnectAck) { $options += '--disconnect-ack' }
     node scripts/smoke-account.mjs @options
     if ($LASTEXITCODE -ne 0) { throw 'Deployment integration failed' }
 } finally {

@@ -22,17 +22,17 @@ export async function startRelay(port) {
     return relay;
 }
 
-export function attachAgentSockets(server, port, observe) {
+export function attachAgentSockets(server, port, observe, protocol = 6) {
     const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
     const frames = [], devices = [];
     let drop, blocked = false, hold, held, offline;
-    sockets.on('headers', headers => headers.push('Link-Protocol: 6'));
+    sockets.on('headers', headers => headers.push('Link-Protocol: ' + protocol));
     server.on('upgrade', (request, socket, head) => {
         socket.on('error', () => socket.destroy());
         const device = request.headers['link-device-id'];
         if (blocked || (offline && offline === device) || request.url !== '/v1/agent') return socket.destroy();
         const headers = { 'x-forwarded-for': host };
-        for (const name of ['authorization', 'link-device-id', 'link-protocol', 'link-policy-notifications']) {
+        for (const name of ['authorization', 'link-device-id', 'link-protocol', 'link-game-start', 'link-policy-notifications']) {
             if (request.headers[name]) headers[name] = request.headers[name];
         }
         const upstream = new WebSocket('ws://' + host + ':' + port + '/v1/agent', {
@@ -41,13 +41,14 @@ export function attachAgentSockets(server, port, observe) {
         upstream.on('error', () => socket.destroy());
         upstream.on('close', () => socket.destroy());
         socket.on('close', () => upstream.terminate());
-        upstream.on('upgrade', response => assert.equal(response.headers['link-protocol'], '6'));
+        upstream.on('upgrade', response => assert.equal(response.headers['link-protocol'], String(protocol)));
         upstream.on('open', () => sockets.handleUpgrade(request, socket, head, agent => {
             devices.push(device);
             agent.device = device;
             agent.on('error', () => upstream.terminate());
             function forward(to, data) {
                 const frame = JSON.parse(data);
+                if (frame.type === 'hello') assert.equal(frame.version, protocol);
                 observe?.(device, frame);
                 if (frame.command_id) frames.push(frame);
                 if (drop === frame.type) {

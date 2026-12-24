@@ -18,6 +18,7 @@ const sharedKit = process.argv.includes('--shared-kit');
 const sharedWpf = sharedKit || process.argv.includes('--shared-wpf');
 const controllers = process.argv[2] === '--controllers';
 const deployments = process.argv[2] === '--deployments';
+const noResultDelay = deployments && process.argv[6] === '--no-result-delay';
 const seoul = process.argv[2] === '--seoul-admin';
 const sharedPc = seoul || deployments || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
 const firstPc = wpfFirstPc || process.argv.includes('--first-pc');
@@ -58,7 +59,7 @@ async function startServer(binary, windowControlsOnly = false, diagnostics = adm
     if (deployments && !binary) binary = process.env.LINK_TEST_DEPLOYMENT_SERVER;
     ({ server, port } = await startAccountServer({
         mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root, mockKey, windowControlsOnly,
-        gameStart: sharedPc && !remote && process.argv.includes('--game-start'),
+        gameStart: sharedPc && !remote && (process.argv.includes('--game-start') || noResultDelay),
         updateTrial,
         admin: diagnostics,
         endpoint: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
@@ -564,17 +565,34 @@ try {
         await checkSeoul({ app, other, keyFile, endpoint: 'https://' + host + ':' + authServer.address().port + '/v2/accounts/info' });
     } else if (deployments) {
         const confirmationExpiry = !admin?.preview && process.argv[4] === '--confirmation-expiry';
-        assert.ok(admin && process.argv.length === 4 + Number(confirmationExpiry),
-            'Expected --deployments --admin [--confirmation-expiry] or --admin-preview');
+        const fullConfirmation = confirmationExpiry && process.argv[5] === '--full-confirmation';
+        const holdAckThroughTimeout = fullConfirmation && process.argv[6] === '--hold-ack-through-timeout';
+        const disconnectAt = confirmationExpiry && new Map([
+            ['--disconnect-result', 'finished'], ['--disconnect-ack', 'result_ack'],
+            ['--long-disconnect', 'long'], ['--short-disconnect', 'short'],
+        ]).get(process.argv[fullConfirmation ? 6 : 5]);
+        const releaseMode = disconnectAt === 'short' && new Map([
+            ['--lose-release-reply', 'truncated'], ['--fail-release-request', 'unavailable'],
+            ['--restart-after-release-failure', 'restart'],
+        ]).get(process.argv[7]);
+        assert.ok(!noResultDelay || fullConfirmation, '--no-result-delay requires --full-confirmation');
+        const expectedArgs = 4 + Number(confirmationExpiry) + Number(fullConfirmation) + Number(holdAckThroughTimeout) + Number(noResultDelay)
+            + Number(!!disconnectAt) + Number(!!releaseMode);
+        assert.ok(admin && process.argv.length === expectedArgs,
+            'Expected --deployments --admin [--confirmation-expiry [--full-confirmation] [--disconnect-result | --disconnect-ack | --no-result-delay | --hold-ack-through-timeout | --long-disconnect | --short-disconnect [--lose-release-reply | --fail-release-request | --restart-after-release-failure]]] or --admin-preview');
+        assert.ok(fullConfirmation || !['long', 'short'].includes(disconnectAt),
+            '--long-disconnect and --short-disconnect require --full-confirmation');
+        assert.ok(!fullConfirmation || !process.env.LINK_TEST_RELEASE, '--full-confirmation requires the standalone Debug updater');
         const { prepareDeployments, checkDeployments, deploymentRelay } = await import('./account-qr/deployments.mjs');
         await prepareDeployments(admin);
         let relay;
         try {
             await localTLS(admin.preview ? '' : async port => {
-                relay = await deploymentRelay(port);
+                relay = await deploymentRelay(port, noResultDelay);
                 return relay.route;
             });
-            await checkDeployments({ origin, app, admin, relay, confirmationExpiry, owner: createLinkClient(origin, () => app),
+            await checkDeployments({ origin, app, admin, relay, confirmationExpiry, fullConfirmation, holdAckThroughTimeout, noResultDelay, disconnectAt, releaseMode,
+                owner: createLinkClient(origin, () => app),
                 restart: async whileOffline => {
                     await stop(server.child);
                     await whileOffline?.();
