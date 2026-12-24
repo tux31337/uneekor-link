@@ -79,6 +79,7 @@ fn idle_timeout_removes_one_session_and_records_one_reason() -> anyhow::Result<(
     let (log, events) = Log::channel("test", 8, Some(Uuid::new_v4()));
     let id = Uuid::new_v4();
     let session = Session {
+        downloads: None,
         id,
         owner: DEV_OWNER.into(),
         version: WINDOW_STATUS_VERSION,
@@ -88,6 +89,8 @@ fn idle_timeout_removes_one_session_and_records_one_reason() -> anyhow::Result<(
         last_seen: Instant::now() - Duration::from_secs(OFFLINE_SECS),
         launcher: None,
         pending_start: None,
+        #[cfg(debug_assertions)]
+        game_trial: None,
         software: Default::default(),
         outbound: mpsc::channel(1).0,
         policy_changes: None,

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <StartupObject>ServiceTests</StartupObject>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <Import Project="../ServiceSources.props" />
+  <!-- Standalone runs publish their own input. A launcher check can reuse its exact build directory. -->
+  <PropertyGroup Condition="'$(GameServiceBuild)' == ''">
+    <GameServiceBuild>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Configuration)', '$(TargetFramework)', 'service-build'))</GameServiceBuild>
+    <PublishTestService>true</PublishTestService>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../UneekorGameService.csproj" Condition="'$(PublishTestService)' == 'true'"
+      ReferenceOutputAssembly="false" Targets="Publish"
+      AdditionalProperties="GameServiceBuild=$(GameServiceBuild);PublishDir=$(GameServiceBuild)/service/" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Compile Include="../*.cs;../Client/RetainedPackage.cs;$(GameServiceBuild)/GameServicePin.g.cs" />
+    <Compile Include="../../../scripts/wpf-pilot/registration/RegistrationFlow.cs;../../../scripts/wpf-pilot/registration/Verify.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayDownload.cs;$(GameUpdateRoot)GameDayInstallation.cs;$(GameUpdateRoot)GameDayJournal.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayRefineClient.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayReview.cs;$(GameUpdateRoot)GameDayReviewClient.cs" />
+    <Compile Include="$(GameUpdateRoot)GameUpdateCoordinator.cs;$(GameUpdateRoot)GameUpdateJob.cs" />
+    <Compile Include="$(GameUpdateRoot)DownloadCheckpoint.cs;$(GameUpdateRoot)PackageDownload.cs;$(GameUpdateRoot)StagingPlan.cs;$(GameUpdateRoot)InstallSafety.cs" />
+    <Compile Include="../../GameInstaller/ReleaseReview.cs" />
+  </ItemGroup>
+  <Target Name="CheckGameServiceBuild" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(GameServiceBuild)/GameServicePin.g.cs')"
+      Text="Missing service pin in $(GameServiceBuild). Omit GameServiceBuild for standalone tests or use the output from build-launcher-service.ps1." />
+  </Target>
+</Project>

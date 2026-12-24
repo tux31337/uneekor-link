@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseAppHost>false</UseAppHost>
+    <RestoreSources>$(MSBuildThisFileDirectory)</RestoreSources>
+  </PropertyGroup>
+  <!-- Only the Windows launcher persists the per-user GameDay journal. -->
+  <PropertyGroup Condition="$(OS) == 'Windows_NT'">
+    <TargetFramework>net8.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup Condition="$(OS) == 'Windows_NT'">
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Compile Include="../GameInstaller/ReleaseReview.cs" />
+    <Compile Include="../Shared/ViewSetupConsent.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="$(OS) != 'Windows_NT'">
+    <Compile Remove="GameDay*.cs" />
+  </ItemGroup>
+  <!-- Optional Windows-only fixture. The regular state/trace build has no kit dependency. -->
+  <PropertyGroup Condition="'$(InstallTrialKit)' != ''">
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <DefineConstants>$(DefineConstants);GAME_INSTALL_TRIAL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(InstallTrialKit)' != ''">
+    <Compile Include="../InstallTrial/Channel.cs;../InstallTrial/Engine.cs;../InstallTrial/Package.cs;../InstallTrial/InstallServiceClient.cs" />
+    <EmbeddedResource Include="$(InstallTrialKit)/publisher.cer" LogicalName="publisher" />
+    <EmbeddedResource Include="$(InstallTrialKit)/release1;$(InstallTrialKit)/release2;$(InstallTrialKit)/signature1;$(InstallTrialKit)/signature2" LogicalName="%(Filename)" />
+    <None Include="$(InstallTrialKit)/Link025Lab/*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+  </ItemGroup>
+</Project>

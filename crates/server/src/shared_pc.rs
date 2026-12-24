@@ -4,6 +4,9 @@ use pairing::{digest, secret};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub mod game_download;
+#[cfg(debug_assertions)]
+pub mod game_trial;
 pub mod update_trial;
 
 type Hash = [u8; 32];

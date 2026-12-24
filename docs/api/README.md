@@ -6,6 +6,15 @@
 
 버전 생략·v4는 명령 5종, v5는 6종, v6는 7종, v7은 최대 11종이다. 첫 PC 목록의 응답 헤더, [v7 프레임](websocket.md#게임-실행-v7-프레임)과 각 PC의 지원 목록을 확인한다. `sendCommand`의 `x-game-start`에 등록된 Owner 단말의 실행 조건과 제품별 결과를 적었다. [개인별 결과와 구독 분리](websocket.md#제품-조회와-개인정보)를 따른다.
 
+## 공개 명세와 내부 경로
+
+OpenAPI 1.9.0과 소켓 문서는 `/shared`의 앱·Agent 계약을 다룬다. 아래 경로는 별도 접근 조건과 수명 주기를 가지며 공개 Swagger의 명령이나 `supported_actions`에 추가하지 않는다.
+
+| 환경 | 계약과 검증 위치 |
+| --- | --- |
+| 제품별 원격 다운로드 | [네 제품 목록과 제어](game-download.md#제품별-다운로드). 서울 DEV의 [VIEW 설치](game-download.md#view-신규-설치-요청)와 [Refine+ 업데이트](game-download.md#refine-업데이트-요청)는 최초 설정이 끝난 PC에서만 요청할 수 있다. |
+| GameDay 신규 설치와 업데이트 | [서명된 소형 패키지와 최종 Owner 확인](game-download.md#격리-설치-시험). `/v1/devices/{device_id}/gameday-install`은 로컬 Debug 연동 시험에서만 사용한다. |
+
 ## 로컬 미리보기
 
 Node 24, Python 3.11 이상을 준비한다. 저장소 루트에서 실행한다. 첫 줄은 최초 설치나 의존성 변경 시 필요하다.

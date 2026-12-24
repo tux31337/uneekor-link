@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace UneekorLauncher.Link;
 
-internal enum LinkAction { Open, Minimize, Maximize, LauncherStatus, DeviceStatus, GamedayStatus, GamedayStart, Exit, SoftwareStatus, ViewStart, RefinePlusStart, AimyStart }
+internal enum LinkAction { Open, Minimize, Maximize, LauncherStatus, DeviceStatus, GamedayStatus, GamedayStart, Exit, SoftwareStatus, ViewStart, RefinePlusStart, AimyStart, GameDownload }
 
 internal static class GameActions
 {
@@ -35,4 +35,5 @@ internal sealed record WindowResult(string kind,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? software_revision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SoftwareProduct[]? products = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool game_start = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? reason = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] System.Text.Json.JsonElement? download = null);

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RestoreSources>$(MSBuildThisFileDirectory)</RestoreSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../RefineUpdater/Setup.cs;../RefineUpdater/Deployment.cs" />
+    <Compile Include="../Shared/ViewSetupConsent.cs" Condition="'$(Demo)' != 'true'" />
+    <Compile Include="../GameUpdateTrial/GameDayRefinePackage.cs;../GameUpdateTrial/GameDayRefineTask.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(Demo)' == 'true'">
+    <DefineConstants>$(DefineConstants);LINK_INTERNAL_DEMO</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Demo)' == 'true'">
+    <Compile Include="../LinkDemo/DemoLayout.cs;../LinkDemo/DemoClient.cs;../LinkDemo/DemoBundle.cs;../LinkDemo/Worker/DemoSetup.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(GameServiceDemo)' == 'true'">
+    <DefineConstants>$(DefineConstants);LINK_GAME_SERVICE;GAME_SERVICE_HOST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GameServiceDemo)' == 'true'">
+    <Compile Include="../GameService/GameService.cs" />
+  </ItemGroup>
+</Project>

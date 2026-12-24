@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>GameDay 업데이트 시뮬레이터 · Uneekor Link</title>
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" href="/uneekor.svg">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+    <section class="phone" aria-label="모바일 업데이트 미리보기">
+        <header>
+            <img src="/uneekor.svg" alt="Uneekor" width="98" height="26">
+            <span class="device">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></svg>
+                연습실 PC <i id="dot"></i>
+            </span>
+        </header>
+        <div class="cover">
+            <span>소프트웨어 업데이트</span>
+            <h2>GameDay</h2>
+        </div>
+        <div class="content">
+            <div class="versions">
+                <div><span id="from">현재 버전</span><strong>1.0.0</strong></div>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>
+                <div><span id="to">최신 버전</span><strong>1.1.0</strong></div>
+            </div>
+            <div class="message">
+                <div class="line">
+                    <h3 id="status" role="status">연결 확인 중</h3>
+                    <strong id="percent"></strong>
+                </div>
+                <progress id="progress" aria-label="다운로드 진행률" hidden></progress>
+                <p id="info"></p>
+            </div>
+            <div class="actions">
+                <button id="primary" hidden></button>
+                <button id="cancel" hidden>취소</button>
+            </div>
+        </div>
+        <footer>로컬 모의 실행</footer>
+    </section>
+
+    <aside aria-label="시뮬레이션 설정">
+        <div class="eyebrow"><b></b> LINK <span>/</span> LOCAL PREVIEW</div>
+        <h1>업데이트 시뮬레이터</h1>
+        <p>테스트용 텍스트 두 개로 진행합니다.<br>실제 게임과 PC 설정은 바뀌지 않습니다.</p>
+        <div class="settings">
+            <label for="scenario">시험 상황</label>
+            <select id="scenario" disabled aria-describedby="hint">
+                <option value="normal">정상 업데이트</option>
+                <option value="interrupted">다운로드 중단</option>
+                <option value="corrupt">파일 손상</option>
+                <option value="failed">설치 실패</option>
+                <option value="delayed">결과 응답 지연</option>
+            </select>
+            <p id="hint"></p>
+            <button id="connection" disabled>앱 연결 끊기</button>
+        </div>
+        <section class="record">
+            <div class="line">
+                <h2>현재 작업</h2>
+                <button id="reset" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 2.2 8.4"/></svg>
+                    초기화
+                </button>
+            </div>
+            <dl>
+                <dt>작업 ID</dt><dd id="job">—</dd>
+                <dt>받은 데이터</dt><dd id="bytes">0 / 76 B</dd>
+                <dt>모의 설치 시작</dt><dd id="starts">0회</dd>
+            </dl>
+        </section>
+    </aside>
+</main>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <StartupObject>Uneekor.RefineUpdater.GameInstallService</StartupObject>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <DebugType>none</DebugType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>3.0.4</Version>
+    <Description>Uneekor Launcher 3.0.4 - Game installation service (internal)</Description>
+    <DefineConstants>$(DefineConstants);GAME_SERVICE_HOST</DefineConstants>
+  </PropertyGroup>
+  <Import Project="ServiceSources.props" />
+  <ItemGroup>
+    <Compile Remove="Client/**/*.cs;Tests/**/*.cs" />
+  </ItemGroup>
+  <!-- Pin the published single-file executable, never the build apphost. -->
+  <Target Name="WriteGameServicePin" AfterTargets="Publish" Condition="'$(GameServiceBuild)' != ''">
+    <GetFileHash Files="$(PublishDir)$(AssemblyName).exe" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="GameServiceHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(GameServiceBuild)/GameServicePin.g.cs" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="namespace UneekorLauncher.Link.GameUpdates%3B internal static class GameServicePin { internal const string Sha256 = &quot;$(GameServiceHash)&quot;%3B }" />
+  </Target>
+</Project>

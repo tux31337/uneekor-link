@@ -17,11 +17,24 @@ internal sealed record SettingsRequest(Guid View, string Operation, string? Name
 internal sealed record SettingsReply(string State, string Name, bool Online, string? Owner = null,
     string? Applicant = null, string? Qr = null, long? Expires = null);
 internal sealed record WindowRequest(LinkAction Action, long Deadline, bool Sample, Guid? Instance = null,
-    SoftwareRequest? Software = null, bool WatchSoftware = false, long ObserveBy = 0);
+    SoftwareRequest? Software = null, bool WatchSoftware = false, long ObserveBy = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    JsonElement? Download = null);
 
 // Two one-request pipes. Server and client both check the peer before exchanging any data.
 internal sealed record AgentPipe(string Agent, string Launcher)
 {
+#if LINK_GAME_SERVICE
+    internal static readonly string Config = GameAgent.Config;
+    internal static bool Enabled => true;
+    internal static AgentPipe Load() => new(GameAgent.Agent, GameAgent.Launcher);
+#elif LINK_INTERNAL_DEMO
+    // Only a pipe namespace. No mutable agent.json is read from this path.
+    internal static readonly string Config = Path.Combine(DemoLayout.Profile, "agent.json");
+    internal static bool Enabled => ViewSetupConsent.Enabled;
+    internal static AgentPipe Load() => Enabled ? new(DemoLayout.Agent, DemoLayout.Launcher)
+        : throw new UnauthorizedAccessException();
+#else
     internal static readonly string Config = Path.GetFullPath(
         Environment.GetEnvironmentVariable("UNEEKOR_LINK_AGENT_CONFIG") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -38,6 +51,7 @@ internal sealed record AgentPipe(string Agent, string Launcher)
                 throw new InvalidDataException();
         return result;
     }
+#endif
 
     private static readonly int Session = Process.GetCurrentProcess().SessionId;
     private static readonly string Prefix = "Uneekor.Link." + Session + "." +

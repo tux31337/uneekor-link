@@ -9,6 +9,50 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
     // than the pipe's connect timeout, even when the launcher is healthy.
     private readonly SemaphoreSlim windowPipe = new(1, 1);
 
+    internal async Task<object> GameDownload(System.Text.Json.JsonElement frame, CancellationToken stop)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(3500);
+        var unavailable = new { error = "unavailable" };
+        try
+        {
+            var expires = frame.GetProperty("expires_at_ms").GetInt64();
+            var remaining = expires - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (remaining <= 0) return unavailable;
+            var envelope = frame.TryGetProperty("target", out var target) ? target : frame;
+            var request = new WindowRequest(LinkAction.GameDownload, Environment.TickCount64 + Math.Min(3500, remaining),
+                false, envelope.GetProperty("instance").GetGuid(), Download: frame);
+            var reply = await CallWindow(request, timeout.Token);
+            if (reply.kind == "game_download" && reply.download is { } result) return result;
+            return new { error = "unsupported_action" };
+        }
+        catch (Exception) when (!stop.IsCancellationRequested) { return unavailable; }
+    }
+
+#if GAME_UPDATE_TRIAL
+    internal async Task<object> GameTrial(System.Text.Json.JsonElement frame, CancellationToken stop)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(3500);
+        var unavailable = new { error = "unavailable" };
+        try
+        {
+            await windowPipe.WaitAsync(timeout.Token);
+            try
+            {
+                if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= frame.GetProperty("expires_at_ms").GetInt64())
+                    return unavailable;
+                // A legacy .window receiver must reject this envelope, never default it to Open.
+                var request = new { Action = -1, Trial = frame };
+                var reply = await pipe.Call<object, System.Text.Json.JsonElement>(request, timeout.Token);
+                return reply.TryGetProperty("job", out _) || reply.TryGetProperty("error", out _) ||
+                    reply.TryGetProperty("target", out _) ? reply : unavailable;
+            }
+            finally { windowPipe.Release(); }
+        }
+        catch (Exception) when (!stop.IsCancellationRequested) { return unavailable; }
+    }
+#endif
 
     // A missing pipe can mean the launcher is starting or draining its connections.
     // An inaccessible process must never count as a confirmed absence.

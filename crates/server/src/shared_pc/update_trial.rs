@@ -215,6 +215,7 @@ mod tests {
         )?);
         let device = store.identify(&digest("pc"))?.unwrap().0;
         let session = Session {
+            downloads: None,
             id: Uuid::new_v4(),
             owner: "A".into(),
             version: SOFTWARE_VERSION,
@@ -224,6 +225,8 @@ mod tests {
             last_seen: Instant::now(),
             launcher: None,
             pending_start: None,
+            #[cfg(debug_assertions)]
+            game_trial: None,
             software: Default::default(),
             outbound: mpsc::channel(1).0,
             policy_changes: None,

@@ -1,0 +1,35 @@
+@font-face { font-family: Pretendard; src: url('@/styles/fonts/pretendard/Pretendard-Medium.ttf'); font-weight: 400 500; }
+@font-face { font-family: Pretendard; src: url('@/styles/fonts/pretendard/Pretendard-Bold.ttf'); font-weight: 600 800; }
+@font-face { font-family: Geist; src: url('@/styles/fonts/geist/Geist-Variable.woff2'); }
+:root {
+    --font-pretendard: Pretendard;
+    --font-geist-sans: Geist, Pretendard, sans-serif;
+    font-size: clamp(14px, 2.1vh, 16px);
+    color-scheme: dark;
+}
+header, main, dl div { display: flex; align-items: center; }
+header { padding: 1.25rem 4vw; border-bottom: 1px solid var(--border); gap: 1.5rem; color: var(--muted-foreground); }
+header svg { color: white; }
+header a { margin-left: auto; color: white; }
+header a:hover, #status { color: var(--primary); }
+main { min-height: calc(100vh - 5rem); justify-content: center; gap: 5rem; padding: 2rem 1rem; }
+section img { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Keep the launcher start affordance visible only once the update is confirmed. */
+section [data-slot="software-card-start"]:disabled + span { display: none; }
+section [data-slot="software-card-start"]:enabled + span > span:first-child { opacity: 1; translate: 0; }
+aside { width: min(100%, 23rem); word-break: keep-all; }
+h1 { font-size: 2rem; font-weight: 700; letter-spacing: -.04em; }
+aside p { margin-block: .5rem 1.5rem; color: var(--muted-foreground); line-height: 1.55; }
+select { width: 100%; margin-top: .5rem; padding: .75rem; border-radius: .5rem; border: 1px solid var(--border); background: var(--card); }
+select:disabled { color: var(--muted-foreground); }
+#hint { min-height: 3.1em; font-size: .94rem; }
+dl { padding: 1rem 0; margin-bottom: 1.25rem; border-block: 1px solid var(--border); }
+dl div { justify-content: space-between; padding: .2rem 0; font-variant-numeric: tabular-nums; }
+dt { color: var(--muted-foreground); }
+.trial-button { padding: .55rem 1.1rem; border-radius: 2rem; background: #0006; border: 1px solid #ffffff70; }
+.trial-button:enabled:hover { background: #ffffff20; }
+.trial-button:disabled { opacity: .45; }
+@media (max-width: 730px) {
+    main { flex-direction: column; gap: 2rem; }
+    header span { display: none; }
+}

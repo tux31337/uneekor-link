@@ -45,10 +45,23 @@ internal static class Program
         try
         {
             var folder = Path.GetDirectoryName(AgentPipe.Config)!;
+#if LINK_GAME_SERVICE
+            using var parent = GameAgent.Parent(args);
+            bool check = false;
+            using var lease = GameAgent.Acquire(parent);
+#else
+#if LINK_INTERNAL_DEMO
+            using var parent = ViewSetupConsent.Parent(args);
+            Directory.CreateDirectory(folder);
+#endif
             bool check = args is ["--check"];
             using var lease = check ? null : File.Open(Path.Combine(folder, "agent.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
+#endif
             var pipe = AgentPipe.Load();
+#if !LINK_INTERNAL_DEMO && !LINK_GAME_SERVICE
+            pipe = pipe with { Launcher = ViewSetupConsent.Resolve(pipe.Launcher) };
+#endif
             var sameAgent = string.Equals(Environment.ProcessPath, pipe.Agent, StringComparison.OrdinalIgnoreCase);
 #if SEOUL_RELEASE
             if (check && string.Equals(pipe.Agent, SeoulSetup.InstalledPath, StringComparison.OrdinalIgnoreCase))
@@ -60,8 +73,19 @@ internal static class Program
             const string launcherName = "UneekorLauncher.exe";
 #endif
             if (!sameAgent || !string.Equals(Path.GetFileName(pipe.Launcher), launcherName, StringComparison.OrdinalIgnoreCase)) return 2;
+#if LINK_GAME_SERVICE
+            var config = new Configuration(GameAgent.Origin, null, false);
+#elif LINK_INTERNAL_DEMO
+            var config = new Configuration(new Uri(DemoLayout.Origin), null, false);
+#else
             var config = JsonSerializer.Deserialize<Configuration>(File.ReadAllBytes(AgentPipe.Config))!;
+#endif
             Uri origin = config.Origin;
+#if GAME_UPDATE_TRIAL
+            if (!origin.IsLoopback || config.AllowLaunch || config.Ca == null ||
+                !Path.GetFileName(folder).StartsWith("uneekor-link-smoke-") ||
+                Environment.GetEnvironmentVariable("LINK_TEST_GAME_UPDATE") != "1") return 2;
+#endif
 #if VERIFY_UPDATE
             if (!origin.IsLoopback || config.AllowLaunch || config.Ca == null || args is not ["--run"]) return 2;
 #endif
@@ -72,6 +96,23 @@ internal static class Program
             var shared = origin.PathAndQuery == "/shared/" && !origin.IsLoopback && origin.IsDefaultPort;
             if (origin.Scheme != "https" || origin.UserInfo != "" || (!shared && origin.PathAndQuery != "/") ||
                 origin.Fragment != "" || (config.Ca != null && !origin.IsLoopback)) return 2;
+#if LINK_GAME_SERVICE
+            var scope = PcCredential.Scope(origin);
+#elif LINK_INTERNAL_DEMO
+            // A new PC identity, not a review of the installed Agent. Never copy
+            // its key or take its lock. A different DPAPI scope prevents reuse.
+            var scope = PcCredential.Scope(new Uri(origin, "demo-025/"));
+            if (!File.Exists(Path.Combine(folder, PcCredential.Active)) &&
+                !File.Exists(Path.Combine(folder, PcCredential.Pending)))
+                PcCredential.CreatePending(folder, new Uri(origin, "demo-025/"));
+#else
+            // A review build uses its own config but the installed watcher probes
+            // the default agent.lock. Hold both for the entire shared connection.
+            var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Uneekor", "LinkAgent");
+            using var installedLease = !check && shared ? ReserveInstalledProfile(folder, installed) : null;
+            var scope = PcCredential.Scope(origin);
+#endif
             var path = Path.Combine(folder, PcCredential.Active);
             var pending = File.Exists(Path.Combine(folder, PcCredential.Pending));
             if (pending && File.Exists(path)) return 2;
@@ -79,6 +120,11 @@ internal static class Program
             var initialize = !shared && !pending && args is ["--initialize"];
             if (!File.Exists(path) && !initialize) return 3;
             using var lifetime = new CancellationTokenSource();
+#if LINK_INTERNAL_DEMO || LINK_GAME_SERVICE
+            parent.Exited += (_, _) => lifetime.Cancel();
+            parent.EnableRaisingEvents = true;
+            if (parent.HasExited) return 0;
+#endif
 #if SEOUL_RELEASE || VERIFY_UPDATE
             using var restart = check ? null : new AgentRestart(lifetime);
 #endif
@@ -98,7 +144,6 @@ internal static class Program
             var target = new LauncherTarget(pipe, config.AllowLaunch);
             var client = new LinkClient(target);
             var registration = new RegistrationPanel(http, client, check ? null : authorization);
-            var scope = PcCredential.Scope(origin);
             string deviceToken;
             while (true)
             {
@@ -145,6 +190,13 @@ internal static class Program
             return 0;
         }
         catch (Exception) { return 1; }
+    }
+
+    internal static FileStream? ReserveInstalledProfile(string folder, string installed)
+    {
+        if (string.Equals(folder, installed, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(Path.Combine(installed, "agent.json"))) return null;
+        return File.Open(Path.Combine(installed, "agent.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
 
     private static async Task<string> Credential(HttpClient http, string path, byte[] scope, bool initialize)

@@ -173,11 +173,56 @@ pub(super) async fn agent(
     } else {
         LAUNCHER_EXIT_VERSION
     };
+    #[cfg(debug_assertions)]
+    let install = shared_pc::game_trial::enabled(&app.auth)
+        && std::env::var("LINK_TEST_LAUNCHER_INSTALL").as_deref() == Ok("1");
+    #[cfg(not(debug_assertions))]
+    let install = false;
+    let downloads = (extended
+        && headers
+            .get(link_protocol::game_download::CAPABILITY)
+            .is_some_and(|v| v == link_protocol::game_download::VERSION))
+    .then(|| {
+        shared_pc::game_download::Pending::new(
+            install
+                && headers
+                    .get(link_protocol::game_download::INSTALL_CAPABILITY)
+                    .is_some_and(|v| v == "1"),
+            !install
+                && app.game_download_enabled()
+                && std::env::var("LINK_REFINE_UPDATE").as_deref() == Ok("1")
+                && headers
+                    .get(link_protocol::game_download::REFINE_CAPABILITY)
+                    .is_some_and(|v| v == "1"),
+            !install
+                && app.game_download_enabled()
+                && std::env::var("LINK_VIEW_SETUP").as_deref() == Ok("1")
+                && headers
+                    .get(link_protocol::game_download::VIEW_CAPABILITY)
+                    .is_some_and(|v| v == "1"),
+        )
+    });
+    #[cfg(debug_assertions)]
+    let trial = extended
+        && shared_pc::game_trial::enabled(&app.auth)
+        && headers
+            .get(link_protocol::game_trial::CAPABILITY)
+            .is_some_and(|v| v == link_protocol::game_trial::VERSION);
     let mut response = ws
         .max_frame_size(4096)
         .max_message_size(4096)
         .on_upgrade(move |socket| {
-            agent_session(app, socket, registration, launcher, negotiated, notify)
+            agent_session(
+                app,
+                socket,
+                registration,
+                launcher,
+                negotiated,
+                notify,
+                downloads,
+                #[cfg(debug_assertions)]
+                trial,
+            )
         });
     if extended {
         response
@@ -194,6 +239,8 @@ async fn agent_session(
     launcher: Option<(auth::Login, String)>,
     negotiated: u8,
     notify: bool,
+    downloads: Option<shared_pc::game_download::Pending>,
+    #[cfg(debug_assertions)] trial: bool,
 ) {
     let Some(FromAgent::Hello { version, mode }) = first(&mut socket).await else {
         return;
@@ -256,6 +303,9 @@ async fn agent_session(
             hub.sessions.insert(
                 device.clone(),
                 Session {
+                    downloads: downloads.filter(|_| version >= SOFTWARE_VERSION),
+                    #[cfg(debug_assertions)]
+                    game_trial: (trial && version >= SOFTWARE_VERSION).then(Default::default),
                     owner,
                     version,
                     monitor: None,
@@ -406,6 +456,63 @@ fn process(
     let owner = session.owner.clone();
     let now = now_ms();
     let response = match frame {
+        FromAgent::GameDownloadReply { call_id, result } => {
+            let pending = session
+                .downloads
+                .as_mut()
+                .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"))?;
+            if let Some(sender) = pending.calls.remove(&call_id) {
+                let _ = sender.send(result);
+            }
+            return Ok(None);
+        }
+        FromAgent::GameInstallCheck { target } => {
+            let current = session
+                .current_window(now)
+                .and_then(|w| w.control?.instance);
+            let pending = session
+                .downloads
+                .as_mut()
+                .filter(|p| p.installer || p.refine || p.view)
+                .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"))?;
+            let approved = target.session == session_id
+                && current == Some(target.instance)
+                && hub.shared.transitions.allow_command(device).is_ok()
+                && pending.decide(&hub.store, device, &owner, &target, now)?;
+            return Ok(Some(FromServer::GameInstallDecision {
+                target,
+                approved,
+                expires_at_ms: now + link_protocol::game_download::CALL_MS,
+            }));
+        }
+        #[cfg(debug_assertions)]
+        FromAgent::GameUpdateTrialReply { call_id, result } => {
+            let pending = session
+                .game_trial
+                .as_mut()
+                .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"))?;
+            pending.complete(call_id, result);
+            return Ok(None);
+        }
+        #[cfg(debug_assertions)]
+        FromAgent::GameUpdateTrialCheck { target } => {
+            let instance = session
+                .current_window(now)
+                .and_then(|w| w.control?.instance);
+            let pending = session
+                .game_trial
+                .as_mut()
+                .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"))?;
+            // Serialize the one-shot decision with controller replacement. Loss of
+            // the socket also drops any pending start, never rebind it on a GET.
+            let approved = pending.approve(&target, &hub.store, device, &owner, instance)
+                && hub.shared.transitions.allow_command(device).is_ok();
+            return Ok(Some(FromServer::GameUpdateTrialDecision {
+                target,
+                approved,
+                expires_at_ms: now + 4000,
+            }));
+        }
         FromAgent::Hello { .. } => {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, "duplicate_hello"))
         }
@@ -579,6 +686,7 @@ mod tests {
 
     fn test_session(id: Uuid) -> Session {
         Session {
+            downloads: None,
             id,
             owner: store::DEV_OWNER.into(),
             version: MONITOR_VERSION,
@@ -588,6 +696,8 @@ mod tests {
             last_seen: Instant::now(),
             launcher: None,
             pending_start: None,
+            #[cfg(debug_assertions)]
+            game_trial: None,
             software: Default::default(),
             outbound: mpsc::channel(1).0,
             policy_changes: None,

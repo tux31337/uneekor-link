@@ -1,0 +1,33 @@
+<Project>
+  <!-- Internal launcher build only. Never run the stock clean/taskkill or archive targets here. -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);LINK_GAME_SERVICE</DefineConstants>
+    <GameServiceRoot>$(MSBuildThisFileDirectory)..\</GameServiceRoot>
+    <GameUpdateRoot>$(GameServiceRoot)..\GameUpdateTrial\</GameUpdateRoot>
+    <LauncherSupport>$(MSBuildProjectDirectory)\..\Build\Debug\</LauncherSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Update="Sentry" ExcludeAssets="build;buildTransitive;analyzers" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LinkDebugUseProjectReferences)' != 'true'">
+    <Reference Include="UneekorLauncherSettings" HintPath="$(LauncherSupport)UneekorLauncherSettings.dll" Private="true" />
+    <Reference Include="UneekorLaunchMonitor" HintPath="$(LauncherSupport)UneekorLaunchMonitor.dll" Private="true" />
+    <Reference Include="Interop.IWshRuntimeLibrary" HintPath="$(MSBuildProjectDirectory)\obj\x64\Debug\Interop.IWshRuntimeLibrary.dll" Private="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="Link\AgentPipe.cs;Link\GameUpdates\GameDayRefinePackage.cs;Link\GameUpdates\GameDayRefineClient.cs;Link\GameUpdates\GameDayRefine.cs;Link\GameUpdates\GameDayDownload.cs" />
+    <Compile Include="$(GameServiceRoot)..\Shared\AgentPipe.cs;$(GameServiceRoot)GameService.cs;$(MSBuildThisFileDirectory)*.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayRefinePackage.cs;$(GameUpdateRoot)GameDayRefineClient.cs;$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayDownload.cs" />
+    <Compile Include="$(GameServiceRoot)..\..\scripts\wpf-pilot\registration\RegistrationFlow.cs;$(GameServiceBuild)\GameServicePin.g.cs" />
+    <Content Include="$(GameServiceBuild)\service\UneekorGameService.exe" Link="GameService\UneekorGameService.exe" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(GameServiceBuild)\agent\**\*" Condition="'$(GameServiceBuild)' != '' And '$(LinkGameDebug)' != 'true'" Link="LinkAgent\%(RecursiveDir)%(FileName)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(GameServiceWeb)\**\*" Condition="'$(GameServiceWeb)' != ''" Link="static\%(RecursiveDir)%(FileName)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <SupportFile Include="$(LauncherSupport)UneekorLaunchMonitor.*;$(LauncherSupport)UneekorLauncherSettings.*;$(LauncherSupport)libcurl*.dll;$(LauncherSupport)Valkyrie_LM.dll;$(LauncherSupport)zlib*.dll" Exclude="$(LauncherSupport)*.dll.config;$(LauncherSupport)*.pdb;$(LauncherSupport)UneekorLaunchMonitor.dll;$(LauncherSupport)UneekorLauncherSettings.dll" />
+  </ItemGroup>
+  <Target Name="CopyLauncherSupport" AfterTargets="Build" Condition="'$(LinkDebugUseProjectReferences)' != 'true' And '$(TargetDir)' != '$(LauncherSupport)'">
+    <Copy SourceFiles="@(SupportFile)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CheckGameServiceBuild" BeforeTargets="PrepareForBuild" Condition="'$(LinkGameDebug)' != 'true'">
+    <Error Condition="'$(Configuration)' != 'Release' or '$(Platform)' != 'x64' or !Exists('$(GameServiceBuild)\GameServicePin.g.cs') or !Exists('$(GameServiceWeb)\home\index.html')" Text="Build via scripts/game-install/build-launcher-service.ps1 with the 3.0.4 static web files." />
+  </Target>
+</Project>

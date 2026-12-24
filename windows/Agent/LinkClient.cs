@@ -36,6 +36,14 @@ internal sealed class LinkClient(LauncherTarget launcher)
             ws.Options.SetRequestHeader("Link-Protocol", "6");
             ws.Options.SetRequestHeader("Link-Game-Start", "7");
             ws.Options.SetRequestHeader("Link-Policy-Notifications", "1");
+            ws.Options.SetRequestHeader("Link-Game-Download", "1");
+            if (ViewSetup) ws.Options.SetRequestHeader("Link-View-Setup", "1");
+            if (RefineUpdates) ws.Options.SetRequestHeader("Link-Refine-Update", "1");
+#if GAME_UPDATE_TRIAL
+            ws.Options.SetRequestHeader("Link-Game-Update-Trial", "2");
+            if (origin.IsLoopback && Environment.GetEnvironmentVariable("LINK_TEST_LAUNCHER_INSTALL") == "1")
+                ws.Options.SetRequestHeader("Link-Launcher-Install", "1");
+#endif
             ws.Options.SetRequestHeader("Authorization", "Bearer " + deviceToken);
             var lifetime = Stopwatch.StartNew();
             try
@@ -138,6 +146,20 @@ internal sealed class LinkClient(LauncherTarget launcher)
         } while (await timer.WaitForNextTickAsync(stop));
     }
 
+#if LINK_GAME_SERVICE
+    // Negotiate both wire operations on connect. WPF publishes each offer
+    // only while the registered service is ready, including after first consent.
+    private static bool ViewSetup => true;
+    private static bool RefineUpdates => true;
+#else
+    private static bool ViewSetup => ViewSetupConsent.Enabled;
+#if LINK_INTERNAL_DEMO
+    private static bool RefineUpdates => ViewSetupConsent.Enabled;
+#else
+    private static bool RefineUpdates => Environment.GetEnvironmentVariable("UNEEKOR_LINK_REFINE_UPDATE") == "1";
+#endif
+#endif
+
     private async Task WatchWindowAsync(int version, Func<object, Task> send, CancellationToken stop)
     {
         string? previous = null;
@@ -149,6 +171,30 @@ internal sealed class LinkClient(LauncherTarget launcher)
         {
             var result = await launcher.Sample(LinkAction.LauncherStatus, stop, watchSoftware: version >= 6);
             stop.ThrowIfCancellationRequested();
+            bool pollInstall = RefineUpdates || ViewSetup;
+#if GAME_UPDATE_TRIAL
+            pollInstall |= Environment.GetEnvironmentVariable("LINK_TEST_LAUNCHER_INSTALL") == "1";
+#endif
+            if (version >= 6 && result.instance.HasValue && pollInstall)
+            {
+                var poll = JsonSerializer.SerializeToElement(new { type = "game_install_poll", instance = result.instance,
+                    expires_at_ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 3500 });
+                if (await launcher.GameDownload(poll, stop) is JsonElement install &&
+                    install.TryGetProperty("target", out var check) && check.ValueKind == JsonValueKind.Object)
+                    await send(new { type = "game_install_check", target = check });
+            }
+#if GAME_UPDATE_TRIAL
+            // A phone can disconnect after Start. Fetch the one-shot check independently of GETs.
+            if (version >= 6 && result.instance.HasValue &&
+                Environment.GetEnvironmentVariable("LINK_TEST_INSTALL_TRIAL") != null)
+            {
+                var poll = JsonSerializer.SerializeToElement(new { type = "game_update_trial_poll",
+                    expires_at_ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 3500 });
+                if (await launcher.GameTrial(poll, stop) is JsonElement reply &&
+                    reply.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.Object)
+                    await send(new { type = "game_update_trial_check", target });
+            }
+#endif
             var state = result.kind switch
             {
                 "window_normal" => "normal",
@@ -232,6 +278,30 @@ internal sealed class LinkClient(LauncherTarget launcher)
             // Keep consuming notifications during a long WPF observation, with one socket reader.
             receive = NextCommand();
             var type = frame.GetProperty("type").GetString();
+            if (type == "game_download" && version >= 6)
+            {
+                var result = await launcher.GameDownload(frame, stop);
+                await Send(new { type = "game_download_reply", call_id = frame.GetProperty("call_id"), result });
+                continue;
+            }
+            if (type == "game_install_decision" && version >= 6)
+            {
+                await launcher.GameDownload(frame, stop);
+                continue;
+            }
+#if GAME_UPDATE_TRIAL
+            if (type == "game_update_trial_decision" && version >= 6)
+            {
+                await launcher.GameTrial(frame, stop);
+                continue;
+            }
+            if (type == "game_update_trial" && version >= 6)
+            {
+                var result = await launcher.GameTrial(frame, stop);
+                await Send(new { type = "game_update_trial_reply", call_id = frame.GetProperty("call_id"), result });
+                continue;
+            }
+#endif
             Guid command_id = frame.GetProperty("command_id").GetGuid();
             switch (type)
             {

@@ -1,0 +1,32 @@
+<Project>
+  <!-- Imported only by the adjacent local Debug project. F5 builds its own dependencies,
+       independent of the disposable test outputs under the Link workspace. -->
+  <PropertyGroup>
+    <LinkGameDebug>true</LinkGameDebug>
+    <LinkDebugUseProjectReferences Condition="'$(MSBuildRuntimeType)' == 'Full'">true</LinkDebugUseProjectReferences>
+    <StartupObject>UneekorLauncher.Link.DebugGameStartup</StartupObject>
+    <DefineConstants>$(DefineConstants);LINK_GAME_SERVICE_DEBUG</DefineConstants>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <SentryDisableSourceGenerator>true</SentryDisableSourceGenerator>
+    <GameServiceBuild>$(MSBuildProjectDirectory)\obj\LinkGameDebug</GameServiceBuild>
+    <_LinkWindows>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</_LinkWindows>
+    <_LinkApproved>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', 'Build', 'GameService025'))</_LinkApproved>
+    <GameServiceWeb Condition="Exists('$(_LinkApproved)static\home\index.html')">$(_LinkApproved)static</GameServiceWeb>
+    <GameServiceWeb Condition="'$(GameServiceWeb)' == '' And Exists('$(MSBuildProjectDirectory)\..\..\uneekor-launcher-web\build\home\index.html')">$(MSBuildProjectDirectory)\..\..\uneekor-launcher-web\build</GameServiceWeb>
+    <_LinkBuildFlags>-c Release --nologo -p:EnableSourceControlManagerQueries=false -p:NuGetAudit=false -p:DebugType=None -p:DebugSymbols=false -p:UseSharedCompilation=false</_LinkBuildFlags>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Debug\DebugGameStartup.cs" Link="Link\DebugGameStartup.cs" />
+    <_LinkInputs Include="$(MSBuildThisFileFullPath);$(_LinkWindows)GameService\*.cs;$(_LinkWindows)GameService\*.csproj;$(_LinkWindows)GameService\*.props;$(_LinkWindows)GameService\refine-space.json;$(_LinkWindows)GameService\Client\GameAgent.cs;$(_LinkWindows)Agent\*.cs;$(_LinkWindows)Agent\*.csproj;$(_LinkWindows)Shared\*.cs;$(_LinkWindows)RefineUpdater\*.cs;$(_LinkWindows)GameUpdateTrial\GameDayRefine*.cs;$(_LinkWindows)LinkDemo\DemoStorage.cs" />
+    <UpToDateCheckInput Include="@(_LinkInputs)" />
+    <_LinkAgentName Include="UneekorLinkAgent.exe;UneekorLinkAgent.dll;UneekorLinkAgent.deps.json;UneekorLinkAgent.runtimeconfig.json;Serilog.dll" />
+    <Content Include="@(_LinkAgentName->'$(GameServiceBuild)\agent\%(Identity)')" Link="LinkAgent\%(FileName)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildLinkDebugTools" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' And '$(MSBuildProjectName)' == 'UneekorLauncher'"
+          Inputs="@(_LinkInputs)" Outputs="$(GameServiceBuild)\GameServicePin.g.cs;$(GameServiceBuild)\service\UneekorGameService.exe;@(_LinkAgentName->'$(GameServiceBuild)\agent\%(Identity)')">
+    <MakeDir Directories="$(GameServiceBuild)" />
+    <Exec Command="dotnet publish &quot;$(_LinkWindows)GameService\UneekorGameService.csproj&quot; $(_LinkBuildFlags) --artifacts-path &quot;$(GameServiceBuild)\service-obj&quot; -o &quot;$(GameServiceBuild)\service&quot; &quot;-p:GameServiceBuild=$(GameServiceBuild)&quot;" />
+    <Exec Command="dotnet build &quot;$(_LinkWindows)Agent\UneekorLinkAgent.csproj&quot; $(_LinkBuildFlags) --artifacts-path &quot;$(GameServiceBuild)\agent-obj&quot; -o &quot;$(GameServiceBuild)\agent&quot; -p:GameServiceDemo=true" />
+  </Target>
+</Project>

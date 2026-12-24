@@ -38,6 +38,9 @@ use tokio::sync::{mpsc, watch, Semaphore};
 use uuid::Uuid;
 
 struct Session {
+    downloads: Option<shared_pc::game_download::Pending>,
+    #[cfg(debug_assertions)]
+    game_trial: Option<shared_pc::game_trial::Pending>,
     id: Uuid,
     owner: String,
     version: u8,
@@ -308,12 +311,17 @@ impl App {
         .map_err(|_| ApiError::internal())?
     }
 
+    fn game_download_enabled(&self) -> bool {
+        !self.window_controls_only && env::var("LINK_GAME_DOWNLOAD").as_deref() == Ok("1")
+    }
+
     async fn snapshot(
         &self,
         owner: String,
         version: u8,
         client_id: Option<String>,
     ) -> ApiResult<Snapshot> {
+        let download = self.game_download_enabled();
         self.with_hub(move |hub| {
             let mut snapshot = hub.store.snapshot(&owner, |id| hub.online(id))?;
             let now = now_ms();
@@ -336,6 +344,23 @@ impl App {
                     }
                     device.monitor = session.current_monitor(now);
                     device.launcher = session.current_window(now);
+                    if registered
+                        && version >= SOFTWARE_VERSION
+                        && session.owner == owner
+                        && session.downloads.is_some()
+                        && device
+                            .launcher
+                            .as_ref()
+                            .and_then(|s| s.control.as_ref())
+                            .and_then(|c| c.instance)
+                            .is_some()
+                    {
+                        if session.downloads.as_ref().is_some_and(|p| p.installer) {
+                            device.game_install = Some(true);
+                        } else if download {
+                            device.game_download = Some(true);
+                        }
+                    }
                     let software = registered
                         && version >= SOFTWARE_VERSION
                         && session.software_revision(now).is_some();
@@ -640,6 +665,24 @@ async fn main() -> anyhow::Result<()> {
         Router::new()
     } else if app.auth.shared_pc() {
         let routes = shared_pc::routes(&limits);
+        let routes = if app.game_download_enabled() {
+            routes.merge(shared_pc::game_download::routes(&limits))
+        } else {
+            routes
+        };
+        #[cfg(debug_assertions)]
+        let routes = if shared_pc::game_trial::enabled(&app.auth) && bind.is_loopback() {
+            let routes = routes.merge(shared_pc::game_trial::routes(&limits));
+            if !app.window_controls_only
+                && env::var("LINK_TEST_LAUNCHER_INSTALL").as_deref() == Ok("1")
+            {
+                routes.merge(shared_pc::game_download::install_routes(&limits))
+            } else {
+                routes
+            }
+        } else {
+            routes
+        };
         let routes = match &catalog {
             Some(catalog) => routes.merge(deployments::pc_routes(&limits, catalog.clone())),
             None => routes,

@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);LINK_GAME_SERVICE</DefineConstants>
+    <GameServiceRoot>$(MSBuildThisFileDirectory)</GameServiceRoot>
+    <GameUpdateRoot>$(GameServiceRoot)../GameUpdateTrial/</GameUpdateRoot>
+  </PropertyGroup>
+  <!-- Keep the worker and its tests on the same reviewed set of shared sources. -->
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.14" />
+    <Compile Include="$(GameServiceRoot)../RefineUpdater/Deployment.cs;$(GameServiceRoot)../RefineUpdater/Program.cs;$(GameServiceRoot)../RefineUpdater/Setup.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayRefinePackage.cs;$(GameUpdateRoot)GameDayRefineTask.cs" />
+    <Compile Include="$(GameServiceRoot)../LinkDemo/DemoStorage.cs" />
+    <EmbeddedResource Include="$(GameServiceRoot)refine-space.json" LogicalName="refine-space.json" />
+  </ItemGroup>
+</Project>

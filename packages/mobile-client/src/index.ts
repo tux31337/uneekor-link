@@ -38,10 +38,68 @@ export interface Device {
     last_seen_ms: number | null;
     mode: 'simulator' | 'launcher';
     supported_actions: Action[];
+    game_install?: boolean;
+    game_download?: boolean;
     /** Current session only. Older servers, offline PCs and expired observations yield null. */
     monitor: MonitorStatus | null;
     launcher: LauncherStatus | null;
 }
+
+export type DownloadProduct = 'gameday' | 'view' | 'refine' | 'refine_plus';
+
+export interface DownloadOffer {
+    product: DownloadProduct;
+    state: 'setup' | 'update' | 'current' | 'downloaded' | 'license_required' | 'check_failed';
+    release_id: string | null;
+    version: string | null;
+}
+
+export interface DownloadCatalog {
+    pending: boolean;
+    products: DownloadOffer[];
+}
+
+export type GameInstallRequest =
+    | { action: 'start'; request_key: string; release_id: string }
+    | { action: 'pause' | 'resume'; request_key: string; job_id: string; seq: number }
+    | { action: 'cancel'; request_key: string; job_id: string };
+
+export interface GameInstall {
+    device_id: string;
+    simulated: boolean;
+    install_supported: boolean;
+    operation: 'update' | 'setup';
+    release_id: string;
+    job: null | {
+        job_id: string; release_id: string; seq: number; received: number; total: number;
+        phase: 'downloading' | 'paused' | 'interrupted' | 'verifying' | 'installing' | 'checking'
+            | 'stopped' | 'failed' | 'repair_required' | 'completed';
+        reason: string | null; version: string | null; starts: number;
+    };
+}
+
+export type GameDownload = Omit<GameInstall, 'operation' | 'job'> & {
+    simulated: false;
+    install_supported: false;
+    total: number;
+    job: null | (Omit<NonNullable<GameInstall['job']>, 'phase'> & {
+        phase: 'downloading' | 'paused' | 'interrupted' | 'verifying' | 'stopped' | 'downloaded';
+        starts: 0;
+        version: null;
+    });
+};
+
+export type ViewSetup = { action: 'setup'; request_key: string; release_id: 'view-release-setup-2026.7.30' };
+export type RefineUpdate = { action: 'update'; request_key: string; release_id: 'refine_plus-release-update-2.4.3' };
+export type SoftwareDownload = Omit<GameDownload, 'release_id' | 'total' | 'job' | 'install_supported'> & {
+    install_supported: boolean;
+    setup_release?: ViewSetup['release_id'];
+    update_release?: RefineUpdate['release_id'];
+    job: GameDownload['job'] | GameInstall['job'];
+    catalog?: DownloadCatalog;
+    release_id: string | null;
+    total: number | null;
+};
 
 export interface Command {
     id: string;
@@ -303,6 +361,10 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         controllerToken?: string): Promise<T> {
         const token = await credentials();
         const headers: Record<string, string> = { Authorization: 'Bearer ' + token.access_token };
+        if (path.endsWith('/gameday-update?catalog=true')) {
+            headers['Link-Refine-Update'] = '1';
+            headers['Link-View-Setup'] = '1';
+        }
         if (prefix !== '/pilot' && (path === '/v1/devices' || path.startsWith('/v1/commands'))) headers['Link-Protocol'] = version;
         if (token.client_id) headers['Client-Id'] = token.client_id;
         if (controllerToken) headers['Link-Controller-Token'] = controllerToken;
@@ -415,6 +477,15 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
                 'POST', controllerToken),
         controllers: (controllerToken?: string) =>
             request<ControllerList>('/v1/controllers', undefined, 'GET', controllerToken),
+        gameDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest) =>
+            request<GameDownload>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-update',
+                control, control ? 'POST' : 'GET', controllerToken),
+        softwareDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest | RefineUpdate | ViewSetup) =>
+            request<SoftwareDownload>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-update?catalog=true',
+                control, control ? 'POST' : 'GET', controllerToken),
+        gameInstall: (deviceId: string, controllerToken: string, control?: GameInstallRequest) =>
+            request<GameInstall>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-install',
+                control, control ? 'POST' : 'GET', controllerToken),
         requestControllerChallenge: (operation: ControllerOperation) =>
             request<ControllerChallenge>('/v1/controllers/challenges', operation),
         confirmControllerChallenge: (id: string, code: string, controllerToken: string | null) =>

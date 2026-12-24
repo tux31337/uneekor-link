@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.10" />
+    <Compile Include="../GameUpdateTrial/GameDayReview.cs" />
+    <EmbeddedResource Include="GameDay20261109.json" LogicalName="GameDay20261109.json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(GameDayPublisherPoint)' != ''">
+    <EmbeddedResource Include="$(GameDayPublisherPoint)" LogicalName="publisher.p256" />
+    <EmbeddedResource Include="$(GameDayInventory)" LogicalName="update.json" />
+    <EmbeddedResource Include="$(GameDaySignature)" LogicalName="update.sig" />
+  </ItemGroup>
+</Project>

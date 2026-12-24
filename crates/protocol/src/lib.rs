@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+pub mod game_download;
+#[cfg(debug_assertions)]
+pub mod game_trial;
 pub mod updates;
 
 pub const VERSION: u8 = 1;
@@ -711,6 +714,10 @@ pub struct Device {
     pub last_seen_ms: Option<i64>,
     pub mode: AgentMode,
     pub supported_actions: Vec<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_install: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_download: Option<bool>,
     pub monitor: Option<MonitorStatus>,
     pub launcher: Option<LauncherStatus>,
 }
@@ -735,8 +742,48 @@ pub struct SoftwareRequest {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromServer {
+    GameDownload {
+        call_id: Uuid,
+        device_id: String,
+        instance: Uuid,
+        requester_tag: String,
+        expires_at_ms: i64,
+        request: Option<game_download::Request>,
+        #[serde(default)]
+        review_supported: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        catalog: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replay_job_id: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        install_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        update_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        setup_session: Option<Uuid>,
+    },
+    GameInstallDecision {
+        target: game_download::InstallTarget,
+        approved: bool,
+        expires_at_ms: i64,
+    },
     PolicyChanged {
         revision: i64,
+    },
+    #[cfg(debug_assertions)]
+    GameUpdateTrial {
+        call_id: Uuid,
+        device_id: String,
+        instance: Uuid,
+        requester_tag: String,
+        expires_at_ms: i64,
+        request: Option<game_trial::Request>,
+    },
+    #[cfg(debug_assertions)]
+    GameUpdateTrialDecision {
+        target: game_trial::InstallTarget,
+        approved: bool,
+        expires_at_ms: i64,
     },
     HeartbeatAck,
     Offer {
@@ -760,6 +807,22 @@ pub enum FromServer {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromAgent {
+    GameDownloadReply {
+        call_id: Uuid,
+        result: game_download::Reply,
+    },
+    GameInstallCheck {
+        target: game_download::InstallTarget,
+    },
+    #[cfg(debug_assertions)]
+    GameUpdateTrialReply {
+        call_id: Uuid,
+        result: game_trial::Reply,
+    },
+    #[cfg(debug_assertions)]
+    GameUpdateTrialCheck {
+        target: game_trial::InstallTarget,
+    },
     Hello {
         version: u8,
         mode: AgentMode,

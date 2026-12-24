@@ -79,6 +79,22 @@ node scripts/smoke-account.mjs --shared-wpf --auto-setup --game-start
 
 서울은 유동 IP다. 주소·인증서·`/shared/healthz` 204를 먼저 대조한다. 앱과 Agent는 각각 HTTPS와 WSS로 서울에 연결하고, PC에서는 Agent와 런처가 사용자별 Named Pipe로 통신한다. 서울 서버는 회사 `POST /v2/accounts/info`로 앱 액세스 토큰과 단말을 확인한다. 갱신 토큰은 앱에서만 처리한다. 설치 자격과 실제 QR은 로그·Git·채팅에 기록하지 않는다.
 
+## 025 런처 첫 실행과 게임 설치 서비스
+
+**사내 검수용 3.0.4**는 런처 첫 실행에서 서비스가 없을 때만 등록을 제안한다. 한 번 승인하면 기존 Owner의 [VIEW 설치·Refine+ 업데이트](docs/work/025-game-download.md#런처-304-첫-실행과-서비스-등록)에 추가 승인이 없어야 한다. QR 등록은 별개다. 등록한 PC에서는 실행 폴더 전체와 서비스, 계정 및 수신 파일을 유지한다.
+
+**로컬 Debug x64** · 이 PC의 인접 [런처 솔루션](../uneekor-launcher/UneekorLauncher.sln)을 일반 권한으로 열고 기존 런처를 트레이에서 종료한 뒤 F5로 실행한다. [Debug 빌드 설정](windows/GameService/Client/Debug.props)이 서비스와 호환 Agent를 함께 빌드한다. 기존에 승인한 폴더가 `Build\GameService025`이면 [실행 경로 검사](windows/GameService/Client/Debug/DebugGameStartup.cs) 후 해당 런처에 실행을 넘긴다. 이때 새 Debug 코드의 중단점은 시작 단계까지만 동작한다. [등록 경로별 차이](docs/work/025-game-download.md#로컬-debug-x64에서-실행)를 확인한다.
+
+[네 제품 다운로드](docs/api/game-download.md#제품별-다운로드)의 `start`는 파일만 받는다. 최초 설정을 마친 PC에서만 VIEW `setup`과 Refine+ `update`가 설치를 요청한다. 설치 완료와 게임 실행 가능 여부는 따로 확인한다.
+
+**서비스 단독 검사**는 Windows x64의 일반 권한 콘솔에서 실행한다. 테스트가 서비스와 지문을 빌드한다. 인접 런처나 기존 `target` 폴더는 필요 없다. 서비스 등록과 실제 설치는 수행하지 않는다.
+
+```powershell
+dotnet run --project windows/GameService/Tests -c Release -p:EnableSourceControlManagerQueries=false -p:NuGetAudit=false
+```
+
+[최초 빌드와 WPF 대조](docs/work/025-game-download.md#서비스-빌드와-검사)
+
 ## 내부 개발과 운영
 
 ### 기존 앱 작업본

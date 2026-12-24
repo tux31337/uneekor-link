@@ -8,6 +8,7 @@ use uuid::Uuid;
 mod account_reset;
 mod controllers;
 pub(crate) mod deployments;
+pub(crate) mod game_download;
 mod member_reset;
 pub mod otp;
 mod phone_reset;
@@ -308,6 +309,8 @@ impl Store {
                     last_seen_ms: row.get(2)?,
                     mode,
                     supported_actions: vec![Action::LauncherOpen],
+                    game_install: None,
+                    game_download: None,
                     monitor: None,
                     launcher: None,
                 })

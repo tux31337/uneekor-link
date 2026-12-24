@@ -1,6 +1,6 @@
 /target/
-/windows/*/bin/
-/windows/*/obj/
+/windows/**/bin/
+/windows/**/obj/
 /state/
 /node_modules/
 /scripts/phone/node_modules/

@@ -538,6 +538,7 @@ mod tests {
             sessions.insert(
                 id,
                 Session {
+                    downloads: None,
                     id: Uuid::new_v4(),
                     owner: name.into(),
                     version: GAME_START_VERSION,
@@ -548,6 +549,8 @@ mod tests {
                     pending_start: None,
                     last_seen: Instant::now()
                         - Duration::from_secs(if name == "offline" { OFFLINE_SECS } else { 0 }),
+                    #[cfg(debug_assertions)]
+                    game_trial: None,
                     software: Default::default(),
                     policy_changes: (name != "legacy").then(|| Notifications::new(tx)),
                     outbound: mpsc::channel(1).0,

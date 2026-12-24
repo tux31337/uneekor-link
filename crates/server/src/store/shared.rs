@@ -107,6 +107,7 @@ impl Store {
              );",
         )?;
         Self::prepare_controllers(&tx)?;
+        Self::prepare_game_downloads(&tx)?;
         // Only a first claim made with LinkSetup proves the origin of a pending key.
         // Pre-provisioned installations and old rows have no such proof.
         if !tx.column_exists(None, "shared_installations", "setup_key")? {

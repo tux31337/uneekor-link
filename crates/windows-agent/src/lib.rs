@@ -82,11 +82,13 @@ async fn session(
                 last_reply = Instant::now();
                 match serde_json::from_str(&data)? {
                     FromServer::HeartbeatAck | FromServer::PolicyChanged { .. } => {}
+                    #[cfg(debug_assertions)]
+                    FromServer::GameUpdateTrial { .. } | FromServer::GameUpdateTrialDecision { .. } => bail!("unsupported simulator action"),
                     FromServer::Offer { command_id, action: Action::LauncherOpen, exit_instance: None, software: None } => {
                         offered = Some((command_id.clone(), Instant::now()));
                         send(&mut socket, FromAgent::Received { command_id }).await?;
                     }
-                    FromServer::Offer { .. } => bail!("unsupported simulator action"),
+                    FromServer::Offer { .. } | FromServer::GameDownload { .. } | FromServer::GameInstallDecision { .. } => bail!("unsupported simulator action"),
                     FromServer::Start { command_id, start_by_ms, remaining_ms } => {
                         let (expected,offered_at)=offered.take().context("missing offer")?;
                         ensure!(expected == command_id, "unexpected start permission");

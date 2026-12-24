@@ -18,6 +18,9 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(GameUpdateTrial)' == 'true' and '$(Configuration)' == 'Debug' and '$(SeoulRelease)' != 'true'">
+    <DefineConstants>$(DefineConstants);VERIFY_WPF;GAME_UPDATE_TRIAL</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(SeoulRelease)' == 'true' and '$(UpdatePublicKey)' != ''">
     <DefineConstants>$(DefineConstants);MANAGED_SETUP</DefineConstants>
     <UseWindowsForms>true</UseWindowsForms>
@@ -39,5 +42,11 @@
     <InternalsVisibleTo Include="VerifySetup" />
     <Compile Include="../Shared/*.cs" />
     <PackageReference Include="Serilog" Version="4.4.0" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(GameServiceDemo)' == 'true' and '$(SeoulRelease)' != 'true'">
+    <DefineConstants>$(DefineConstants);LINK_GAME_SERVICE;GAME_AGENT_HOST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GameServiceDemo)' == 'true' and '$(SeoulRelease)' != 'true'">
+    <Compile Include="../GameService/Client/GameAgent.cs" />
   </ItemGroup>
 </Project>

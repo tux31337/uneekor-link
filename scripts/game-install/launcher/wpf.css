@@ -1,0 +1,31 @@
+@font-face { font-family: Pretendard; src: url('@/styles/fonts/pretendard/Pretendard-Medium.ttf'); font-weight: 400 500; }
+@font-face { font-family: Pretendard; src: url('@/styles/fonts/pretendard/Pretendard-Bold.ttf'); font-weight: 600 800; }
+@font-face { font-family: Geist; src: url('@/styles/fonts/geist/Geist-Variable.woff2'); }
+:root {
+    --font-pretendard: Pretendard;
+    --font-geist-sans: Geist, Pretendard, sans-serif;
+    font-size: min(1.26vw, 1.98vh, 16px);
+}
+.trial-home { display: flex; flex-direction: column; min-height: 100vh; color: white; }
+.trial-home main { display: flex; flex: 1; flex-direction: column; justify-content: center; }
+.trial-home main img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.trial-home header { padding-top: 3rem; height: 7rem; align-items: center; }
+.trial-tag, .trial-state { border-radius: 1.5rem; background: #0007; padding: .7rem 1.15rem; }
+.trial-tag { border: 1px solid #ffffff30; font-size: .95rem; }
+.trial-state { font-size: 1.2rem; font-weight: 700; }
+.trial-state small { display: block; font-weight: 500; }
+/* Replace the native "다운로드 중" heading with the remote transfer state beside the percentage. */
+.trial-transfer > div { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.trial-transfer > div > :first-child { grid-area: 1 / 2; }
+.trial-transfer > div > :first-child > span:first-child { display: none; }
+.trial-transfer [role=status] { grid-area: 1 / 1; }
+.trial-transfer [role=progressbar], .trial-transfer > div > span:not([role]) { grid-column: 1 / -1; }
+.trial-home footer {
+    display: flex; align-items: center; gap: 1.6rem; margin: 0 7.5rem;
+    border-top: 1px solid #ffffff30; padding: 1.6rem 0 2.6rem; font-variant-numeric: tabular-nums;
+}
+.trial-home footer strong { font: 600 1.35rem Geist; }
+.trial-home footer [role=status] { color: var(--primary); }
+.trial-home footer span:last-child { margin-left: auto; opacity: .72; }
+.trial-home:not(.native-updater) [data-slot=software-card-sub-info] button[aria-label] { display: none; }
+[data-phase=completed]:not(.native-updater) [aria-label="코스 플레이 시작"] + span > span:first-child { opacity: 1; translate: 0; }
