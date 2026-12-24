@@ -6,7 +6,11 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using UneekorLauncher.Link;
+using Program = UneekorLauncher.Link.Program;
 #if VERIFY_MANAGED_SETUP
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
 using Uneekor.Link.Updates;
 #endif
 
@@ -67,6 +71,33 @@ internal static class SetupTests
 #if VERIFY_MANAGED_SETUP
             if (args is ["--updater", var scenario]) { UpdaterTests.Run(temp.FullName, scenario); return; }
 #endif
+            if (args is ["--review-lock"])
+            {
+                var review = Directory.CreateDirectory(Path.Combine(temp.FullName, "review")).FullName;
+                File.WriteAllText(config, "{}");
+                Check(Program.ReserveInstalledProfile(temp.FullName, temp.FullName) == null, "default already locked");
+                using (var hold = Program.ReserveInstalledProfile(review, temp.FullName))
+                {
+                    Check(hold != null, "review lease");
+                    try
+                    {
+                        using var watcher = File.Open(Path.Combine(temp.FullName, "agent.lock"),
+                            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                        throw new InvalidOperationException("watcher allowed");
+                    }
+                    catch (IOException) { }
+                }
+                using var normal = File.Open(Path.Combine(temp.FullName, "agent.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                try
+                {
+                    using var second = Program.ReserveInstalledProfile(review, temp.FullName);
+                    throw new InvalidOperationException("review allowed during normal run");
+                }
+                catch (IOException) { }
+                Console.WriteLine("PASS review / watcher exclusion and handback");
+                return;
+            }
             if (args is ["--ui"]) { VerifyDialog(config); return; }
             VerifyCompatibility(temp.FullName);
             VerifyInstall(temp.FullName, config);
@@ -150,6 +181,7 @@ internal static class SetupTests
             Check(File.Exists(Path.Combine(dir, "Uneekor Link Updater.lnk")), "isolated login shortcut");
 #if VERIFY_MANAGED_SETUP
             VerifyPolicySchedule();
+            VerifyReleaseReplies();
             VerifyTrayPackage();
             VerifyJournalHold(dir);
             VerifyPendingStartup(dir, config, pending);
@@ -286,6 +318,28 @@ internal static class SetupTests
         reporter.Update(required, 7, "busy", "A", pendingResult: true);
         Check(!watcher.ShouldCheckActivity(dir), "server reservation refused");
         Console.WriteLine("PASS required journal hold, multiple results, superseded policy and unrelated waits");
+    }
+
+    private static void VerifyReleaseReplies()
+    {
+        var ticket = new Ticket(Guid.NewGuid(), Guid.NewGuid());
+        bool Confirmed(HttpStatusCode status, object body)
+        {
+            using var response = new HttpResponseMessage(status) { Content = JsonContent.Create(body) };
+            return Feed.ConfirmsRelease(response, ticket);
+        }
+
+        var permit = new Permit(ticket, 10000);
+        var changed = new { error = "transition_changed" };
+        Check(Confirmed(HttpStatusCode.OK, permit) && Confirmed(HttpStatusCode.Conflict, changed),
+            "released or expired ticket");
+        Check(!Confirmed(HttpStatusCode.OK, permit with { Ticket = ticket with { attempt_id = Guid.NewGuid() } }) &&
+            !Confirmed(HttpStatusCode.OK, permit with { Ticket = ticket with { session_id = Guid.NewGuid() } }) &&
+            !Confirmed(HttpStatusCode.OK, changed), "missing or different release ticket");
+        Check(!Confirmed(HttpStatusCode.Conflict, new { error = "command_in_progress" }) &&
+            !Confirmed(HttpStatusCode.ServiceUnavailable, changed) &&
+            !Confirmed(HttpStatusCode.ServiceUnavailable, permit), "unconfirmed release must be retried");
+        Console.WriteLine("PASS release replies, stale ticket, unrelated conflict and unavailable server");
     }
 
     private static void VerifyPolicySchedule()

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -126,6 +127,7 @@ internal sealed class Feed : IDisposable
     internal string? Running { get; set; }
     internal Guid Device => saved.Device;
     internal long Revision => saved.Revision;
+    internal string? PendingRelease => saved.Pending?.Release;
     internal bool Trial => http.BaseAddress!.IsLoopback;
     internal bool Blocked(string id) => saved.Failed.Contains(id);
     internal bool JournalClear => IsJournalClear(folder, Device);
@@ -236,7 +238,7 @@ internal sealed class Feed : IDisposable
     {
         Running = check.Running;
         using var response = Post(check.State, statusOnly: true);
-        if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+        if (response.StatusCode == HttpStatusCode.Conflict)
         {
             Running = null;
             return false;
@@ -263,7 +265,7 @@ internal sealed class Feed : IDisposable
     {
         // Never fall back to POST. Even a "waiting" report changes the receipt and the retry schedule.
         using var response = http.GetAsync("v1/pc/updates").GetAwaiter().GetResult();
-        if (response.StatusCode is System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotFound)
+        if (response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotFound)
             throw new NotSupportedException();
         return ReadPolicy(response);
     }
@@ -336,7 +338,9 @@ internal sealed class Feed : IDisposable
             UpdatePoint.Checking => "reserve", UpdatePoint.Prepared => "check",
             UpdatePoint.Stopped => "stopped", _ => throw new InvalidOperationException()
         };
-        var permit = Transition(operation, build.Id, revision);
+        using var response = PostTransition(operation, build.Id, revision);
+        if (!response.IsSuccessStatusCode) return false;
+        var permit = response.Content.ReadFromJsonAsync<Permit>().GetAwaiter().GetResult();
         if (permit == null || (ticket != null && permit.Ticket != ticket) ||
             permit.Ticket.attempt_id == Guid.Empty || permit.Ticket.session_id == Guid.Empty) return false;
         ticket = permit.Ticket;
@@ -361,21 +365,28 @@ internal sealed class Feed : IDisposable
     {
         if (ticket == null) return;
         try {
-            Transition("release", id, revision);
-            if (saved.Pending?.Ticket == ticket) Persist(saved with { Pending = null });
+            using var response = PostTransition("release", id, revision);
+            if (saved.Pending?.Ticket == ticket && ConfirmsRelease(response, ticket))
+                Persist(saved with { Pending = null });
         }
-        catch (Exception) { /* The server expires the exact ticket even when the response is lost. */ }
+        catch (Exception) { /* Keep the persisted ticket for retry when the reply or local write fails. */ }
         finally { ticket = null; }
     }
 
-    private Permit? Transition(string operation, string release, long revision)
+    private sealed record TransitionError(string Error);
+
+    // A transient failure can leave the original admission fence active on the server.
+    internal static bool ConfirmsRelease(HttpResponseMessage response, Ticket expected) => response.StatusCode switch
     {
-        using var response = http.PostAsJsonAsync("v1/pc/transition", new {
+        HttpStatusCode.OK => response.Content.ReadFromJsonAsync<Permit>().GetAwaiter().GetResult()?.Ticket == expected,
+        HttpStatusCode.Conflict => response.Content.ReadFromJsonAsync<TransitionError>().GetAwaiter().GetResult()?.Error == "transition_changed",
+        _ => false
+    };
+
+    private HttpResponseMessage PostTransition(string operation, string release, long revision) =>
+        http.PostAsJsonAsync("v1/pc/transition", new {
             release, revision, request = new { device_id = saved.Device, operation, ticket }
         }).GetAwaiter().GetResult();
-        if (!response.IsSuccessStatusCode) return null;
-        return response.Content.ReadFromJsonAsync<Permit>().GetAwaiter().GetResult();
-    }
 
     public void Dispose() => http.Dispose();
 }

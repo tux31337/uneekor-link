@@ -20,6 +20,7 @@ internal enum AgentStart { Ready, Failed, Crashed, Timeout, Stopped, Waiting, Re
 
 internal interface IUpdateHost
 {
+    bool IsRunning();
     FileStream StopAndLock();
     AgentStart Start(AgentBuild expected);
     AgentStart Probe(AgentBuild expected);
@@ -180,10 +181,10 @@ internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuil
         return UpdatePhase.Committed;
     }
 
-    internal UpdatePhase Recover()
+    internal UpdatePhase Recover(string? pendingRelease = null)
     {
         using var setup = LockSetup();
-        return Resume();
+        return Resume(pendingRelease);
     }
 
     private static Attempt? ReadAttempt(string path, AgentBuild previous, AgentBuild candidate)
@@ -214,14 +215,23 @@ internal sealed class AgentUpdate(string profile, AgentBuild previous, AgentBuil
         };
     }
 
-    private UpdatePhase Resume()
+    private UpdatePhase Resume(string? pendingRelease = null)
     {
-        return ReadAttempt(State, previous, candidate)?.Phase switch
+        var phase = ReadAttempt(State, previous, candidate)?.Phase;
+        var agentRunning = host.IsRunning();
+        // Prepared spans both sides of File.Replace and the first health probe. If only
+        // the watcher died, recheck the live candidate without stopping or relaunching it.
+        if (agentRunning && phase == UpdatePhase.Prepared && pendingRelease == candidate.Id &&
+            previous.Id != candidate.Id && previous.Digest != candidate.Digest)
+            phase = UpdatePhase.WaitingForConnection;
+        return phase switch
         {
-            UpdatePhase.Prepared or UpdatePhase.Restoring => Restore(),
-            // A communication outage alone must neither replace B nor release its backup.
-            UpdatePhase.WaitingForConnection when candidate.Matches(target) && previous.Matches(Backup)
-                => Confirm(host.Probe(candidate)),
+            UpdatePhase.Prepared or UpdatePhase.Restoring when !agentRunning => Restore(),
+            // A cold restart needs the saved ticket and both files under setup.lock.
+            // Start already probes the candidate for the entire confirmation interval.
+            UpdatePhase.WaitingForConnection when (agentRunning || pendingRelease == candidate.Id)
+                && candidate.Matches(target) && previous.Matches(Backup)
+                => Confirm(agentRunning ? host.Probe(candidate) : host.Start(candidate)),
             UpdatePhase.Committed when candidate.Matches(target) => UpdatePhase.Committed,
             UpdatePhase.Reverted when previous.Matches(target) => UpdatePhase.Reverted,
             UpdatePhase.Paused when candidate.Matches(target) && previous.Matches(Backup) => UpdatePhase.Paused,

@@ -154,6 +154,59 @@ internal static class UpdateTests
         Trial("after commit", UpdatePhase.Committed, "B", interrupt: UpdatePoint.Committed);
         Trial("during recovery", UpdatePhase.Reverted, "BA", Fault.WrongBuild, interrupt: UpdatePoint.Restored);
 
+        Prepare();
+        using (var host = new UpdateHost(folder))
+        {
+            var interrupted = new AgentUpdate(folder, old, next, host, point =>
+            {
+                if (point == UpdatePoint.Ready) throw new PowerLoss();
+            });
+            try { interrupted.Apply(b); throw new Exception("expected interruption with B running"); }
+            catch (PowerLoss) { }
+
+            var retry = new AgentUpdate(folder, old, next, host);
+            var record = AgentBuild.Hash(state);
+            void RejectResume(string? pending)
+            {
+                Check(retry.Recover(pending) == UpdatePhase.Manual &&
+                    AgentBuild.Hash(state) == record && host.Running && retry.LoginBuild() == null,
+                    "ambiguous live replacement must remain untouched");
+            }
+            RejectResume(null);
+            RejectResume(old.Id);
+            File.WriteAllText(backup, "damaged");
+            RejectResume(next.Id);
+            File.Copy(a, backup, overwrite: true);
+            Check(retry.Recover(next.Id) == UpdatePhase.Committed && retry.LoginBuild() == next,
+                "resume confirmation with matching ticket, running B and A backup");
+            Check(host.Running && host.Starts.SequenceEqual([next.Id]), "no restart during confirmation");
+            Preserved();
+            Console.WriteLine("PASS live B confirmation requires the pending release and intact backup, one B start");
+        }
+
+        Prepare();
+        using (var host = new UpdateHost(folder))
+        {
+            Directory.CreateDirectory(update);
+            File.Move(target, backup);
+            File.Copy(b, target);
+            var waiting = new AgentUpdate.Attempt(old, next, UpdatePhase.WaitingForConnection);
+            File.WriteAllBytes(state, JsonSerializer.SerializeToUtf8Bytes(waiting));
+            var record = AgentBuild.Hash(state);
+            var retry = new AgentUpdate(folder, old, next, host);
+            Check(retry.Recover() == UpdatePhase.Manual && retry.Recover(old.Id) == UpdatePhase.Manual,
+                "cold restart requires a ticket for B");
+            File.WriteAllText(backup, "damaged");
+            Check(retry.Recover(next.Id) == UpdatePhase.Manual && host.Starts.Count == 0 &&
+                AgentBuild.Hash(state) == record, "check A backup before starting B");
+            File.Copy(a, backup, overwrite: true);
+            Check(retry.Recover(next.Id) == UpdatePhase.Committed && retry.LoginBuild() == next &&
+                host.Running && host.Starts.SequenceEqual([next.Id]) && host.ProbeCount == 1,
+                "start and confirm waiting B once");
+            Preserved();
+            Console.WriteLine("PASS cold B recovery checks the ticket and A backup before launch");
+        }
+
         void OccupiedDuringUpdate(bool afterStop)
         {
             Prepare();

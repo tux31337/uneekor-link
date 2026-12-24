@@ -9,7 +9,7 @@ internal sealed class Host(string folder, AgentPipe pipe, Feed feed) : IUpdateHo
 {
     internal string? Confirming { get; set; }
     internal bool WaitingForJournal { get; private set; }
-    internal bool IsRunning() => IsRunning(pipe);
+    public bool IsRunning() => IsRunning(pipe);
 
     internal static bool IsRunning(AgentPipe pipe)
     {
@@ -58,7 +58,12 @@ internal sealed class Host(string folder, AgentPipe pipe, Feed feed) : IUpdateHo
         WaitingForJournal = false;
         if (!expected.Matches(pipe.Agent)) return AgentStart.Rejected;
         var deadline = Stopwatch.StartNew();
-        var confirming = !feed.Trial && Confirming == expected.Id;
+        var fullConfirmation = !feed.Trial;
+#if DEBUG && !MANAGED_SETUP
+        // A loopback smoke profile can opt into the same timing as a managed PC.
+        fullConfirmation |= Environment.GetEnvironmentVariable("LINK_TEST_FULL_CONFIRMATION") == "1";
+#endif
+        var confirming = fullConfirmation && Confirming == expected.Id;
         var healthy = new Stopwatch();
         var pendingResult = false;
         while (deadline.Elapsed < TimeSpan.FromSeconds(confirming ? 155 : 30))
@@ -180,11 +185,7 @@ internal static class Program
                 if (Blocked(pipe, feed.Trial) is string hold) return Finish(hold);
                 var recovery = new AgentUpdate(folder, prior.Previous, prior.Candidate, host);
                 host.Confirming = prior.Candidate.Id;
-                if (prior.Phase == UpdatePhase.WaitingForConnection && !host.IsRunning())
-                    host.Start(prior.Candidate);
-                if (host.IsRunning() && prior.Phase is UpdatePhase.Prepared or UpdatePhase.Restoring)
-                    return Finish("manual");
-                var result = recovery.Recover();
+                var result = recovery.Recover(feed.PendingRelease);
                 if (result == UpdatePhase.Reverted) feed.Block(prior.Candidate.Id);
                 if (result is UpdatePhase.Committed or UpdatePhase.Reverted) feed.ReleasePending();
                 return FinishAttempt(result);

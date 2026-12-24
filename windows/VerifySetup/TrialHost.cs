@@ -6,9 +6,11 @@ using UneekorLauncher.Link;
 internal abstract class TrialHost(string profile) : IUpdateHost, IDisposable
 {
     internal List<string> Starts { get; } = [];
+    internal int ProbeCount { get; private set; }
     protected string Profile => profile;
     private Process? child;
     internal bool Running => child is { HasExited: false };
+    bool IUpdateHost.IsRunning() => Running;
     protected int? RunningId => Running ? child!.Id : null;
     protected abstract SettingsRequest Request();
     protected abstract AgentStart Evaluate(SettingsReply reply);
@@ -72,6 +74,7 @@ internal abstract class TrialHost(string profile) : IUpdateHost, IDisposable
 
     public AgentStart Probe(AgentBuild expected)
     {
+        ProbeCount++;
         if (child == null) return AgentStart.Failed;
         var pipe = AgentPipe.Load();
         // Exercise repeated live replies in accelerated time, with the real pipe's peer checks.
