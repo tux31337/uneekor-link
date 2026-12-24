@@ -1,12 +1,32 @@
 # Uneekor Link
 
-**[Agent P0](docs/work/023-agent-release.md)** · 서울 개발 서버에서는 [DEV 설치 안내](https://54.180.163.150/shared/download/dev/)에서 Windows x64용 0.23.0을 받는다. 기존 PC는 같은 Windows 사용자와 런처로 다시 설치한다. [Admin](https://54.180.163.150/admin/)의 **Agent 배포**에서 DEV 업데이트와 복귀를 관리한다. 일반용 다운로드와 QA 배포는 열지 않았다.
+휴대폰에서 등록한 Windows PC의 런처를 제어하고 장비와 게임 상태를 확인한다. 앱과 Agent는 Rust 서버의 `shared-pc` 모드에 연결한다. PC 안에서는 C# Agent와 WPF가 사용자별 Named Pipe로, WPF와 런처 웹은 WebView2로 통신한다.
 
-[개발자 테스트와 재등록](docs/work/023-developer-reset.md) · 서울 개발 서버의 [Admin](https://54.180.163.150/admin/)에서 **등록 관리**를 연다. 일반·최고 관리자는 별도 UID 연결 없이 계정을 선택해 PC와 휴대폰 등록을 해제할 수 있다. 조회 관리자는 변경할 수 없다.
+[인계와 다음 작업](docs/handoff.md#다음-단계) · [제품 기준](docs/remote-control.md) · [작업별 기록](docs/work/README.md) · [개발 규약](AGENTS.md)
 
-휴대폰에서 등록한 Windows PC의 런처를 제어하고 장비·제품 상태를 확인한다. [서울 개발 서버 019 v7](docs/work/019-launcher-software.md#서울-v7-배포-결과)에서는 등록된 Owner가 지원 PC에 [GameDay, VIEW, Refine+, AIMY 실행](docs/integration/mobile.md#게임-실행-v7-api)을 요청할 수 있다. [Pixel과 PC에서 네 제품의 실행 가능 여부](docs/work/019-launcher-software.md#pixel-제품-판정)를 대조했다. 실제 게임 창과 장비 연결 해제 검수는 남아 있다.
+| 하려는 일 | 시작할 곳 |
+| --- | --- |
+| 앱이나 런처 연결 | [처음 연결하기](#일반-debug와-실제-앱) · [모바일](docs/integration/mobile.md) · [Windows](docs/integration/launcher.md) · [공동 검수표](docs/integration/README.md#공동-검수표) |
+| 로컬 개발 | [빌드와 검증](#개발과-검증) · [서버와 SDK](docs/legacy.md#pc-공유-로컬-검증) · [Agent](#agent-빌드와-점검) |
+| 서울 DEV 운영 | [관리자 웹](#서울-개발용-관리자-페이지) · [Agent 배포와 복구](#agent-배포와-관리자-페이지) |
+| 구조와 API 확인 | [오프라인 구조도](docs/architecture.html) · [HTTP](docs/api/openapi.yaml) · [WebSocket](docs/api/websocket.md) · [사내 문서 사이트](https://d22om9ns9k2910.cloudfront.net/) |
 
-[팀 공유용 구조도](docs/architecture.html)는 브라우저에서 오프라인으로 열 수 있다. 서비스 개요부터 명령 처리, 권한, 연결 복구와 기술 선택까지 여섯 장으로 정리했다. 갱신할 때는 [구조도 스킬](.agents/skills/link-architecture/SKILL.md)을 사용한다.
+구조도는 HTML을 열어 브라우저의 인쇄 메뉴에서 PDF로 저장할 수 있다. [편집 기준](.agents/skills/link-architecture/SKILL.md)과 [문서 게시 절차](deploy/docs/README.md)를 참고한다. 사내 사이트는 허용된 공인 IP에서만 열린다.
+
+## 서울 개발용 관리자 페이지
+
+사무실이나 지정 배포 PC의 허용망에서 [Admin](https://54.180.163.150/admin/)을 연다. 일반·조회 관리자는 비밀번호, 최고 관리자는 비밀번호와 인증 앱을 사용한다. 로그인은 최대 12시간 유지된다. 사용 후 **나가기**를 누른다.
+
+[계정과 허용망](docs/work/023-admin-web.md#접속-주소와-허용망) · [실제 요청 대조](docs/work/023-seoul-admin.md#다음-작업) · [개발자 등록 관리](docs/work/023-developer-reset.md)
+
+### 로컬 관리자 페이지
+
+[로컬 환경](docs/legacy.md#pc-공유-로컬-검증)을 준비하고 아래에서 한 가지를 선택한다. 미리보기에서는 터미널에 나온 루프백 주소와 임시 키를 사용한다. Enter로 종료하면 시험 DB와 키가 정리된다.
+
+| 시험 | 실행 |
+| --- | --- |
+| [요청 이력과 초기화](docs/work/023-link-admin.md#로컬-시험-실행) | `node scripts/smoke-account.mjs --shared-pc --admin-preview --game-start` |
+| [가상 PC와 Member](docs/work/023-link-admin.md#3차-가상-pc-등록과-열기) | `node scripts/smoke-account.mjs --virtual-pc --admin-preview` |
 
 ## Agent 배포와 관리자 페이지
 
@@ -178,6 +198,12 @@ try {
 ```
 
 ## 개발과 검증
+
+- [공유 PC 모의 시험](docs/legacy.md#pc-공유-로컬-검증)에는 OpenSSL 3, Caddy와 `scripts/account-qr` 의존성이 필요하다. 임시 계정과 로컬 DB를 사용한다.
+- 실제 앱 PC 탭은 자체 HTTP 클라이언트를 쓴다. [별도 SDK](packages/mobile-client/src/index.ts)는 `tsc --project packages/mobile-client/tsconfig.json`으로 검사한다.
+- [024 리포트 문장 해석](docs/work/024-assistant.md#로컬에서-문장-검증)은 `cargo run --locked -q -p link-server --example assistant`로 직접 입력해 본다. 서버 연결이나 로그인 없이 조건만 출력한다.
+- [API 문서](docs/api/README.md#로컬-미리보기)는 Node 24와 Python 3.11 이상에서 `npm test --prefix scripts/api-docs`로 검사한다. 인자 없는 `node scripts/api-docs/publish.mjs`는 로컬 빌드만 한다.
+- [변경별 검증 가이드](.agents/skills/link-conventions/references/testing.md)에서 모듈별 의존성과 실기 기준을 확인한다.
 
 | 대상 | 확인 방법 |
 | --- | --- |

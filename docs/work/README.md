@@ -1,22 +1,32 @@
 # 작업 기록
 
-[023 개발자 테스트 등록 관리](023-developer-reset.md) · 전용 계정 배정과 회수, 등록 해제, 새 QR 등록 및 격리 검증
+[인계 현황과 다음 단계](../handoff.md#다음-단계) · [실행 방법](../../README.md) · [제품 검수 순서](../remote-control.md#019-이후-개발-순서) · [기록 기준](../workflow.md)
 
-[현재 인계 현황](../handoff.md) · [019~024 개발 순서](../remote-control.md#019-이후-개발-순서) · [모바일 연동](../integration/mobile.md) · [Windows 연동](../integration/launcher.md) · [API 문서](../api/README.md)
+## 변경 범위별 검토
+
+[공용 스모크 진입점](../../scripts/smoke-account.mjs)은 아래 옵션별로 인자 처리, 서버 설정, 실행 분기를 함께 확인한다. 같은 파일의 다른 시험 설정을 배포 범위에 포함하지 않는다.
+
+| 범위 | 확인할 문서 | 로컬 검증 경로 |
+| --- | --- | --- |
+| 023 관리자 웹 | [서울 로그인·허용망](023-admin-web.md) · [진단과 R5](023-seoul-admin.md) · [개발자 등록 관리](023-developer-reset.md) | `--seoul-admin`은 서울 웹 모의 검사다. `--virtual-pc`와 `--allow-…`는 [격리 DB 시험](023-link-admin.md#로컬-시험-실행)이다. |
+| 023 Agent 배포·복구 | [서울 DEV 설치와 복구](023-agent-release.md#재개-순서) · [교체와 롤백](023-auto-update.md) | `--deployments`와 `--shared-agent --update`로 [교체 예약, 단절과 결과 확인](023-agent-deployments.md#격리-시험)을 검증한다. |
+
+## 제품 검수와 기획
+
+| 범위 | 요구사항과 근거 |
+| --- | --- |
+| 022~023 등록·운영 | [휴대폰 관리와 이메일 OTP](018-unlink.md#022-휴대폰-관리와-이메일-otp) · [사내 시범 운영안](022-023-pilot.md) |
+| 024 개인화 | [기본 PC·즐겨찾기·알림](024-assistant.md#개인화와-자동화) · [자연어 명령과 연습 리포트](024-assistant.md) · [구어체와 취소 판정](024-assistant.md#구어체와-취소-판정-계획) · [400문장 검증안](024-assistant.md#400문장-검증안) |
 
 ## 이번 인계
 
 | 문서 | 확인할 내용 |
 | --- | --- |
-| **[023 Windows Agent 설치와 관리자 배포](023-agent-release.md)** | 서울 DEV의 [0.23.0 복귀 #3](023-agent-release.md#서울-dev-복귀-검수)을 확인했다. [교체 확정 전 180초 차단 만료](023-agent-release.md#교체-확정-전-180초-차단-만료)는 Windows 격리 검증을 마쳤다. 다음은 [서버에서 실행 중인 조회](023-agent-release.md#재개-순서)다. |
-| **[023 관리자 페이지와 Agent 업데이트](023-agent-deployments.md)** | 임시 PC 두 대에서 DEV 배포·중지·복귀, 자동 복구와 QA 승격을 검증했다. 사내 실제 배포 전이다. |
-| **[023 Link Agent 자동 업데이트와 롤백](023-auto-update.md#예약-응답-유실과-도구-중단)** | 파일 교체 전후 서버 재시작과 [새 Agent 확정 전 명령 차단](023-agent-deployments.md#계약과-검증-근거)을 검증했다. |
 | **[최우선 · 019 PC 탭 실행 결과와 장비 상태](019-launcher-software.md#pc-탭-실행-결과와-장비-상태)** | 먼저 AIMY의 과거 실행 결과 문구와 시각을 바로잡는다. 이어서 장비 카드와 **Check software**의 새로고침을 대조하고 PC 스캔에서 안전하게 재사용할 판정 기준을 확인한다. |
 | [021 게임 정상 종료와 전환](021-game-switching.md) | [관찰 도구](021-game-switching.md#읽기-전용-실기-검수) 검증 완료. GameDay 필수 업데이트로 실행 대기. [WPF 거부 응답 구분 실패](021-game-switching.md#종료-응답-대조)로 원격 종료 보류 |
 | [020 PC 준비 상태와 실행 진단](020-pc-readiness.md) | [Pixel에서 앱 재시작과 Wi-Fi 재연결 후 Show 결과 복구](020-pc-readiness.md#pixel-결과-복구) 확인. 모바일망 전환과 게임 실행 중 복구 대기 |
 | [019 런처 종료와 제품별 실행](019-launcher-software.md) | [서울 v7 재기동과 등록 초기화](019-launcher-software.md#서울-v7-재기동과-등록-초기화) 후 검수 PC 1대 재등록. [Windows 수정본](019-launcher-software.md#런치모니터-수정본-검증과-전달) 설치와 [Pixel 실기](019-launcher-software.md#pixel-제품-판정) 대조 대기. |
 | [018 Link 연결 해제와 재등록](018-unlink.md) | 신청 취소·나가기, PC 등록 해제·재등록, 휴대폰 목록은 서울 019에서 지원. 이메일 OTP 변경은 실발송 연동 전까지 비활성 |
-| [017 설치와 개발자 관리 도구](017-developer-tools.md) | 설치·재설치 로컬 검증, 서울 서버 배포 및 신규 QR 발급·취소 확인. DB 관리 API, 등록 초기화, 관리자 웹과 가상 PC는 계획 단계 |
 | [016 개발자 배포 및 문서](016-developer-release.md) | 단일 Windows EXE, 015 기준 개발 문서와 기존 CloudFront 재배포 검증 |
 | [015 실제 런처와 실계정 모바일 연동](015-real-launcher.md#r5-두-실계정-검증-결과) | 서울 격리 환경에서 두 실계정의 Owner·Member 권한 관리, 명령 5종과 회수 후 재접속 통과. 공개 PC는 휴대폰 첫 등록 대기 |
 
