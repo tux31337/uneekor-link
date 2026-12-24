@@ -3,6 +3,287 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
+export async function virtualPcInBrowser({ base, admin, pending, completed, checkConnection, checkControls, checkDelay, checkMember, check }) {
+    const { chromium } = createRequire(import.meta.url)(resolve(process.env.LINK_ADMIN_BROWSER));
+    const browser = await chromium.launch({ headless: true });
+    try {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        page.setDefaultTimeout(8000);
+        await page.goto(base);
+        const report = page.locator('#virtual-report');
+        const click = name => report.getByRole('button', { name, exact: true }).click();
+        const login = async (key, phase = '등록 전') => {
+            await page.fill('#key', key);
+            await page.click('#login button');
+            await report.getByText(phase, { exact: true }).waitFor();
+        };
+        await login(admin.token);
+        assert.equal(await report.locator('button').count(), 0);
+        await page.click('#logout');
+        await login(admin.virtualPc.token);
+        await click('QR 발급');
+        await click('모의 앱으로 신청');
+        await report.getByText('신청자 확인', { exact: true }).waitFor();
+        await pending();
+        check(await page.innerText('body'));
+        await click('신청 승인');
+        const sent = [];
+        let latest;
+        await page.route('**/virtual-pc', async route => {
+            if (route.request().method() !== 'POST') return route.continue();
+            const response = await route.fetch();
+            assert.equal(response.status(), 200);
+            latest = await response.json();
+            check(latest);
+            sent.push(route.request().postDataJSON().step);
+            if (sent.length === 1) return route.abort();
+            return route.fulfill({ response });
+        });
+        await click('런처 열기');
+        await report.getByText('모의 결과 일치').waitFor();
+        await page.locator('#virtual-message').getByText(/응답을 확인하지 못했습니다/).waitFor();
+        assert.deepEqual(sent, ['open']);
+        assert.equal(await report.getByText('window_visible').count(), 2);
+        check(await page.innerText('body'));
+        if (process.env.LINK_ADMIN_VIRTUAL_SCREENSHOT) await page.screenshot({ path: process.env.LINK_ADMIN_VIRTUAL_SCREENSHOT });
+        await page.setViewportSize({ width: 390, height: 840 });
+        assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth));
+        await click('같은 요청 키로 재전송');
+        await page.locator('#virtual-message:empty').waitFor({ state: 'attached' });
+        assert.deepEqual(sent, ['open', 'retry']);
+        await click('요청 이력');
+        await page.locator('#detail').getByText(/가상 PC의 모의 결과/).waitFor();
+        assert.equal(await page.locator('tbody tr').count(), 2);
+        await page.click('[data-view=virtual]');
+        await report.getByText('모의 결과 일치').waitFor();
+        await completed();
+        await click('PC 연결 끊기');
+        await report.getByText('오프라인', { exact: true }).waitFor();
+        assert.equal(await report.getByRole('button', { name: '창 상태 조회' }).count(), 0);
+        assert.equal(await report.getByRole('button', { name: /잠금|점유/ }).count(), 0);
+        await click('새 요청 키로 열기');
+        await report.getByText(/HTTP 409 · device_offline/).waitFor();
+        await click('같은 요청 키로 재전송');
+        await report.getByText(/기존 명령 ID와 결과 일치/).waitFor();
+        await checkConnection(false);
+        check(await page.innerText('body'));
+        assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth));
+        if (process.env.LINK_ADMIN_VIRTUAL_MOBILE) {
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page.screenshot({ path: process.env.LINK_ADMIN_VIRTUAL_MOBILE, fullPage: true });
+        }
+        await click('요청 이력');
+        await page.locator('tbody tr').filter({ hasText: 'device_offline' }).click();
+        await page.locator('#detail').getByText('생성 전 거절').waitFor();
+        assert.equal(await page.locator('tbody tr').count(), 4);
+        await page.click('[data-view=virtual]');
+        await report.getByText(/기존 명령 ID와 결과 일치/).waitFor();
+        await page.setViewportSize({ width: 1440, height: 920 });
+        if (process.env.LINK_ADMIN_OFFLINE_SCREENSHOT) await page.screenshot({ path: process.env.LINK_ADMIN_OFFLINE_SCREENSHOT });
+        await click('PC 재접속');
+        await report.getByText('온라인', { exact: true }).waitFor();
+        await click('같은 요청 키로 재전송');
+        await page.locator('#virtual-message:empty').waitFor({ state: 'attached' });
+        await report.getByText(/모의 실행 1회/).waitFor();
+        await checkConnection(true);
+        const labels = {
+            open: '런처 열기', minimize: '최소화', maximize: '최대화', launcher_status: '창 상태 조회',
+            device_status: '장비 상태 조회', retry: '같은 요청 키로 재전송', disconnect: 'PC 연결 끊기',
+            offline_open: '새 요청 키로 열기', reconnect: 'PC 재접속',
+            lock: '잠금 설정', unlock: '잠금 해제', occupy: '점유 설정', release: '점유 해제',
+            disconnect_monitor: '장비 해제', reconnect_monitor: '장비 재연결',
+            delay_results: '지연 설정', immediate_results: '지연 해제',
+            member_apply: 'Member 신청', member_approve: 'Member 승인', member_reject: 'Member 신청 거절',
+            member_revoke: 'Member 권한 회수', member_open: 'Member로 런처 열기', member_check: '접근 차단 확인',
+        };
+        async function run(step) {
+            const count = sent.length;
+            await click(labels[step]);
+            await page.locator('#virtual-message:empty').waitFor({ state: 'attached' });
+            assert.deepEqual(sent.slice(count), [step]);
+            return latest;
+        }
+        await checkControls(async step => {
+            if (step === 'disconnect_monitor') await page.setViewportSize({ width: 390, height: 840 });
+            if (step === 'reconnect_monitor') await page.setViewportSize({ width: 1440, height: 920 });
+            await run(step);
+            const { http, conditions, online, monitor } = latest;
+            const failed = http.state === 'failed';
+            await report.getByText(failed ? '모의 실행 실패 · 결과 일치' : '모의 결과 일치', { exact: true }).waitFor();
+            const outcomes = await report.locator('.observation dt:text-is("결과") + dd').allTextContents();
+            assert.deepEqual(outcomes, [http.outcome, http.outcome]);
+            assert.deepEqual(await report.locator('.entry .badge').allTextContents(),
+                [({ connected: '연결됨', disconnected: '연결 해제됨' })[monitor] ?? '미확인',
+                    ...[conditions.locked, conditions.occupied].map(active => active ? '설정됨' : '해제됨'), '즉시']);
+            assert.equal(await report.getByRole('button', { name: /잠금|점유/ }).count(), online ? 2 : 0);
+            assert.deepEqual(await report.getByRole('button', { name: /장비 해제|장비 재연결/ }).allTextContents(),
+                online ? [monitor === 'connected' ? '장비 해제' : '장비 재연결'] : []);
+            if (http.action === 'device.status') {
+                const observedAt = new Date(http.observed_at_ms).toISOString();
+                assert.deepEqual(await report.locator('.observation time').evaluateAll(nodes => nodes.map(n => n.dateTime)),
+                    [observedAt, observedAt]);
+                assert.equal(await report.getByText(/마지막 조회 이후 장비 연결 상태가 바뀌었습니다/).count(),
+                    online && http.outcome !== 'device_' + monitor ? 1 : 0);
+                if (step === 'device_status' && monitor === 'disconnected' && process.env.LINK_ADMIN_MONITOR_MOBILE) {
+                    await page.evaluate(() => window.scrollTo(0, 0));
+                    await page.screenshot({ path: process.env.LINK_ADMIN_MONITOR_MOBILE, fullPage: true });
+                }
+                if (step === 'reconnect_monitor' && process.env.LINK_ADMIN_MONITOR_SCREENSHOT) {
+                    await page.screenshot({ path: process.env.LINK_ADMIN_MONITOR_SCREENSHOT, fullPage: true });
+                }
+            }
+            if (failed) {
+                assert.equal(await report.getByText('관찰 없음', { exact: true }).count(), 2);
+                await report.getByText(/모의 실행 1회 · 서버 저장 확인/).waitFor();
+                if (step === 'unlock') {
+                    // A different failure in the subscription is not a successful comparison.
+                    await page.route('**/virtual-pc', route => route.fulfill({ json: {
+                        ...latest, subscription: { ...latest.subscription, outcome: 'simulator_busy' },
+                    } }), { times: 1 });
+                    await page.click('#check-virtual');
+                    await report.getByText('모의 결과 불일치').waitFor();
+                    await page.click('#check-virtual');
+                    await report.getByText('모의 실행 실패 · 결과 일치').waitFor();
+                }
+                if (step === 'minimize' && conditions.locked && process.env.LINK_ADMIN_LOCK_SCREENSHOT) {
+                    await page.screenshot({ path: process.env.LINK_ADMIN_LOCK_SCREENSHOT, fullPage: true });
+                }
+                if (step === 'open' && conditions.occupied && process.env.LINK_ADMIN_BUSY_MOBILE) {
+                    await page.evaluate(() => window.scrollTo(0, 0));
+                    await page.screenshot({ path: process.env.LINK_ADMIN_BUSY_MOBILE, fullPage: true });
+                }
+            }
+            if (step === 'maximize' && !conditions.locked) await page.setViewportSize({ width: 390, height: 840 });
+            if (step === 'device_status' && !conditions.occupied) {
+                assert.equal(outcomes[0], 'device_connected');
+                await report.getByText('최대화됨', { exact: true }).waitFor();
+                await report.getByText('연결됨', { exact: true }).waitFor();
+                if (process.env.LINK_ADMIN_CONTROLS_MOBILE) {
+                    await page.evaluate(() => window.scrollTo(0, 0));
+                    await page.screenshot({ path: process.env.LINK_ADMIN_CONTROLS_MOBILE, fullPage: true });
+                }
+                await page.setViewportSize({ width: 1440, height: 920 });
+            }
+            if (step === 'launcher_status' && http.outcome === 'window_normal' && !conditions.locked &&
+                process.env.LINK_ADMIN_CONTROLS_SCREENSHOT) await page.screenshot({ path: process.env.LINK_ADMIN_CONTROLS_SCREENSHOT });
+            assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth));
+            check(await page.innerText('body'));
+            return latest;
+        });
+        await checkDelay(async step => {
+            if (step === 'minimize') await page.setViewportSize({ width: 1440, height: 920 });
+            if (step === 'open') await page.setViewportSize({ width: 390, height: 840 });
+            const result = await run(step);
+            await report.getByText(result.conditions.delay_ms ? '10초 지연' : '즉시', { exact: true }).waitFor();
+            if (result.http.state === 'running') {
+                await report.getByText('모의 Agent 결과 보고 대기 중').waitFor();
+                assert.deepEqual(await report.locator('button').allTextContents(), [labels.retry, '요청 이력']);
+                assert.equal(await report.getByText('실행 중', { exact: true }).count(), 2);
+                assert.equal(await report.getByText('대기 중', { exact: true }).count(), 2);
+                assert.equal(await report.getByText(/실행 중 재전송에서 같은 명령 ID/).count(), step === 'retry' ? 1 : 0);
+                assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth));
+                check(await page.innerText('body'));
+                if (step === 'retry' && process.env.LINK_ADMIN_DELAY_SCREENSHOT) {
+                    await page.screenshot({ path: process.env.LINK_ADMIN_DELAY_SCREENSHOT, fullPage: true });
+                }
+            }
+            return result;
+        }, async ({ http }) => {
+            // The regular two-second refresh must complete the comparison without a POST.
+            const failed = http.state === 'failed';
+            await report.getByText(failed ? '모의 실행 실패 · 결과 일치' : '모의 결과 일치', { exact: true }).waitFor();
+            assert.equal(await report.getByText(http.outcome, { exact: true }).count(), 2);
+            assert.equal(await report.getByText(http.id, { exact: true }).count(), 2);
+            await report.getByText(/모의 실행 1회 · 서버 저장 확인/).waitFor();
+            if (failed) assert.equal(await report.getByText('관찰 없음', { exact: true }).count(), 2);
+        });
+        await page.click('#logout');
+        await login(admin.token, 'Owner 등록 완료');
+        assert.equal(await report.getByText('설정됨', { exact: true }).count(), 2);
+        await report.getByText('10초 지연', { exact: true }).waitFor();
+        await report.getByText('연결 해제됨', { exact: true }).waitFor();
+        assert.deepEqual(await report.locator('button').allTextContents(), ['요청 이력']);
+        await page.click('#logout');
+        await login(admin.virtualPc.token, 'Owner 등록 완료');
+        await checkMember(async step => {
+            if (step === 'member_approve') await page.setViewportSize({ width: 1440, height: 920 });
+            if (step === 'member_revoke') await page.setViewportSize({ width: 390, height: 840 });
+            const result = await run(step);
+            const { member } = result;
+            if (!member) return result;
+            const phase = { pending: '승인 대기', approved: '공유 중', rejected: '신청 거절', revoked: '권한 회수' };
+            await report.getByText(phase[member.phase], { exact: true }).waitFor();
+            const shared = ['pending', 'approved'].includes(member.phase);
+            assert.equal(await report.getByRole('button', { name: '내 시험 초기화' }).count(), shared ? 0 : 1);
+            assert.equal(await report.getByRole('button', { name: labels.member_open }).count(),
+                member.phase === 'approved' && result.online ? 1 : 0);
+            if (member.blocked === 'new') await report.getByText(/새 명령 거절 · HTTP 404/).waitFor();
+            if (member.blocked === 'new_and_saved') await report.getByText(/같은 키 재전송 모두 HTTP 404/).waitFor();
+            if (step === 'member_open') {
+                await report.getByText(/Member 요청 · 모의 실행 1회/).waitFor();
+                assert.equal(await report.getByText(result.http.id, { exact: true }).count(), 2);
+                if (process.env.LINK_ADMIN_MEMBER_SCREENSHOT) {
+                    await page.evaluate(() => window.scrollTo(0, 0));
+                    await page.screenshot({ path: process.env.LINK_ADMIN_MEMBER_SCREENSHOT, fullPage: true });
+                }
+                await page.click('#logout');
+                await login(admin.token, '공유 중');
+                assert.deepEqual(await report.locator('button').allTextContents(), ['요청 이력']);
+                await page.click('#logout');
+                await login(admin.virtualPc.token, '공유 중');
+            }
+            if (step === 'member_revoke') {
+                await report.getByText(/구독 · PC와 명령 없음/).waitFor();
+                assert.equal(await report.locator('.observation').count(), 0);
+                assert.equal(await report.getByRole('button', { name: labels.retry }).count(), 0);
+            }
+            if (step === 'minimize') {
+                await report.getByText(/Owner 요청 · 모의 실행 1회/).waitFor();
+                if (process.env.LINK_ADMIN_MEMBER_MOBILE) {
+                    await page.evaluate(() => window.scrollTo(0, 0));
+                    await page.screenshot({ path: process.env.LINK_ADMIN_MEMBER_MOBILE, fullPage: true });
+                }
+            }
+            check(await page.innerText('body'));
+            assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth));
+            return result;
+        });
+        const beforeReset = sent.length;
+        page.once('dialog', dialog => dialog.dismiss());
+        await click('내 시험 초기화');
+        assert.equal(sent.length, beforeReset);
+        page.once('dialog', dialog => dialog.accept());
+        await click('내 시험 초기화');
+        await report.getByText('등록 전', { exact: true }).waitFor();
+        assert.equal(sent.filter(step => step === 'reset').length, 1);
+        await page.click('#logout');
+        assert.equal(await report.textContent(), '');
+        assert.deepEqual(errors, []);
+        console.log('PASS: Chromium 1440/390px, read-only, lost reply, v4 actions, lock, occupancy, monitor changes, offline history, reconnect, reset and logout');
+    } finally { await browser.close(); }
+}
+
+async function checkReadOnlyMember(page) {
+    await page.locator('#detail .member').first().getByText('해제 영향 보기').click();
+    await page.locator('#impact .keep').waitFor();
+    assert.equal(await page.innerText('#preview-title'), 'Member 해제 영향 미리보기');
+    assert.equal(await page.innerText('#preview-access'), '읽기 전용');
+    assert.deepEqual(await page.locator('#preview button:visible').allTextContents(), ['다시 조회', '닫기']);
+    await page.click('#close-preview');
+}
+
+async function openAccountImpact(page, account) {
+    if (account) await page.locator('tr[data-id="' + account + '"]').click();
+    await page.getByRole('button', { name: 'Link 등록 초기화 영향 보기' }).click();
+    await page.locator('#impact .keep').waitFor();
+    assert.equal(await page.innerText('#preview-access'), '읽기 전용');
+    assert.deepEqual(await page.locator('#preview button:visible').allTextContents(), ['다시 조회', '닫기']);
+    assert.ok(await page.locator('#preview').evaluate(el => el.scrollWidth <= el.clientWidth));
+    return page.innerText('#impact');
+}
+
 export async function resetTrialInBrowser({ base, admin, before, check }) {
     const { chromium } = createRequire(import.meta.url)(resolve(process.env.LINK_ADMIN_BROWSER));
     const browser = await chromium.launch({ headless: true });

@@ -11,6 +11,7 @@ mod system;
 struct Reader {
     app: App,
     trial: Option<String>,
+    virtual_pc: bool,
     deployments: bool,
     seoul: bool,
     path: PathBuf,
@@ -26,6 +27,7 @@ pub(super) enum Access {
     Member,
     Account,
     Trial,
+    VirtualPc,
 }
 
 impl Admin {
@@ -53,6 +55,7 @@ impl Admin {
             .account_reset_token
             .map(|key| format!("LinkAdmin {key}"));
         let trial_auth = self.trial_reset_token.map(|key| format!("LinkAdmin {key}"));
+        let virtual_auth = self.virtual_pc_token.map(|key| format!("LinkAdmin {key}"));
         let trial = trial_auth
             .as_ref()
             .map(|_| self.log.alias("Trial", "shared-pc"));
@@ -90,6 +93,9 @@ impl Admin {
         if trial.is_some() {
             data = data.route("/trial/reset-preview", get(trial_preview));
         }
+        if virtual_auth.is_some() {
+            changes = changes.merge(virtual_pc::routes(app.auth.clone()));
+        }
         if seoul {
             data = data
                 .route("/attempts", get(history::search))
@@ -116,6 +122,7 @@ impl Admin {
                 app: app.clone(),
                 seoul,
                 trial,
+                virtual_pc: virtual_auth.is_some(),
                 deployments: managed,
                 path: self.path,
                 primary,
@@ -150,6 +157,7 @@ impl Admin {
                     Some(k) if Some(k) == member_auth.as_deref() => Some(Access::Member),
                     Some(k) if Some(k) == account_auth.as_deref() => Some(Access::Account),
                     Some(k) if Some(k) == trial_auth.as_deref() => Some(Access::Trial),
+                    Some(k) if Some(k) == virtual_auth.as_deref() => Some(Access::VirtualPc),
                     _ => None,
                 };
                 async move {
@@ -176,7 +184,8 @@ impl Admin {
                 .replace(
                     "이 환경에 발급된 관리자 키를 입력하세요.",
                     "허용된 네트워크에서 개인 조회 키로 접속하세요. 키 발급과 회수는 서버 관리자에게 요청하세요.",
-                );
+                )
+                .replace("<script src=\"/virtual-pc.js\" defer></script>", "");
             let (data, html) = if managed {
                 (
                     data.route("/deployments.js", get(deployments::script)),
@@ -210,7 +219,16 @@ impl Admin {
             (data, html)
         } else {
             (
-                data.route("/deployments.js", get(deployments::script)),
+                data.route("/deployments.js", get(deployments::script))
+                    .route(
+                        "/virtual-pc.js",
+                        get(|| async {
+                            (
+                                [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                                include_str!("virtual-pc.js"),
+                            )
+                        }),
+                    ),
                 index.to_owned(),
             )
         };
@@ -422,6 +440,7 @@ async fn devices(
     State(r): State<Reader>,
     axum::Extension(access): axum::Extension<Access>,
 ) -> ApiResult<Json<Value>> {
+    let virtual_pc = r.virtual_pc;
     let managed = r.deployments;
     let live = r
         .app
@@ -461,6 +480,9 @@ async fn devices(
             }));
         }
         let mut data = json!({"devices":result, "can_reset":access == Access::Pc, "can_reset_member":access == Access::Member});
+        if virtual_pc {
+            data["can_run_virtual_pc"] = json!(access == Access::VirtualPc);
+        }
         if managed { data["deployments"]=json!(true); }
         Ok(data)
     }).await

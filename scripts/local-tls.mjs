@@ -46,6 +46,7 @@ export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0
         ...(admin?.memberReset ? { LINK_ADMIN_MEMBER_RESET_TOKEN_FILE: admin.memberReset.file } : {}),
         ...(admin?.accountReset ? { LINK_ADMIN_ACCOUNT_RESET_TOKEN_FILE: admin.accountReset.file } : {}),
         ...(admin?.trialReset ? { LINK_ADMIN_TRIAL_RESET_TOKEN_FILE: admin.trialReset.file } : {}),
+        ...(admin?.virtualPc ? { LINK_ADMIN_VIRTUAL_PC_TOKEN_FILE: admin.virtualPc.file } : {}),
         ...(mockKey ? { LINK_CONTROLLER_MOCK_KEY_FILE: mockKey } : {}),
         ...(ca ? { LINK_ACCOUNT_CA: ca } : {}), LINK_API_KEY_FILE: keyFile, LINK_SERVER_DB: database,
     }, binary);

@@ -7,6 +7,7 @@ const webLogin = !!$('#otp');
 const adminPath = path => '.' + path;
 const denied = passwordLogin ? '로그인이 만료되었거나 권한이 회수됐습니다.' : '접근 거부 · 관리자 키를 확인하세요.';
 let sessionExpiry;
+let virtualEnabled = false, canRunVirtual = false;
 let pages = [], pageEnd, more = false, searchTimer, retainedSince;
 const states = {
     succeeded: '성공', rejected: '거절', failed: '실패', expired: '만료', unknown: '미확인',
@@ -133,6 +134,9 @@ function logout(message = '') {
     $('#error').textContent = message;
     $('main').hidden = $('#pause').hidden = $('#logout').hidden = true;
     $('#pause').textContent = '갱신 정지';
+    if (!seoul) {
+        clearVirtual();
+    }
     if (typeof clearDeployments === 'function') clearDeployments();
     for (const selector of ['tbody', '#detail', '#since', '#count', '#report']) $(selector).replaceChildren();
     status(message || '로그인 대기', message && 'warn');
@@ -147,7 +151,10 @@ function mayChange() {
 function setAccess(pcs, users) {
     if (typeof showDeployments === 'function') $('[data-view=deployments]').hidden = !pcs.deployments;
     if (seoul) return;
-    $('.env').textContent = pcs.deployments ? 'DEV · QA' : '로컬 시험';
+    virtualEnabled = typeof pcs.can_run_virtual_pc === 'boolean';
+    canRunVirtual = pcs.can_run_virtual_pc === true;
+    $('[data-view=virtual]').hidden = !virtualEnabled;
+    $('.env').textContent = pcs.deployments ? 'DEV · QA' : virtualEnabled ? '모의 시험' : '로컬 시험';
     canReset = pcs.can_reset === true;
     canResetPhone = users.can_reset_phone === true;
     canResetMember = pcs.can_reset_member === true;
@@ -155,8 +162,8 @@ function setAccess(pcs, users) {
     trialAlias = users.trial;
     canResetTrial = !!trialAlias && users.can_reset_trial === true;
     $('#trial-preview').hidden = !trialAlias || view !== 'resets';
-    $('#access').classList.toggle('write', canReset || canResetPhone || canResetMember || canResetAccount || canResetTrial);
-    $('#access').textContent = canReset ? 'PC 등록 변경 가능' : canResetPhone ? '휴대폰 해제 가능' :
+    $('#access').classList.toggle('write', canReset || canResetPhone || canResetMember || canResetAccount || canResetTrial || canRunVirtual);
+    $('#access').textContent = canRunVirtual ? '가상 PC 제어' : canReset ? 'PC 등록 변경 가능' : canResetPhone ? '휴대폰 해제 가능' :
         canResetMember ? 'Member 해제 가능' : canResetAccount ? '시험 계정 초기화 가능' :
         canResetTrial ? '전체 시험 초기화 가능' : '읽기 전용';
 }
@@ -199,6 +206,11 @@ async function refresh() {
         if (view === 'deployments') {
             const data = await request('/deployments');
             if (generation === current) showDeployments(data);
+            return;
+        }
+        if (view === 'virtual') {
+            const data = await request('/virtual-pc');
+            if (generation === current) showVirtual(data);
             return;
         }
         if (view === 'system') {
@@ -249,6 +261,7 @@ async function refresh() {
         cursor = data.cursor;
         if (!$('#login').hidden) {
             enter();
+            if (virtualEnabled) return openView('virtual');
             if (!seoul && pcs.deployments) return openView('deployments');
         }
         $('#since').textContent = (data.pruned ? '보관 시작  ' : '수집 시작  ') + kst(data.since).slice(0, 19) + ' KST';
@@ -270,6 +283,12 @@ async function refresh() {
             return refresh();
         }
         if (!$('#login').hidden) return logout('수집 중단 · 관리자 서버를 확인하세요.');
+        if (view === 'virtual') {
+            clearVirtual();
+            notice('가상 PC 상태를 확인할 수 없습니다. 다시 조회하세요.');
+            status('조회 중단', 'warn');
+            return;
+        }
         if (view === 'system') {
             $('#report').replaceChildren(el('p', 'hint', '서버 상태를 확인할 수 없습니다. 다시 조회하세요.'));
             status(paused ? '갱신 정지' : '수집 중단 · 재연결 중', 'warn');
@@ -290,8 +309,9 @@ function role(pc, account) {
 function pcName(id) { return devices.find(pc => pc.device_id === id)?.name; }
 function openView(name, id, filter = '', around) {
     resetPages();
-    const wasReport = view === 'system' || view === 'deployments';
+    const wasReport = view === 'system' || view === 'virtual' || view === 'deployments';
     if (view === 'deployments') clearDeployments();
+    if (view === 'virtual') clearVirtual();
     view = name;
     selected = id;
     $('#filters').reset();
@@ -311,7 +331,7 @@ function openView(name, id, filter = '', around) {
     }
     render();
     if (view === 'system') return checkSystem();
-    if (view === 'deployments' || wasReport || seoul) refresh();
+    if (view === 'virtual' || view === 'deployments' || wasReport || seoul) refresh();
     $('tr[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
 }
 function historyButton(id) { return button('요청 이력', () => openView('requests', undefined, id)); }
@@ -344,9 +364,10 @@ function cells(row) {
 function render() {
     for (const tab of document.querySelectorAll('nav button')) tab.setAttribute('aria-current', tab.dataset.view === view);
     if (typeof showDeployments === 'function') $('#deployments').hidden = view !== 'deployments';
-    $('.workspace').hidden = view === 'system' || view === 'deployments';
+    $('.workspace').hidden = view === 'system' || view === 'virtual' || view === 'deployments';
     $('#system').hidden = view !== 'system';
-    if (view === 'system' || view === 'deployments') return;
+    if (!seoul) $('#virtual').hidden = view !== 'virtual';
+    if (view === 'system' || view === 'virtual' || view === 'deployments') return;
     const source = { requests: [...requests, ...previous], devices, accounts, resets }[view];
     const query = $('#search').value.trim().toLowerCase();
     const range = Number($('#range').value);
@@ -987,7 +1008,8 @@ function requestDetail(row, events) {
         el('div', 'pair', el('h2', '', row.action ?? '동작 미확인'), badge(row.state)),
         el('p', '', kinds[row.kind], ' · ', time(row.at_ms, true), ' KST'),
         el('div', 'hint', el('strong', '', row.code || '결과 미확인'), el('p', '', next),
-            el('small', '', '휴대폰 수신·표시 및 런처 웹 전환은 미확인')),
+            el('small', '', virtualEnabled ? '가상 PC의 모의 결과입니다. 실제 창은 열리지 않습니다.' :
+                '휴대폰 수신·표시 및 런처 웹 전환은 미확인')),
         info({ '요청 ID': row.attempt_id, '명령 ID': row.command_id ?? (row.kind === 'rejected' ? '생성 전 거절' : '미확인'),
             'HTTP / 앱': (row.http ?? '—') + ' / ' + (row.version ? 'v' + row.version : '—'),
             PC: pcLink(row.device_id), '계정': accountLink(row.account),
@@ -1031,7 +1053,7 @@ function requestDetail(row, events) {
 // Both export paths use the same allowlist. Do not serialize the selected row or DOM.
 function sharing(row, events) {
     const local = seoul ? null : JSON.stringify({
-        environment: 'local-trial', at: new Date(row.at_ms).toISOString(),
+        environment: virtualEnabled ? 'virtual-pc' : 'local-trial', at: new Date(row.at_ms).toISOString(),
         command: row.command_id ? 'C-' + short(row.command_id) : null, action: row.action,
         state: row.state, code: row.code, mobile_display: 'unconfirmed', launcher_web: 'unconfirmed',
         stages: events.map(({ at_ms, stage, http, state, code }) =>
@@ -1064,6 +1086,7 @@ function sharing(row, events) {
 for (const [value, text] of Object.entries(states)) $('#state').add(new Option(text, value));
 for (const tab of document.querySelectorAll('nav button')) tab.onclick = () => openView(tab.dataset.view);
 $('#bucket').onchange = $('#check-system').onclick = checkSystem;
+$('#check-virtual').onclick = refresh;
 $('#release-refresh').onclick = refresh;
 $('#release-cancel').onclick = () => $('#release-dialog').close();
 $('#filters').onsubmit = event => event.preventDefault();
@@ -1097,6 +1120,7 @@ $('#pause').onclick = () => {
     clearTimeout(timer);
     $('#pause').textContent = paused ? '갱신 재개' : '갱신 정지';
     if (paused) {
+        if (view === 'virtual') refresh();
         status('갱신 정지', 'warn');
     }
     else refresh();
@@ -1169,7 +1193,7 @@ if (!webLogin) $('#login').onsubmit = async event => {
     refresh();
 };
 if (seoul) {
-    for (const node of document.querySelectorAll('[data-view=resets], #trial-preview, #preview')) node.remove();
+    for (const node of document.querySelectorAll('[data-view=resets], [data-view=virtual], #trial-preview, #virtual, #preview')) node.remove();
     if (typeof showDeployments !== 'function') {
         for (const node of document.querySelectorAll('[data-view=deployments], #deployments, #release-dialog')) node.remove();
     }

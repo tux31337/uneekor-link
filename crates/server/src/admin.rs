@@ -13,6 +13,7 @@ mod reset;
 mod retention;
 mod seoul;
 mod sessions;
+mod virtual_pc;
 pub use reset::{
     AccountConfirmation, Confirmation, MemberConfirmation, PhoneConfirmation, TrialConfirmation,
 };
@@ -421,6 +422,7 @@ pub struct Admin {
     member_reset_token: Option<String>,
     account_reset_token: Option<String>,
     trial_reset_token: Option<String>,
+    virtual_pc_token: Option<String>,
     operators: deployments::Operators,
     pub log: Log,
 }
@@ -493,6 +495,7 @@ impl Admin {
                 member_reset_token: None,
                 account_reset_token: None,
                 trial_reset_token: None,
+                virtual_pc_token: None,
                 operators: Default::default(),
             }));
         }
@@ -528,13 +531,17 @@ impl Admin {
         let trial_reset_token = env::var_os("LINK_ADMIN_TRIAL_RESET_TOKEN_FILE")
             .map(read_key)
             .transpose()?;
+        let virtual_pc_token = env::var_os("LINK_ADMIN_VIRTUAL_PC_TOKEN_FILE")
+            .map(read_key)
+            .transpose()?;
         if phone_reset_token.is_some()
             || account_reset_token.is_some()
             || trial_reset_token.is_some()
+            || virtual_pc_token.is_some()
         {
             ensure!(
                 auth.controller_key().is_some(),
-                "phone, account, trial tests require the local controller mail mock"
+                "phone, account, trial and virtual PC tests require the local controller mail mock"
             );
         }
         let mut keys = std::collections::HashSet::from([token.to_ascii_lowercase()]);
@@ -544,6 +551,7 @@ impl Admin {
             &member_reset_token,
             &account_reset_token,
             &trial_reset_token,
+            &virtual_pc_token,
         ]
         .into_iter()
         .flatten()
@@ -553,10 +561,14 @@ impl Admin {
                 "expected separate admin keys"
             );
         }
+        ensure!(
+            virtual_pc_token.is_none() || keys.len() == 2,
+            "virtual PC requires a separate trial without admin resets"
+        );
         let operators = if managed {
             ensure!(
                 keys.len() == 1,
-                "deployment service cannot enable trial resets"
+                "deployment service cannot enable trial resets or virtual PCs"
             );
             let users = deployments::operators()?;
             for value in users.keys() {
@@ -597,6 +609,7 @@ impl Admin {
             member_reset_token,
             account_reset_token,
             trial_reset_token,
+            virtual_pc_token,
             operators,
             log,
         }))

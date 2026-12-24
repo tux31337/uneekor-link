@@ -234,6 +234,31 @@ code, time { font: 12px/1.6 Consolas, monospace }
 #system { padding-bottom: 18px; font-variant-numeric: tabular-nums }
 #system-title { font-size: 22px }
 #report { display: grid; grid-template-columns: minmax(0, 2fr) minmax(352px, 1fr); gap: 16px; margin-top: 14px }
+#virtual { padding-bottom: 20px; max-width: 1280px; margin: auto }
+#virtual-report, .observations { display: grid; grid-template-columns: minmax(310px, 1fr) minmax(0, 2fr); gap: 16px; margin-top: 16px }
+#virtual .actions { flex-wrap: wrap; margin-top: 16px }
+#virtual .command-help { margin-top: 8px }
+#virtual-message { color: #924601; margin-top: 12px }
+#virtual .observations { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+#virtual .observation { border-top: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere }
+#virtual .panel dl { grid-template-columns: 68px 1fr }
+#virtual .panel h3 { margin-top: 14px }
+#virtual .panel p { word-break: keep-all }
+#virtual .condition { flex-wrap: wrap }
+#virtual .condition .badge { margin-left: auto }
+#virtual .hint.rejected { background: #fff5e5 }
+#virtual .hint.online { background: #e9f8f5 }
+@media (max-width: 980px) {
+  #virtual-report { grid-template-columns: minmax(0, 1fr); gap: 10px }
+}
+@media (max-width: 600px) {
+  #virtual .commands { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px }
+  #virtual .commands button { grid-column: span 2; padding-inline: 4px }
+  #virtual .commands button:nth-last-child(-n+2) { grid-column: span 3 }
+  #virtual .observations { grid-template-columns: minmax(0, 1fr); gap: 6px }
+  nav:has([data-view=virtual]:not([hidden])) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 8px }
+  nav:has([data-view=virtual]:not([hidden])) button { padding: 10px 2px 8px }
+}
 .panels { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
 .panel { border: 1px solid var(--line); border-radius: 12px; background: white; padding: 20px 24px; min-width: 0 }
 .panel h2 { font-size: 17px }

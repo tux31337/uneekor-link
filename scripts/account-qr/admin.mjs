@@ -17,6 +17,7 @@ export function diagnostics(admin, origin) {
     if (admin.memberReset) secrets.push(admin.memberReset.token);
     if (admin.accountReset) secrets.push(admin.accountReset.token);
     if (admin.trialReset) secrets.push(admin.trialReset.token);
+    if (admin.virtualPc) secrets.push(admin.virtualPc.token);
     const previewPath = device => '/devices/' + device + '/reset-preview';
     const memberPath = (device, id) => '/devices/' + device + '/members/' + id + '/reset';
     const phonePath = phone => '/phones/' + phone + '/reset-preview';
@@ -141,9 +142,11 @@ export function diagnostics(admin, origin) {
         await missingPhone(phone === 'P-0000000000' ? 'P-FFFFFFFFFF' : 'P-0000000000');
         assert.equal((await fetch(base + previewPath('PC-alias'), { headers })).status, 400);
         await missing(randomUUID());
-        for (const path of ['/attempts', '/devices', '/accounts', '/admin.js', '/system', '/system.js', '/resets', route, phoneRoute, memberRoute, accountRoute]) {
+        for (const path of ['/attempts', '/devices', '/accounts', '/admin.js', '/system', '/system.js', '/virtual-pc', '/virtual-pc.js', '/resets', route, phoneRoute, memberRoute, accountRoute]) {
             assert.equal((await fetch(origin + path)).status, 404);
         }
+        assert.equal((await fetch(base + '/virtual-pc', { headers })).status, 404);
+        assert.equal((await read('/devices')).can_run_virtual_pc, undefined);
         assert.equal((await read('/devices')).can_reset, false);
         assert.equal((await read('/devices')).can_reset_member, false);
         assert.deepEqual(await read('/resets'), { resets: [] });
@@ -457,6 +460,7 @@ export function diagnostics(admin, origin) {
             if (admin.memberReset) console.log('시험 Member 해제 키 파일 ' + admin.memberReset.file);
             if (admin.accountReset) console.log('시험 계정 초기화 키 파일 ' + admin.accountReset.file);
             if (admin.trialReset) console.log('전체 시험 초기화 키 파일 ' + admin.trialReset.file);
+            if (admin.virtualPc) console.log('가상 PC 시험 키 파일 ' + admin.virtualPc.file);
             await input.question('화면 확인을 마치면 Enter를 누르세요. ');
         } finally {
             clearInterval(heartbeat);

@@ -6,6 +6,7 @@
 <title>Link · 요청 진단</title>
 <link rel="stylesheet" href="/admin.css">
 <script src="/system.js" defer></script>
+<script src="/virtual-pc.js" defer></script>
 <script src="/deployments.js" defer></script>
 <script src="/admin.js" defer></script>
 </head>
@@ -32,8 +33,18 @@
     <button data-view="resets" hidden>초기화 이력</button>
     <button data-view="system">서버 상태</button>
     <button data-view="deployments" hidden>Agent 배포</button>
+    <button data-view="virtual" hidden>가상 PC</button>
     <span id="since"></span>
   </nav>
+  <section id="virtual" hidden aria-labelledby="virtual-title">
+    <div class="pair">
+      <h1 id="virtual-title">가상 PC 시험</h1>
+      <button id="check-virtual">다시 조회</button>
+    </div>
+    <p>모의 앱과 v4 Agent로 등록과 명령 전달을 확인합니다. 창과 장비 상태는 모두 모의 결과입니다.</p>
+    <div id="virtual-report"></div>
+    <p id="virtual-message" role="status"></p>
+  </section>
   <section id="system" hidden aria-labelledby="system-title">
     <div class="pair">
       <h1 id="system-title">서버 상태</h1>

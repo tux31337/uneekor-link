@@ -17,10 +17,11 @@ const wpfFirstPc = process.argv.includes('--wpf-first-pc');
 const sharedKit = process.argv.includes('--shared-kit');
 const sharedWpf = sharedKit || process.argv.includes('--shared-wpf');
 const controllers = process.argv[2] === '--controllers';
+const virtualPc = process.argv[2] === '--virtual-pc';
 const deployments = process.argv[2] === '--deployments';
 const noResultDelay = deployments && process.argv[6] === '--no-result-delay';
 const seoul = process.argv[2] === '--seoul-admin';
-const sharedPc = seoul || deployments || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
+const sharedPc = seoul || deployments || virtualPc || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
 const firstPc = wpfFirstPc || process.argv.includes('--first-pc');
 const waitRestart = remote && process.argv.includes('--wait-restart');
 const app = { access_token: randomUUID(), client_id: randomUUID() };
@@ -30,9 +31,12 @@ const accounts = new Map([app, launcher, other].map(session => [session.access_t
 const rejected = new Map();
 const apiKey = randomUUID();
 const keyFile = join(scratch, 'key.txt');
-const admin = (process.argv[2] === '--shared-pc' || controllers || deployments) && ['--admin', '--admin-preview'].includes(process.argv[3])
+const admin = (process.argv[2] === '--shared-pc' || controllers || virtualPc || deployments) && ['--admin', '--admin-preview'].includes(process.argv[3])
     ? { port: '0', file: join(scratch, 'admin.key'), token: randomBytes(32).toString('hex'),
         preview: process.argv[3] === '--admin-preview' } : undefined;
+if (admin && virtualPc) {
+    admin.virtualPc = { file: join(scratch, 'admin-virtual-pc.key'), token: randomBytes(32).toString('hex') };
+}
 if (admin && process.argv[2] === '--shared-pc' && process.argv[4] === '--allow-reset') {
     admin.reset = { file: join(scratch, 'admin-reset.key'), token: randomBytes(32).toString('hex') };
 }
@@ -48,9 +52,9 @@ if (admin && controllers && process.argv[4] === '--allow-account-reset') {
 if (admin && controllers && process.argv[4] === '--allow-trial-reset') {
     admin.trialReset = { file: join(scratch, 'admin-trial-reset.key'), token: randomBytes(32).toString('hex') };
 }
-const mockKey = controllers ? join(scratch, 'controller.key') : undefined;
-const mail = mockKey ? (await import('./account-qr/controllers.mjs')).mockMail(accounts) : undefined;
-let updateTrial;
+const mockKey = controllers || virtualPc ? join(scratch, 'controller.key') : undefined;
+const mail = mockKey ? (await import('./account-qr/controllers.mjs')).mockMail(accounts, virtualPc) : undefined;
+let virtualTrial, updateTrial;
 const held = [];
 let holdOther = false;
 let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, launcherId, client;
@@ -74,13 +78,16 @@ async function startServer(binary, windowControlsOnly = false, diagnostics = adm
 async function localTLS(agentRoute = '') {
     await createCertificates();
     await writeFile(keyFile, apiKey);
-    for (const key of [admin, admin?.reset, admin?.phoneReset, admin?.memberReset, admin?.accountReset, admin?.trialReset]) {
+    for (const key of [admin, admin?.reset, admin?.phoneReset, admin?.memberReset, admin?.accountReset, admin?.trialReset, admin?.virtualPc]) {
         if (key) await writeFile(key.file, key.token, { mode: 0o600 });
     }
     if (mockKey) await writeFile(mockKey, randomBytes(32));
     authServer = https.createServer({
         cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')),
     }, (req, res) => {
+        if (virtualTrial && req.url === '/trial/virtual-pc' && req.headers['api-key'] === apiKey) {
+            return virtualTrial.handle(req, res);
+        }
         if (mail && req.url === '/accounts/link/mail' && req.method === 'POST' && req.headers['api-key'] === apiKey) {
             return mail.receive(req, res);
         }
@@ -599,6 +606,18 @@ try {
                     await startServer();
                 } });
         } finally { relay?.close(); }
+    } else if (virtualPc) {
+        assert.ok(admin && process.argv.length === 4, 'Expected --virtual-pc --admin or --virtual-pc --admin-preview');
+        await localTLS();
+        const { createVirtualTrial } = await import('./account-qr/virtual-pc.mjs');
+        const { diagnostics } = await import('./account-qr/admin.mjs');
+        const tools = diagnostics(admin, origin);
+        virtualTrial = await createVirtualTrial({ origin, app, other, mail });
+        if (admin.preview) await tools.preview();
+        else {
+            const { checkVirtualPc } = await import('./account-qr/admin-virtual-pc.mjs');
+            await checkVirtualPc({ origin, admin, app, other, launcher, tools, trial: virtualTrial });
+        }
     } else if (process.argv[2] === '--shared-agent' && process.argv[3] === '--update') {
         const focus = process.argv[4];
         assert.equal(process.argv.length, 4 + Number(['--activity', '--commands'].includes(focus)), 'Agent update tests are local only');
@@ -691,6 +710,7 @@ try {
         await smoke();
     }
 } finally {
+    virtualTrial?.close();
     unsubscribe?.();
     otherUnsubscribe?.();
     if (launcherId) await client.revokeDevice(launcherId).catch(() => console.error('Revoke test launcher', launcherId));

@@ -22,7 +22,7 @@ export function mockMail(accounts, verified = false) {
         const mail = JSON.parse(Buffer.concat(chunks));
         assert.equal(req.headers['access-token'], undefined);
         assert.ok(mail.account_uid === 'one' || (mail.account_uid === 'two' &&
-            (process.argv.includes('--allow-trial-reset'))));
+            (process.argv.includes('--allow-trial-reset') || process.argv[2] === '--virtual-pc')));
         if (mail.type === 'otp') {
             if (fail) return res.writeHead(503).end();
             const expected = createHash('sha256').update(recipient(mail.account_uid)).digest();
@@ -40,9 +40,14 @@ export function mockMail(accounts, verified = false) {
         res.writeHead(204).end();
     }
 
-    async function check({ origin, owner, member, a, b, device_id, credential, issue, restart, access, diagnostics }) {
+    function newOwnerSession() {
         const session = { access_token: randomUUID(), client_id: randomUUID() };
         accounts.set(session.access_token, session.client_id);
+        return session;
+    }
+
+    async function check({ origin, owner, member, a, b, device_id, credential, issue, restart, access, diagnostics }) {
+        const session = newOwnerSession();
         const phone = createLinkClient(origin, () => session);
         const old = await owner.controllers(a);
         assert.equal(old.controllers.length, 1);
@@ -314,5 +319,21 @@ export function mockMail(accounts, verified = false) {
             });
         }
     }
-    return { check, receive, recipient };
+    async function replacePhone(client, current, phone = client) {
+        const { current_id } = await client.controllers(current);
+        assert.ok(current_id);
+        const { challenge_id, controller_token } = await phone.requestControllerChallenge({
+            purpose: 'replace', target_id: current_id, name: 'Virtual phone',
+        });
+        const code = codes.get(challenge_id);
+        codes.delete(challenge_id);
+        try {
+            await phone.confirmControllerChallenge(challenge_id, code, controller_token);
+        } catch (error) {
+            // A lost confirmation can leave the original credential revoked.
+            if (!(await phone.controllerChallenge(challenge_id)).confirmed) throw error;
+        }
+        return controller_token;
+    }
+    return { check, receive, recipient, replacePhone, newOwnerSession };
 }

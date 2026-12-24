@@ -72,7 +72,7 @@ pub(super) fn routes(app: App, actor: String, access: Access) -> Router {
         Access::Trial => Router::new()
             .route("/trial/reset/prepare", post(trial::prepare))
             .route("/trial/reset", post(trial::execute)),
-        Access::Read => return Router::new(),
+        Access::Read | Access::VirtualPc => return Router::new(),
     };
     routes
         .route_layer(from_fn(move |req: Request, next: Next| async move {
