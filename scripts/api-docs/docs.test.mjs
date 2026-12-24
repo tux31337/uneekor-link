@@ -47,7 +47,7 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
     }
     const rust = await read('crates/server/src/main.rs') + await read('crates/server/src/shared_pc.rs')
         + await read('crates/server/src/controllers.rs');
-    const routes = [...rust.matchAll(/\.route\(\s*"([^"]+)",\s*(?:limits.route\(Group::\w+,\s*)?(get|post|delete)\(/g)]
+    const routes = [...rust.matchAll(/\.route\(\s*"([^"]+)",\s*(?:limits.route\(Group::\w+,\s*)?(get|post|put|delete)\(/g)]
         .filter(([, path, method]) => publicPaths.some(p => p.endsWith('*') ? path.startsWith(p.slice(0, -1)) : p === path)
             || (method === 'post' && unlink.test(path.replace('/v1/devices/{id}', devicePath)))
             || exposed(method, path.replace('{id}', uuid)))
@@ -59,7 +59,7 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
         return 'get ' + path.slice(prefix.length);
     });
     assert.equal(sockets.length, 2);
-    assert.equal(requests.length, 18);
+    assert.equal(requests.length, 22);
     assert.deepEqual([...requests.map(r => r.method + ' ' + r.path), ...sockets].sort(), routes.sort());
     assert.equal(new Set(requests.map(r => r.op.operationId)).size, requests.length);
     for (const path of ['/v1/commands', '/v1/access/{id}', '/v1/devices/{id}/unlink/preview', '/v1/devices/{id}/unlink']) {
@@ -206,7 +206,7 @@ test('mobile HTTP examples cover every app route with the right headers, IDs and
         assert.ok(route, line);
         const { op } = route;
         const required = ['Host: ' + base.host, 'Authorization: Bearer <access_token>', 'Client-Id: <client_id>'];
-        if (op.operationId === 'devices') required.push('Link-Protocol: 6');
+        if (['devices', 'commandHistory'].includes(op.operationId)) required.push('Link-Protocol: 6');
         if ((op.security ?? api.security).every(s => s.ControllerToken)) required.push('Link-Controller-Token: <controller_token>');
         if (op.requestBody) required.push('Content-Type: application/json');
         assert.deepEqual(headers.sort(), required.sort(), line);

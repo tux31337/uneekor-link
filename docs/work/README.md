@@ -8,6 +8,9 @@
 
 | 범위 | 확인할 문서 | 로컬 검증 경로 |
 | --- | --- | --- |
+| ② Power-U 리포트 중계 | [서버·SDK·RN 모의 검증](report-relay.md) · [필드 대조](report-mapping.md) | [모의 계정과 리포트 API](../../scripts/smoke-report.mjs)로 데이터 전송을 확인한다. 실측·외부 계약 확인 전이다. |
+| ⑦ 선택 PC | [계정별 선택 저장·복원과 모바일 연동](selected-device.md) | `--selection`으로 두 단말의 동기화와 권한 상실 시 초기화를 확인한다. |
+| 내 명령 이력 | [계정별 이력 조회](command-history.md) | [모의 실행기 시험](../../scripts/smoke.mjs)으로 페이지 이동과 재시작 후 커서 복원을 확인한다. |
 | 023 관리자 웹 | [서울 로그인·허용망](023-admin-web.md) · [진단과 R5](023-seoul-admin.md) · [개발자 등록 관리](023-developer-reset.md) | `--seoul-admin`은 서울 웹 모의 검사다. `--virtual-pc`와 `--allow-…`는 [격리 DB 시험](023-link-admin.md#로컬-시험-실행)이다. |
 | 023 Agent 배포·복구 | [서울 DEV 설치와 복구](023-agent-release.md#재개-순서) · [교체와 롤백](023-auto-update.md) | `--deployments`와 `--shared-agent --update`로 [교체 예약, 단절과 결과 확인](023-agent-deployments.md#격리-시험)을 검증한다. |
 

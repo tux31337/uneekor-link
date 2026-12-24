@@ -2,6 +2,12 @@
 
 휴대폰에서 등록한 Windows PC의 런처를 제어하고 장비와 게임 상태를 확인한다. 앱과 Agent는 Rust 서버의 `shared-pc` 모드에 연결한다. PC 안에서는 C# Agent와 WPF가 사용자별 Named Pipe로, WPF와 런처 웹은 WebView2로 통신한다.
 
+**[② Power-U 리포트 중계](docs/work/report-relay.md)** · 계정 모드 전용이며 기본 비활성이다. 데이터만 일괄 접수한다. Rust 빌드 후 Node 24와 OpenSSL로 `node scripts/smoke-report.mjs`를 실행하면 임시 DB와 루프백 HTTPS 모의 계정·리포트 API로 검증한다. OpenSSL이 PATH에 없으면 `OPENSSL`에 실행 파일 경로를 지정한다. [모바일 사용 계약](docs/integration/mobile.md#power-u-리포트-중계)과 [필드 대조](docs/work/report-mapping.md)를 참고한다.
+
+**[⑦ 선택 PC](docs/integration/mobile.md#계정별-선택-pc)** · 로컬 서버와 SDK에서 지원한다. 로그인 후 `devices()`와 구독의 `selected_device_id`를 사용한다. `selectDevice(deviceId)`로 저장하고 `selectedDevice()`로 조회하며 `clearSelectedDevice()`로 초기화한다. 오프라인이어도 선택은 유지되고 명령은 계속 대상 ID를 직접 받는다.
+
+**[내 명령 이력](docs/integration/mobile.md)** · SDK에서 `devices()`로 버전을 확인한 뒤 `commandHistory()`로 첫 페이지를 읽는다. `next_cursor`가 있으면 `commandHistory({ cursor: next_cursor })`로 이전 기록을 이어서 조회한다. 기본 20건, 최대 100건이며 실시간 구독은 기존 최근 20건을 유지한다.
+
 [인계와 다음 작업](docs/handoff.md#다음-단계) · [제품 기준](docs/remote-control.md) · [작업별 기록](docs/work/README.md) · [개발 규약](AGENTS.md)
 
 | 하려는 일 | 시작할 곳 |

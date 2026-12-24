@@ -38,11 +38,26 @@ try {
     await assert.rejects(createLinkClient(server.url, () => agentToken).devices(), denied(401));
     await assert.rejects(client.openLauncher(device.id, randomUUID()), denied(409, 'device_offline'));
     assert.equal((await client.devices()).recent_commands.length, 0);
+    assert.deepEqual(await client.commandHistory(), { commands: [], next_cursor: null });
+    await assert.rejects(client.commandHistory({ limit: 101 }), denied(400, 'invalid_page'));
+    await assert.rejects(client.commandHistory({ cursor: randomUUID() }), denied(400, 'invalid_page'));
+    await assert.rejects(createLinkClient(server.url, () => agentToken).commandHistory(), denied(401));
 
     let snapshot;
     const connections = [];
     unsubscribe = client.subscribe((next) => { snapshot = next; }, (state) => connections.push(state));
     await waitFor(() => snapshot, 'initial app snapshot');
+    const otherPhone = createLinkClient(server.url, () => appToken);
+    const empty = { selected_device_id: null };
+    const selected = { selected_device_id: device.id };
+    assert.equal(snapshot.selected_device_id, null);
+    assert.deepEqual(await otherPhone.selectedDevice(), empty);
+    await assert.rejects(createLinkClient(server.url, () => agentToken).selectDevice(device.id), denied(401));
+    assert.deepEqual(await otherPhone.selectDevice(device.id), selected);
+    await waitFor(() => snapshot.selected_device_id === device.id, 'selection from another phone');
+    await assert.rejects(otherPhone.selectDevice(randomUUID()), denied(404));
+    assert.deepEqual(await client.selectedDevice(), selected);
+    assert.equal((await client.devices()).selected_device_id, device.id);
     const deviceEnv = {
         LINK_PORT: port, LINK_AGENT_TOKEN: agentToken, LINK_AGENT_DB: join(scratch, 'agent.sqlite3'),
     };
@@ -80,6 +95,12 @@ try {
     assert.ok(observed.observed_at_ms > 0);
     assert.deepEqual(await client.command(first.id), observed);
     await assert.rejects(client.openLauncher('another-pc', key), denied(409, 'request_key_conflict'));
+    const second = await client.openLauncher(device.id, randomUUID());
+    const latest = await waitFor(() => snapshot.recent_commands.find(
+        cmd => cmd.id === second.id && cmd.state === 'succeeded',
+    ), 'second command in history');
+    const page = await client.commandHistory({ limit: 1 });
+    assert.deepEqual(page, { commands: [latest], next_cursor: latest.id });
     await stop(agent.child);
     await waitFor(() => !snapshot.devices[0].online, 'offline event');
     assert.deepEqual(await client.openLauncher(device.id, key), observed);
@@ -88,8 +109,17 @@ try {
     snapshot = undefined;
     await startServer(port);
     await waitFor(() => snapshot, 'automatic app reconnect and snapshot');
+    assert.equal(snapshot.selected_device_id, device.id);
+    const relogged = createLinkClient(server.url, () => appToken);
+    assert.deepEqual(await relogged.selectedDevice(), selected);
+    assert.deepEqual(await relogged.clearSelectedDevice(), empty);
+    await waitFor(() => snapshot.selected_device_id === null, 'selection cleared on another phone');
+    assert.deepEqual(await client.clearSelectedDevice(), empty);
     assert.equal(snapshot.devices[0].online, false);
-    assert.deepEqual(snapshot.recent_commands, [observed]);
+    assert.deepEqual(snapshot.recent_commands, [latest, observed]);
+    assert.deepEqual(await client.commandHistory({ cursor: page.next_cursor, limit: 1 }),
+        { commands: [observed], next_cursor: null });
+    assert.deepEqual(await client.commandHistory({ cursor: first.id }), { commands: [], next_cursor: null });
     console.log('PASS: mobile HTTP + WebSocket, simulated Windows agent, idempotency, authorization, offline admission and restart recovery');
 
     if (process.argv.includes('--embedded')) {

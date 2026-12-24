@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use limits::Group;
@@ -286,6 +286,7 @@ impl Hub {
 
 #[derive(Clone)]
 struct App {
+    reports: Option<Arc<store::reports::Relay>>,
     log: admin::Log,
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
@@ -502,6 +503,70 @@ fn app_command(cmd: &mut Command, version: u8, shared: bool) -> bool {
     true
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectDevice {
+    device_id: String,
+}
+
+#[derive(serde::Serialize)]
+struct Selection {
+    selected_device_id: Option<String>,
+}
+
+impl IntoResponse for Selection {
+    fn into_response(self) -> Response {
+        (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(self),
+        )
+            .into_response()
+    }
+}
+
+async fn selected_device(State(app): State<App>, headers: HeaderMap) -> ApiResult<Selection> {
+    let account = app.auth.owner(&headers).await?;
+    app.with_hub(move |hub| {
+        Ok(Selection {
+            selected_device_id: hub.store.selected_device(&account)?,
+        })
+    })
+    .await
+}
+
+async fn select_device(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<SelectDevice>, axum::extract::rejection::JsonRejection>,
+) -> ApiResult<Selection> {
+    let account = app.auth.owner(&headers).await?;
+    let Json(SelectDevice { device_id }) =
+        body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_device"))?;
+    app.with_hub(move |hub| {
+        if !hub.store.select_device(&account, &device_id)? {
+            return Err(ApiError::not_found());
+        }
+        hub.changed(&account);
+        Ok(Selection {
+            selected_device_id: Some(device_id),
+        })
+    })
+    .await
+}
+
+async fn clear_selection(State(app): State<App>, headers: HeaderMap) -> ApiResult<Selection> {
+    let account = app.auth.owner(&headers).await?;
+    app.with_hub(move |hub| {
+        if hub.store.clear_selection(&account)? {
+            hub.changed(&account);
+        }
+        Ok(Selection {
+            selected_device_id: None,
+        })
+    })
+    .await
+}
+
 async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Response> {
     let owner = app.auth.owner(&headers).await?;
     let client_id = headers
@@ -513,6 +578,10 @@ async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Respon
             .await?,
     )
     .into_response();
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
     if app.game_start && app.auth.shared_pc() && !app.window_controls_only {
         response
             .headers_mut()
@@ -555,6 +624,45 @@ async fn submit(
     let mut cmd = result?;
     app_command(&mut cmd, version, app.auth.shared_pc());
     Ok((StatusCode::ACCEPTED, Json(cmd)))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryQuery {
+    cursor: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn command_history(
+    State(app): State<App>,
+    headers: HeaderMap,
+    query: Result<axum::extract::Query<HistoryQuery>, axum::extract::rejection::QueryRejection>,
+) -> ApiResult<impl IntoResponse> {
+    let owner = app.auth.owner(&headers).await?;
+    let invalid = || ApiError::new(StatusCode::BAD_REQUEST, "invalid_page");
+    let axum::extract::Query(HistoryQuery { cursor, limit }) = query.map_err(|_| invalid())?;
+    let limit = limit.unwrap_or(20);
+    if !(1..=100).contains(&limit) {
+        return Err(invalid());
+    }
+    let version = app_version(&headers);
+    let page = app
+        .with_hub(move |hub| {
+            if let Some(id) = &cursor {
+                let mut cmd = hub.store.command(&owner, id)?.ok_or_else(invalid)?;
+                if !app_command(&mut cmd, version, hub.store.shared()) {
+                    return Err(invalid());
+                }
+            }
+            Ok(hub
+                .store
+                .command_history(&owner, cursor.as_deref(), limit, version)?)
+        })
+        .await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(page),
+    ))
 }
 
 async fn command(
@@ -642,6 +750,7 @@ async fn main() -> anyhow::Result<()> {
         shared.transitions = shared_pc::update_trial::Reservations::restore(&store)?;
     }
     let app = App {
+        reports: store::reports::Relay::load(&auth, &store)?,
         log,
         hub: Arc::new(Mutex::new(Hub {
             store,
@@ -718,10 +827,26 @@ async fn main() -> anyhow::Result<()> {
     .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
     .route("/v1/devices", limits.route(Group::Read, get(devices)))
     .route(
+        "/v1/selected-device",
+        limits.route(Group::Read, get(selected_device)),
+    )
+    .route(
+        "/v1/selected-device",
+        limits.route(Group::Read, put(select_device)),
+    )
+    .route(
+        "/v1/selected-device",
+        limits.route(Group::Read, delete(clear_selection)),
+    )
+    .route(
         "/v1/commands",
         limits.route(Group::Submit, post(submit)).route_layer(
             axum::middleware::from_fn_with_state(app.log.clone(), admin::trace),
         ),
+    )
+    .route(
+        "/v1/commands",
+        limits.route(Group::Read, get(command_history)),
     )
     .route("/v1/commands/{id}", limits.route(Group::Read, get(command)))
     .route(
@@ -733,6 +858,7 @@ async fn main() -> anyhow::Result<()> {
         limits.route(Group::AgentSocket, get(sockets::agent)),
     )
     .layer(axum::extract::DefaultBodyLimit::max(4096))
+    .merge(store::reports::routes(&limits))
     .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     println!("Link server listening on http://{}", listener.local_addr()?);

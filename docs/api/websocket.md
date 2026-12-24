@@ -11,6 +11,8 @@
 
 ## 모바일 앱 구독
 
+⑦ 지원 서버는 모든 앱 버전의 첫 스냅샷과 변경 알림에 `selected_device_id`를 보낸다. 동일 계정의 다른 단말에서 선택·교체·초기화하면 해당 계정의 전체 스냅샷이 갱신된다. 오프라인은 선택을 유지한다. 선택한 PC의 등록이나 접근 권한을 잃으면 `null`로 교체한다. 구버전 서버는 이 필드를 생략한다.
+
 **v7 · 게임 실행**은 첫 PC 목록의 응답에 `Link-Protocol: 7`이 있을 때 사용한다. 목록을 7로 다시 읽고 `/shared/v1/app/events?version=7`로 구독한다. [게임 실행 v7 프레임](#게임-실행-v7-프레임)과 PC별 지원 목록을 확인한다. v7에서도 v5·v6 기능을 사용할 수 있다.
 
 **v6 · 제품 조회**에서는 `/shared/v1/app/events?version=6`과 HTTP `Link-Protocol: 6`을 사용한다. 등록된 단말이 지원 PC의 `software.status`와 `launcher.control.software_revision`을 함께 받으면 [제품별 상태](../integration/mobile.md#이-pc의-소프트웨어)를 요청할 수 있다. 구독에는 명령 진행과 조회 완료만 표시한다. v5 이하는 이 명령과 임시 값을 받지 않는다.
@@ -41,6 +43,7 @@
     "name": "연습실 PC", "applicant_hint": "mi****@example.com",
     "owner_hint": "jo****@example.com", "approved": false, "can_manage": true
   }],
+  "selected_device_id": "00000000-0000-4000-8000-000000000002",
   "recent_commands": []
 }
 ```

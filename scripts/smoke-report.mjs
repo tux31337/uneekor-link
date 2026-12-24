@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import { join } from 'node:path';
+import { createLinkClient } from '../packages/mobile-client/src/index.ts';
+import { createCertificates, listen, root } from './local-tls.mjs';
+import { launch, scratch, waitFor, stop, cleanup } from './processes.mjs';
+
+const report = { report_id: '123', url_key: 'abcdefgh1234', report_cnt: 8,
+    url: 'https://my.uneekor.com/power-u-report?id=123&key=abcdefgh1234' };
+const shot = { id: 1, clubId: 'DRIVER', isPutt: false, ballFlightType: 'PULL_HOOK',
+    ballSpeed: 70, clubSpeed: 50, clubFaceAngle: 0, sideSpin: -50, backSpin: 2000, sideAngle: -2,
+    launchAngle: 12, dynamicLoft: 15, attackAngle: 4, impactPositionX: 7.7, impactPositionY: 5.3,
+    clubPath: -1, clubLieAngle: 6, carry: 170, total: 185, sideCarry: -3, descentAngle: 40, apex: 26, flightTime: 7 };
+const input = (shots = [shot]) => ({ request_key: randomUUID(), name: 'Test',
+    sessions: [{ id: 5, date: '2026-12-23', ball: 'MEDIUM', shots }] });
+let mock, server, mode, release, port, client, other;
+const calls = [];
+let session = 0, next = 0;
+async function start() {
+    const key = join(scratch, 'account-key'), relay = join(scratch, 'relay-key');
+    await writeFile(key, 'account');
+    await writeFile(relay, 'relay');
+    server = launch('link-server', [], { LINK_MODE: 'shared-pc', LINK_PORT: '0',
+        LINK_ACCOUNT_URL: 'https://127.0.0.1:' + port + '/accounts/info', LINK_API_KEY_FILE: key,
+        LINK_ACCOUNT_CA: root, LINK_REPORT_KEY_FILE: relay, LINK_SERVER_DB: join(scratch, 'test.sqlite') });
+    const origin = await waitFor(() => {
+        if (server.child.exitCode !== null) throw Error(server.output.text);
+        return server.output.text.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    }, 'server');
+    [client, other] = ['A','B'].map(id => createLinkClient(origin, () => ({ client_id: id, access_token: 'token-' + id })));
+}
+
+async function until(id, state) {
+    return waitFor(async () => {
+        const v = await client.reportJob(id);
+        return v.state === state && v;
+    }, state);
+}
+
+try {
+    await createCertificates();
+    mock = createServer({ cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')) }, async (req,res) => {
+        const id = req.headers['client-id'];
+        assert.equal(req.headers['access-token'], 'token-' + id);
+        assert.equal(req.method, 'POST');
+        if (req.url === '/accounts/info') {
+            assert.equal(req.headers['api-key'], 'account');
+            return res.end(JSON.stringify({ result: 'ok', data: { account_uid: id, client_id: id } }));
+        }
+        assert.equal(req.headers['api-key'], 'relay');
+        assert.equal(req.headers.authorization, undefined);
+        assert.match(req.url, /^\/v2\/oldmyuneekor\/report(\/session(\/shots)?)?$/);
+        let text = '';
+        for await (const chunk of req) text += chunk;
+        const body = JSON.parse(text);
+        calls.push(body);
+        if (mode === 'hold') await new Promise(resolve => { release = resolve; });
+        if (mode === 'lost') return res.destroy();
+        if (mode === 'expired') return res.writeHead(401).end();
+        if (mode === 'missing') return res.writeHead(404).end(JSON.stringify({key:'error-oldmyuneekor-member-not-found'}));
+        const value = req.url.endsWith('/shots') ? { shot_ids: body.shots.map(() => mode === 'duplicate' ? '1' : String(++next)) }
+            : req.url.endsWith('/session') ? { session_id: String(++session) } : report;
+        res.writeHead(201).end(JSON.stringify(value));
+    });
+    port = await listen(mock);
+    await start();
+    await assert.rejects(client.createReportJob(input([{...shot, impactPositionX:null}])), {status:422,field:'sessions[0].shots[0].impactPositionX'});
+    await assert.rejects(client.createReportJob(input([shot,shot])), {status:422});
+    await assert.rejects(client.createReportJob({...input(),report_id:'1'}), {status:422});
+    assert.equal(calls.length,0);
+    mode = 'hold';
+    const data = input([shot,{...shot,id:2,clubId:'IRON7'}, {...shot,id:3}]);
+    const [a,b] = await Promise.all([client.createReportJob(data),client.createReportJob(data)]);
+    assert.equal(a.job_id,b.job_id);
+    const id = a.job_id;
+    assert.equal((await client.reportJobByKey(data.request_key)).job_id,id);
+    await assert.rejects(other.reportJobByKey(data.request_key),{status:404});
+    await waitFor(()=>release,'held');
+    await assert.rejects(other.reportJob(id),{status:404});
+    await assert.rejects(other.resumeReportJob(id),{status:404});
+    await assert.rejects(client.createReportJob({...data,name:'different'}),{status:409});
+    assert.equal((await client.stopReportJob(id)).state,'stopping');
+    mode = ''; release();
+    assert.equal((await until(id,'paused')).result,undefined);
+    await client.resumeReportJob(id);
+    const done = await until(id,'done');
+    assert.deepEqual(done.result,report);
+    assert.equal(done.sent,3);
+    assert.equal(calls.length,5);
+    assert.deepEqual(calls[0],{name:'Test'});
+    assert.equal(calls[1].club,'0');
+    assert.equal(calls[3].club,'24');
+    assert.equal(calls[3].club_type,'3');
+    assert.deepEqual(calls[2].shots.map(s=>s.client_shot_id),['1','3']);
+    assert.deepEqual(calls[2].shots[0],{client_session_id:calls[1].client_session_id,client_shot_id:'1',show:1,type:'pullhook',shot_type:'normal',
+        ball_speed: shot.ballSpeed,
+        club_speed: shot.clubSpeed,
+        club_face_angle: shot.clubFaceAngle,
+        side_spin: shot.sideSpin,
+        back_spin: shot.backSpin,
+        side_angle: shot.sideAngle,
+        launch_angle: shot.launchAngle,
+        dynamic_loft: shot.dynamicLoft,
+        attack_angle: shot.attackAngle,
+        impact_x: shot.impactPositionX,
+        impact_y: shot.impactPositionY,
+        club_path: shot.clubPath,
+        club_lie: shot.clubLieAngle,
+        carry_distance: shot.carry,
+        total_distance: shot.total,
+        side_distance: shot.sideCarry,
+        decent_angle: shot.descentAngle,
+        apex: shot.apex,
+        flight_time: shot.flightTime,
+    });
+    await stop(server.child);
+    await start();
+    assert.deepEqual(await client.createReportJob(data),done);
+    mode='expired';
+    const big = input(Array.from({length:101},(_,i)=>({...shot,id:i+1,isPutt:true,clubId:'PUTTER'})));
+    const job = await client.createReportJob(big);
+    await until(job.job_id,'auth_required');
+    mode='';
+    await client.resumeReportJob(job.job_id);
+    await until(job.job_id,'done');
+    assert.equal(calls.at(-2).shots.length,100);
+    assert.equal(calls.at(-1).shots.length,1);
+    assert.equal(calls.at(-1).shots[0].shot_type,'putting');
+    mode='missing';
+    await until((await client.createReportJob(input())).job_id,'profile_missing');
+    for (mode of ['lost','duplicate','hold']) {
+        release=undefined;
+        const body=input([shot,{...shot,id:2}]);
+        const submitted=await client.createReportJob(body);
+        if(mode==='hold'){
+            await waitFor(()=>release,'in flight');
+            await stop(server.child);
+            release();
+            await start();
+        }
+        await until(submitted.job_id,'unknown');
+        const count=calls.length;
+        assert.equal((await client.resumeReportJob(submitted.job_id)).state,'unknown');
+        assert.equal((await client.createReportJob(body)).state,'unknown');
+        assert.equal(calls.length,count);
+    }
+    console.log('Report relay mock passed');
+} finally {
+    mock?.closeAllConnections();
+    mock?.close();
+    await cleanup();
+}

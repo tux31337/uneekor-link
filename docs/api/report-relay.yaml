@@ -1,0 +1,162 @@
+openapi: 3.0.3
+info:
+  title: Uneekor Link · 데이터 전용 Power-U 중계 (로컬)
+  version: 0.1.0
+  description: 계정 모드 전용. 실서버 미검증. 소유자가 아닌 경우와 비활성 서버는 404로 응답한다.
+servers:
+  - url: http://127.0.0.1:8787
+security:
+  - Login: []
+    ClientId: []
+paths:
+  /v1/report-jobs:
+    post:
+      operationId: createReportJob
+      summary: 연습 기록 일괄 접수
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Input' }
+      responses:
+        '202': { $ref: '#/components/responses/Status' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-jobs/{id}:
+    get:
+      operationId: reportJob
+      summary: 내 작업 조회
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-jobs/by-key/{key}:
+    get:
+      operationId: reportJobByKey
+      summary: 접수 응답 유실 시 요청 키로 조회
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-jobs/{id}/stop:
+    post:
+      operationId: stopReportJob
+      summary: 진행 중인 외부 요청 이후 중지
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-jobs/{id}/resume:
+    post:
+      operationId: resumeReportJob
+      summary: 중지 또는 인증 만료 후 재개
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        default: { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    Login: { type: http, scheme: bearer }
+    ClientId: { type: apiKey, in: header, name: Client-Id }
+  responses:
+    Status:
+      description: 전체 샷 등록 확인 후에만 result를 포함한다.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Job' }
+    Error:
+      description: 400 JSON 오류, 401 인증, 404 없음, 409 키 충돌 또는 진행 중, 413 본문 초과, 422 필드 오류, 429 요청 제한, 5xx 서버 오류
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+              field: { type: string, example: 'sessions[0].shots[2].clubSpeed' }
+  schemas:
+    Input:
+      type: object
+      additionalProperties: false
+      required: [request_key, name, sessions]
+      properties:
+        request_key: { type: string, format: uuid }
+        name: { type: string, minLength: 1, description: 공백만으로 구성할 수 없고 UTF-8 256바이트 이하 }
+        sessions:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, date, ball, shots]
+            properties:
+              id: { type: integer, minimum: 1 }
+              date: { type: string, format: date }
+              ball: { type: string, enum: [PREMIUM, MEDIUM] }
+              shots:
+                type: array
+                description: 모든 세션 합계 2000개 이하
+                minItems: 1
+                maxItems: 2000
+                items: { $ref: '#/components/schemas/Shot' }
+    Shot:
+      type: object
+      additionalProperties: false
+      required: [id, clubId, isPutt, ballFlightType, ballSpeed, clubSpeed, clubFaceAngle, sideSpin, backSpin, sideAngle, launchAngle, dynamicLoft, attackAngle, impactPositionX, impactPositionY, clubPath, clubLieAngle, carry, total, sideCarry, descentAngle, apex, flightTime]
+      properties:
+        id: { type: integer, minimum: 1 }
+        clubId: { type: string, example: IRON7 }
+        isPutt: { type: boolean }
+        ballFlightType: { type: string, enum: [STRAIGHT, DRAW, FADE, HOOK, SLICE, PULL, PUSH, PULL_HOOK, PULL_DRAW, PULL_FADE, PULL_SLICE, PUSH_HOOK, PUSH_DRAW, PUSH_FADE, PUSH_SLICE] }
+        ballSpeed: { type: number }
+        clubSpeed: { type: number }
+        clubFaceAngle: { type: number }
+        sideSpin: { type: number }
+        backSpin: { type: number }
+        sideAngle: { type: number }
+        launchAngle: { type: number }
+        dynamicLoft: { type: number }
+        attackAngle: { type: number }
+        impactPositionX: { type: number }
+        impactPositionY: { type: number }
+        clubPath: { type: number }
+        clubLieAngle: { type: number }
+        carry: { type: number }
+        total: { type: number }
+        sideCarry: { type: number }
+        descentAngle: { type: number }
+        apex: { type: number }
+        flightTime: { type: number }
+    Job:
+      type: object
+      required: [job_id, state, phase, sent, total]
+      properties:
+        job_id: { type: string, format: uuid }
+        state: { type: string, enum: [queued, sending, stopping, paused, auth_required, unknown, failed, profile_missing, done] }
+        phase: { type: string, enum: [report, session, shots, done] }
+        sent: { type: integer, minimum: 0 }
+        total: { type: integer, minimum: 1 }
+        result:
+          type: object
+          required: [report_id, url_key, url, report_cnt]
+          properties:
+            report_id: { type: string }
+            url_key: { type: string, minLength: 12, maxLength: 16 }
+            url: { type: string, format: uri }
+            report_cnt: { type: integer, minimum: 0 }

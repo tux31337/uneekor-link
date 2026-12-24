@@ -21,7 +21,8 @@ const virtualPc = process.argv[2] === '--virtual-pc';
 const deployments = process.argv[2] === '--deployments';
 const noResultDelay = deployments && process.argv[6] === '--no-result-delay';
 const seoul = process.argv[2] === '--seoul-admin';
-const sharedPc = seoul || deployments || virtualPc || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
+const selection = process.argv[2] === '--selection';
+const sharedPc = selection || seoul || deployments || virtualPc || controllers || sharedWpf || process.argv.includes('--shared-pc') || process.argv.includes('--shared-agent');
 const firstPc = wpfFirstPc || process.argv.includes('--first-pc');
 const waitRestart = remote && process.argv.includes('--wait-restart');
 const app = { access_token: randomUUID(), client_id: randomUUID() };
@@ -65,6 +66,7 @@ async function startServer(binary, windowControlsOnly = false, diagnostics = adm
         mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root, mockKey, windowControlsOnly,
         gameStart: sharedPc && !remote && (process.argv.includes('--game-start') || noResultDelay),
         updateTrial,
+        trustProxy: !selection,
         admin: diagnostics,
         endpoint: 'https://' + host + ':' + authServer.address().port + '/accounts/info',
     }));
@@ -113,7 +115,8 @@ async function localTLS(agentRoute = '') {
     await listen(authServer);
     if (sharedKit || seoul) return;
     await startServer();
-    origin = await startProxy(port, typeof agentRoute === 'function' ? await agentRoute(port) : agentRoute);
+    origin = selection ? 'http://' + host + ':' + port
+        : await startProxy(port, typeof agentRoute === 'function' ? await agentRoute(port) : agentRoute);
 }
 
 async function checkLocalSessions() {
@@ -565,7 +568,19 @@ async function smoke() {
 }
 
 try {
-    if (seoul) {
+    if (selection) {
+        assert.equal(process.argv.length, 3, 'selection tests are local only');
+        await localTLS();
+        const secondPhone = { access_token: randomUUID(), client_id: randomUUID() };
+        accounts.set(secondPhone.access_token, secondPhone.client_id);
+        const newLogin = { ...app, access_token: randomUUID() };
+        accounts.set(newLogin.access_token, newLogin.client_id);
+        const { checkSelection } = await import('./account-qr/selection.mjs');
+        await checkSelection(origin, app, secondPhone, other, newLogin, async () => {
+            await stop(server.child);
+            await startServer();
+        });
+    } else if (seoul) {
         assert.equal(process.argv.length, 3, 'Seoul admin checks are local only');
         await localTLS();
         const { checkSeoul } = await import('./account-qr/admin-seoul.mjs');

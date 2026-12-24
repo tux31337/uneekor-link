@@ -100,7 +100,6 @@ impl Store {
                  device_id TEXT UNIQUE REFERENCES devices(id),
                  owner_hint TEXT
              );
-             CREATE INDEX IF NOT EXISTS requester ON request_keys(command_id,owner);
              CREATE TABLE IF NOT EXISTS interrupted_read_receipts (
                  command_id TEXT PRIMARY KEY NOT NULL REFERENCES commands(id) ON DELETE CASCADE,
                  recorded_ms INTEGER NOT NULL
@@ -108,6 +107,13 @@ impl Store {
         )?;
         Self::prepare_controllers(&tx)?;
         Self::prepare_game_downloads(&tx)?;
+        // Leave, revoke and administrative resets all delete the membership in their transaction.
+        tx.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS clear_member_selection AFTER DELETE ON members
+             BEGIN
+               DELETE FROM selected_devices WHERE account=OLD.account AND device_id=OLD.device_id;
+             END;",
+        )?;
         // Only a first claim made with LinkSetup proves the origin of a pending key.
         // Pre-provisioned installations and old rows have no such proof.
         if !tx.column_exists(None, "shared_installations", "setup_key")? {
@@ -728,6 +734,54 @@ mod tests {
     }
 
     #[test]
+    fn selection_follows_the_account_and_ends_with_access() -> Result<()> {
+        let mut db = Store::open_shared(Connection::open_in_memory()?)?;
+        for pc in [b"home", b"work"] {
+            assert!(db.claim_pc(pc, "PC", "A", "A***", Phone::test(b"a"), true)?);
+        }
+        let home = db.identify(b"home")?.unwrap().0;
+        let work = db.identify(b"work")?.unwrap().0;
+        assert_eq!(db.selected_device("A")?, None);
+        assert!(db.select_device("A", &home)?);
+        assert!(db.select_device("A", &work)?);
+        assert!(!db.select_device("A", "missing")?);
+        assert!(!db.select_device("B", &work)?);
+        let mut db = Store::open_shared(db.0)?;
+        let offline = db.snapshot("A", |_| false)?;
+        assert_eq!(offline.selected_device_id.as_ref(), Some(&work));
+        assert_eq!(offline.devices.len(), 2);
+        for (actor, decision) in [("B", Leave), ("A", Revoke)] {
+            assert!(db.request_member(&work, "B", "B***", Phone::test(b"b"))?);
+            let id = db.access_list("A")?[0].id.clone();
+            assert!(!db.select_device("B", &work)?);
+            db.decide("A", &id, Approve)?;
+            assert_eq!(db.selected_device("B")?, None);
+            assert!(db.select_device("B", &work)?);
+            db.decide(actor, &id, decision)?;
+            assert_eq!(db.selected_device("B")?, None);
+            assert_eq!(db.selected_device("A")?.as_ref(), Some(&work));
+        }
+        assert!(db.request_member(&work, "B", "B***", Phone::test(b"b"))?);
+        db.decide("A", &db.access_list("A")?[0].id, Approve)?;
+        assert_eq!(db.selected_device("B")?, None);
+        assert!(db.select_device("B", &work)?);
+        let preview = db.unlink_preview("A", &work)?.unwrap();
+        assert!(matches!(
+            db.unlink_pc("A", &work, &preview, 10)?,
+            UnlinkResult::Removed
+        ));
+        assert_eq!(db.selected_device("A")?, None);
+        assert_eq!(db.selected_device("B")?, None);
+        assert_eq!(db.snapshot("A", |_| false)?.devices[0].id, home);
+        assert_eq!(
+            db.0.query_row("SELECT count(*) FROM selected_devices", [], |r| r
+                .get::<_, i64>(0))?,
+            0
+        );
+        Ok(())
+    }
+
+    #[test]
     fn unlink_checks_the_exact_applications_and_only_retires_one_registration() -> Result<()> {
         let mut db = Store::open_shared(Connection::open_in_memory()?)?;
         for pc in [b"home", b"work"] {
@@ -783,6 +837,7 @@ mod tests {
         assert!(db.command("A", &command.id)?.is_none());
         let snapshot = db.snapshot("A", |_| false)?;
         assert!(snapshot.recent_commands.is_empty());
+        assert!(db.command_history("A", None, 20, 7)?.commands.is_empty());
         assert_eq!(snapshot.devices.len(), 1);
         assert_eq!(snapshot.devices[0].id, work);
         assert_eq!(db.member("B", &work)?, Some(false));
@@ -848,6 +903,11 @@ mod tests {
             .accept("A", &pc, Uuid::new_v4(), Action::LauncherOpen, 3)?
             .unwrap();
         let member = Store::preview_account_history(&db.0, "B", None)?;
+        for (account, id) in [("B", &cmd.id), ("A", &next.id)] {
+            let page = db.command_history(account, None, 1, 7)?;
+            assert_eq!(&page.commands[0].id, id);
+            assert!(page.next_cursor.is_none());
+        }
         assert_eq!((member.commands, member.request_keys), (1, 2));
         assert_eq!(member.review.len(), 1);
         assert_eq!(member.review[0].id, cmd.id);
@@ -1046,7 +1106,9 @@ mod tests {
             "CREATE TABLE held (pc TEXT REFERENCES registrations(device_id) DEFERRABLE INITIALLY DEFERRED);
              INSERT INTO held SELECT device_id FROM registrations;",
         )?;
+        assert!(db.select_device("A", &device)?);
         assert!(db.unlink_pc("A", &device, &preview, 11).is_err());
+        assert_eq!(db.selected_device("A")?.as_ref(), Some(&device));
         assert_eq!(db.installation(b"pc")?.unwrap().unwrap().id, device);
         assert_eq!(db.member("B", &device)?, Some(false));
         assert_eq!(

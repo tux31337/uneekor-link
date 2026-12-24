@@ -7,6 +7,8 @@ import { mock } from 'node:test';
 import WebSocket from 'ws';
 import { createLinkClient } from '../../packages/mobile-client/src/index.ts';
 import { scratch, waitFor } from '../processes.mjs';
+import { pcRequest } from './pc-request.mjs';
+export { pcRequest };
 
 async function competingDecisions(left, right) {
     const results = await Promise.allSettled([left, right]);
@@ -95,16 +97,6 @@ async function checkWithdrawal({ owner, member, applicant, wrongLogin, a, b, iss
         stopOwner();
         stopApplicant();
     }
-}
-
-export async function pcRequest(origin, authorization, path = '', body, status = 200) {
-    const res = await fetch(origin + '/v1/pc' + path, {
-        method: body ? 'POST' : 'GET', redirect: 'error',
-        headers: { 'Content-Type': 'application/json', ...(authorization && { Authorization: authorization }) },
-        body: JSON.stringify(body),
-    });
-    if (res.status !== status) throw Object.assign(new Error('Agent ' + path + ' HTTP ' + res.status), { status: res.status });
-    if (status !== 204) return res.json();
 }
 
 export function agentSocket(origin, credential, device, version, notifications = false) {
