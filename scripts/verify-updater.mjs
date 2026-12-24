@@ -30,7 +30,8 @@ const invalid = {
     mismatch: [a, signedBuild(privateKey, expires, '2.0.0-dev', Buffer.from('wrong executable'))]
 };
 try {
-    for (const scenario of ['stopped', 'running', 'failed', 'locked', 'prepared', 'paused', 'replaced',
+    invalid['watcher-signature'] = invalid.signature;
+    for (const scenario of ['watcher-only', 'active-swap', 'stopped', 'running', 'failed', 'locked', 'prepared', 'paused', 'replaced',
         'ready', 'committed', 'corrupt', 'unknown', 'record', 'busy', ...Object.keys(invalid)]) {
         writeFileSync(exe + '.updates.json', JSON.stringify(invalid[scenario] ?? pair));
         execFileSync(exe, ['--updater', scenario], { stdio: 'inherit', timeout: 90000 });

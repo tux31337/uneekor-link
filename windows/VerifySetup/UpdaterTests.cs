@@ -21,13 +21,18 @@ internal static class UpdaterTests
         var legacy = typeof(UpdaterTests).Assembly.GetName().Version!.Major == 1;
         if (args is ["--install-trial"])
         {
-            using var setup = Lock(dir.FullName, "setup.lock");
             if (!legacy) UpdaterSwitch.OnCheckpoint = point => {
                 if (point == scenario) Environment.Exit(76);
             };
             try
             {
-                AgentInstall.Install(InstallProfile.Read(AgentPipe.Config), Path.Combine(dir.FullName, LauncherDiscovery.FileName), true);
+                if (scenario is "watcher-only" or "active-swap" or "watcher-signature")
+                    ManagedSetup.UpdateWatcher();
+                else
+                {
+                    using var setup = Lock(dir.FullName, "setup.lock");
+                    AgentInstall.Install(InstallProfile.Read(AgentPipe.Config), Path.Combine(dir.FullName, LauncherDiscovery.FileName), true);
+                }
                 return 0;
             }
             catch (Exception e)
@@ -96,7 +101,9 @@ internal static class UpdaterTests
         var pending = Path.Combine(journal, $"{Guid.NewGuid():D}.pending");
         File.WriteAllText(pending, """{"kind":"window_visible","observed_at_ms":1}""");
         var record = Path.Combine(Directory.CreateDirectory(Path.Combine(dir, "update")).FullName, "attempt.json");
-        File.WriteAllText(record, """{"Phase":"Committed"}""");
+        File.WriteAllText(record, scenario == "active-swap" ? """{"Phase":"Prepared"}""" : """{"Phase":"Committed"}""");
+        var agentPid = File.ReadAllText(AgentPipe.Config + ".pid");
+        var receiptHash = AgentBuild.Hash(record);
         var credential = Path.Combine(dir, PcCredential.Active);
         File.Move(Path.Combine(dir, PcCredential.Pending), credential);
         string[] Snapshot() => new[] { AgentPipe.Config, credential,
@@ -108,9 +115,9 @@ internal static class UpdaterTests
             catch (IOException) { return true; }
         }
         void Stopped() => Check(SpinWait.SpinUntil(() => !Watching() && Count(watcher) == 0, 12000), "watcher exit");
-        var running = scenario is "running" or "paused" or "failed";
-        var success = scenario is "running" or "stopped";
-        var refused = scenario is "signature" or "audience" or "mismatch" or "busy";
+        var running = scenario is "running" or "paused" or "failed" or "watcher-only";
+        var success = scenario is "running" or "stopped" or "watcher-only";
+        var refused = scenario is "signature" or "audience" or "mismatch" or "busy" or "active-swap" or "watcher-signature";
         var ambiguous = scenario is "corrupt" or "unknown" or "record";
         using var old = running ? Start(watcher, "--watch") : null;
         try
@@ -123,8 +130,10 @@ internal static class UpdaterTests
                 status = RunChild(b, "--install-trial", ambiguous ? "replaced" : scenario);
             var interrupted = !success && !refused && scenario is not ("failed" or "locked");
             Check(status == (interrupted ? 76 : success ? 0 : 91), "setup result " + scenario + " " + status);
-            Check(AgentBuild.Hash(SeoulSetup.InstalledPath) == (success ? after : before), "Agent image");
-            Check(success ? Directory.GetDirectories(dir, "previous-update-*").Length == 1 : File.Exists(record), "Agent receipt");
+            var reinstalled = success && scenario != "watcher-only";
+            Check(AgentBuild.Hash(SeoulSetup.InstalledPath) == (reinstalled ? after : before), "Agent image");
+            Check(reinstalled ? Directory.GetDirectories(dir, "previous-update-*").Length == 1 :
+                File.ReadAllText(AgentPipe.Config + ".pid") == agentPid && AgentBuild.Hash(record) == receiptHash, "Agent PID and receipt");
             if (interrupted)
             {
                 if (scenario == "committed")

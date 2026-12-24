@@ -62,7 +62,24 @@ internal sealed class ManagedSetup : IDisposable
         catch { setup.Dispose(); throw; }
     }
 
-    private void Stage(string source)
+    // Keep the deployed Agent and its receipt together. An installer built only
+    // to service the watcher may not exist in the server's Agent catalog.
+    internal static void UpdateWatcher()
+    {
+        Check(Expected);
+        if (Channel != "DEV" || Audience != "dev") throw new InvalidOperationException();
+        var folder = Path.GetDirectoryName(AgentPipe.Config)!;
+        using var install = File.Open(Path.Combine(folder, "setup.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+        using var setup = new ManagedSetup(folder);
+        if (!File.Exists(setup.settings) || !File.Exists(setup.Watcher) || !File.Exists(SeoulSetup.InstalledPath) ||
+            !File.Exists(Path.Combine(folder, PcCredential.Active)))
+            throw new InvalidOperationException("기존 DEV 설치와 PC 등록을 확인하세요.");
+        setup.Stage(Environment.ProcessPath!, watcherOnly: true);
+        setup.Commit();
+    }
+
+    private void Stage(string source, bool watcherOnly = false)
     {
         if (File.Exists(settings))
             Check(JsonSerializer.Deserialize<Settings>(File.ReadAllBytes(settings)) ?? throw new InvalidDataException());
@@ -114,11 +131,12 @@ internal sealed class ManagedSetup : IDisposable
         }
         else if (!File.Exists(settings))
             throw new InvalidOperationException("기존 업데이트 도구 설정을 확인하세요.");
-        else if (AgentBuild.Hash(source) != AgentBuild.Hash(Watcher))
+        else if (watcherOnly || AgentBuild.Hash(source) != AgentBuild.Hash(Watcher))
         {
             updater.Replace(source, () => SaveShortcut(updater.Bootstrap));
             switched = true;
         }
+        if (watcherOnly) return;
         if (!File.Exists(settings))
         {
             using var output = File.Open(settings, FileMode.CreateNew, FileAccess.Write, FileShare.None);

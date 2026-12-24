@@ -19,6 +19,11 @@ internal static class Program
 #if MANAGED_SETUP
         if (args is ["--watch"] or ["--once"])
             return Uneekor.Link.Updates.Program.Main(args);
+        if (args is ["--update-watcher"])
+        {
+            try { ManagedSetup.UpdateWatcher(); return 0; }
+            catch (Exception) { return 2; }
+        }
 #endif
 #if SEOUL_RELEASE
         if (args is not ([] or ["--check"] or ["--setup"] or ["--run"])) return 2;
