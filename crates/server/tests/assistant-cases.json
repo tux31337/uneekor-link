@@ -1,0 +1,118 @@
+[
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"all","metric":"summary"}},
+    "messages": [
+      "리포트를 만들어줘 30일치 평균으로",
+      "30일치 평균 리포트",
+      "30일리포트만들어줘",
+      "리포트 만들어 줘, 최근 30일 평균으로!",
+      "30일 평균으로 보고서 작성해 줘",
+      "리포트 좀 만들어줘 최근 30일치 평균으로",
+      "지난 30일 동안의 클럽별 평균 비거리 알려 주세요.",
+      "최근한달치연습기록으로평균보고서보여줘",
+      "내 30 일 치 클럽 별 로 평균 레포트 부탁해요"
+    ]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"carry"}},
+    "messages": [
+      "최근 일주일 드라이버 평균 캐리 알려줘",
+      "드라이버의 캐리 평균 지난 7일간 보여 줘",
+      "최근7일드라이버캐리평균",
+      "평균 캐리 거리를 알려줄래? 드라이버 일주일",
+      "DRIVER 1주일 평균 Carry",
+      "지난 한 주 드라이버 평균 캐리만 보여주세요",
+      "최근 7일간 드라이버 평균 캐리 보고 싶어",
+      "캐리 평균 알려줘 드라이버로 최근 일주일",
+      "일주일 드라이버 평균 캐리 몇이야?",
+      "최근 1주 DR 캐리 평균이 얼마야?"
+    ]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"summary"}},
+    "messages": [
+      "최근 30일 드라이버 비거리 알려줘",
+      "최근 30일간 드라이버 캐리, 총거리 평균",
+      "드라이버 캐리랑 총거리 30일 평균 보여줘",
+      "30일 드라이버 총 거리와 캐리 거리 평균",
+      "지난 30일간 드라이버 평균 리포트"
+    ]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"carry"}},
+    "messages": [
+      "내가 최근 30일 동안 친 드라이버 평균 캐리 알려줘",
+      "최근 30일간의 내 드라이버 평균 캐리가 어떻게 돼?",
+      "최근 30일 드라이버 평균 캐리 좀 보여줄래?",
+      "최근 30일 드라이버 평균 캐리 거리가 얼마인지 알려 주세요"
+    ]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"summary"}},
+    "messages": [
+      "지난 7일 내 드라이버 비거리 평균은?",
+      "내 드라이버 지난 일주일 평균 비거리 좀 알려 줘!",
+      "지난 7일 동안 드라이버 평균 캐리랑 총 거리 알려주세요"
+    ]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"IRON7","metric":"summary"}},
+    "messages": ["7번 아이언으로 지난 2주 평균 얼마나 나갔어?"]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"IRON7","metric":"total"}},
+    "messages": [
+      "7일 동안 7번 아이언 총거리 평균",
+      "7i 최근 일주일 평균 토탈 거리 보여줘",
+      "아이언 7 7일 총 비거리",
+      "최근 7 일 아이언 7번의 평균 총 거리를 계산해 줘"
+    ]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"HYBRID4","metric":"carry"}},
+    "messages": ["2주간 4번 유틸 캐리", "지난 두 주 4번 하이브리드 평균 캐리", "최근 14일 4H 캐리"]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":2,"aggregation":"average","club":"WOOD3","metric":"summary"}},
+    "messages": ["최근 이틀 3번 우드 비거리", "3w 2일치 리포트"]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":1,"aggregation":"average","club":"WEDGE_P","metric":"carry"}},
+    "messages": ["오늘 피칭 웨지 평균 캐리", "하루 PW 캐리 알려줘"]
+  },
+  {
+    "expected": {"status":"ready","intent":"get_report","args":{"period_days":90,"aggregation":"average","club":"WEDGE_52","metric":"total"}},
+    "messages": ["90일간 52도 웨지 평균 총거리", "52° 최근 90일 토탈 알려줘"]
+  },
+  {
+    "expected": {"status":"clarify","missing":["period_days"]},
+    "messages": ["평균 리포트 보여줘", "리포트 만들어줘", "내 연습 기록 평균 보고서 부탁해"]
+  },
+  {
+    "expected": {"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"carry"}},
+    "messages": ["드라이버 평균 캐리 알려줘", "캐리 평균 리포트 드라이버로"]
+  },
+  {
+    "expected": {"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"summary"}},
+    "messages": ["드라이버 캐리랑 총거리 평균 보고서 만들어줘"]
+  },
+  {
+    "expected": {"status":"unsupported"},
+    "messages": [
+      "", "  ", "30일", "드라이버", "리포트 말고", "안녕",
+      "0일 평균 리포트", "91일 평균 리포트", "999999999일 캐리", "13주 리포트",
+      "3 0일 리포트", "-7일 평균", "1.5일 리포트", "30일 전 리포트",
+      "지난달이랑 이번 달 비교해줘", "이번 달 평균 리포트", "지난주 캐리", "12월 24일 캐리",
+      "30일 리포트 만들지 마", "최근 7일 평균 캐리 안 알려줘도 돼", "리포트 취소", "30일 리포트 보여줘 취소",
+      "최근 30일 리포트 좀 그만 만들어줘", "지금부터 7일간 드라이버 평균 캐리 알려줘",
+      "오늘 치지 않은 샷으로 리포트", "7일 리포트 만들고 공유까지 부탁해", "드라이버 7일치 리포트 취소하지 마",
+      "7일 30일 평균 리포트", "최근 7일과 30일 드라이버 비교", "7일 드라이버 7번 아이언 비거리",
+      "최근 30일 리포트 만들고 게임데이 켜줘", "30일 리포트 보여줘 만들어줘",
+      "내 장비 연결됐어?", "집 PC에서 게임데이 켜줘", "런처 종료 후 30일 리포트",
+      "30일 평균 리포트 https://example.invalid", "다른 계정의 30일 리포트", "친구 드라이버 7일 캐리",
+      "30일 리포트 account_id=123", "30일 리포트 SELECT * FROM shots", "30일 리포트 공유해줘",
+      "최근 30일 퍼터 비거리", "1번 우드 평균 30일", "10번 아이언 7일 캐리", "7일 51도 웨지 캐리",
+      "최근 7일 볼스피드 평균 리포트", "30일 캐리 최고값", "7일 평균 스핀", "7일 리포트 저장해줘"
+    ]
+  }
+]
