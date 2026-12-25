@@ -151,20 +151,25 @@ export async function checkAgent({ origin, owner, member, app, other, restart })
         assert.equal((await member.command(query.id, b.token)).software, undefined);
         console.log('PASS: v6 Agent, requester binding, four private results, receipt-only journal and invalidation');
         if (process.argv.includes('--game-start')) {
-            await restart(() => { latest = shared = undefined; });
+            // The regular v7 Agent never advertises the Debug-only update capability.
+            await restart(() => { latest = shared = undefined; }, { enableGameTrial: true });
             await writeFile(join(scratch, 'test-games'), 'enabled');
             await waitFor(() => latest?.devices[0]?.supported_actions.includes('gameday.start'), 'v7 Agent');
+            const { checkUnsupportedUpdate } = await import('../game-install/link-trial.mjs');
+            await checkUnsupportedUpdate(origin, id, app, a.token);
+            console.log('PASS: regular v7 Agent rejects GameDay update GET and POST as unsupported_action');
             const products = ['gameday', 'view', 'refine_plus', 'aimy'];
             for (const product of products) {
                 const query = await owner.softwareStatus(id, randomUUID(), a.token);
                 await waitFor(() => latest.recent_commands.find(c => c.id === query.id && c.outcome === 'software_checked'), 'ready');
                 const key = randomUUID();
-                const command = await owner.startSoftware(id, product, key, a.token);
+                const start = () => owner.startSoftware(id, product, key, a.token);
+                const command = await start();
                 const complete = await waitFor(() => latest.recent_commands.find(c => c.id === command.id && c.outcome), product);
                 assert.equal(complete.state, 'succeeded');
                 assert.equal(complete.outcome, product + '_running');
                 assert.ok(complete.observed_at_ms > 0);
-                assert.equal((await owner.startSoftware(id, product, key, a.token)).id, command.id);
+                assert.equal((await submitWithRetry(start)).id, command.id);
                 assert.equal((await owner.command(command.id, a.token)).outcome, complete.outcome);
             }
             assert.equal(await readFile(join(scratch, 'starts'), 'utf8'), products.join('\n') + '\n');

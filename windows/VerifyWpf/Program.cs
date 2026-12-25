@@ -23,7 +23,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args is not ([] or ["--phone"] or ["--game-replies"])) return 2;
+        if (args is not ([] or ["--phone"] or ["--game-replies"] or ["--focus"])) return 2;
         var home = Required("LINK_WPF_DIR");
         if (!Path.IsPathFullyQualified(home)) return 2;
         AssemblyLoadContext.Default.Resolving += (_, name) =>
@@ -32,6 +32,12 @@ internal static class Program
             return File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
         };
         if (args is ["--game-replies"]) return GameReplies.Measure().GetAwaiter().GetResult();
+        if (args is ["--focus"])
+        {
+            // Use a missing test profile. The focus test never opens an Agent pipe.
+            Environment.SetEnvironmentVariable("UNEEKOR_LINK_AGENT_CONFIG", Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json"));
+            return Start("", false, focus: true);
+        }
         var config = Required("UNEEKOR_LINK_AGENT_CONFIG");
         var folder = Path.GetDirectoryName(config)!;
         if (!Path.IsPathFullyQualified(folder) ||
@@ -42,7 +48,7 @@ internal static class Program
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int Start(string folder, bool phone)
+    private static int Start(string folder, bool phone, bool focus = false)
     {
         // MainWindow.xaml resolves relative resource URIs against the launcher's assembly.
         var native = typeof(MainWindow).Assembly;
@@ -58,13 +64,17 @@ internal static class Program
         {
             try
             {
-                using var timeout = new CancellationTokenSource(phone ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(3));
-                await Run(app, folder, phone, timeout.Token);
+                using var timeout = new CancellationTokenSource(phone || Environment.GetEnvironmentVariable("LINK_TEST_GAME_UPDATE") == "1"
+                    ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(3));
+                await Run(app, folder, phone, focus, timeout.Token);
                 app.Shutdown(0);
             }
             catch (Exception error)
             {
                 Console.Error.WriteLine($"WPF check failed in {error.TargetSite?.Name} ({error.GetType().Name})");
+#if GAME_UPDATE_TRIAL
+                Console.Error.WriteLine(error.StackTrace);
+#endif
                 app.Shutdown(1);
             }
         };
@@ -73,7 +83,7 @@ internal static class Program
 
     private static T Blank<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
 
-    private static async Task Run(Application app, string folder, bool phone, CancellationToken stop)
+    private static async Task Run(Application app, string folder, bool phone, bool focus, CancellationToken stop)
     {
         // Skip the normal launcher startup, account network calls, update checks and saved desktop preferences.
         // Device settings read the registry on every access. Point this process at an absent key.
@@ -103,11 +113,16 @@ internal static class Program
         window.Title = "Uneekor Link QA";
         window.ShowActivated = phone;
         window.ShowInTaskbar = phone;
+#if GAME_UPDATE_TRIAL
+        System.Windows.Shell.WindowChrome.SetWindowChrome(window, null);
+#else
         if (phone) System.Windows.Shell.WindowChrome.SetWindowChrome(window, null);
+#endif
         window.Width = phone ? Math.Min(960, SystemParameters.WorkArea.Width) : 810;
         window.Height = phone ? Math.Min(740, SystemParameters.WorkArea.Height) : 460;
         app.MainWindow = App.WindowMainNew = window;
-        var handle = new WindowInteropHelper(window).EnsureHandle();
+        var interop = new WindowInteropHelper(window);
+        var handle = interop.EnsureHandle();
         bool Native(string name) => (bool)typeof(MainWindow).GetMethod(name,
             BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [handle])!;
 
@@ -132,7 +147,19 @@ internal static class Program
             // Ws.Stop disposes this listener, just as it does on launcher sign-out.
             typeof(Ws).GetField("server", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, server);
         }
+        if (focus)
+        {
+            await FocusCheck.Run(window, handle, stop);
+            return;
+        }
+#if GAME_UPDATE_TRIAL
+        if (phone || Required("LINK_TEST_GAME_UPDATE") != "1") throw new InvalidOperationException();
+        using var gamePage = new GamePage(window, folder, stop);
+        await using var game = new GameTrial(window, gamePage);
+        await game.Listen();
+#else
         typeof(MainWindow).GetMethod("StartLocalLink", Private)!.Invoke(window, null);
+#endif
 
         using var page = new SettingsPage(bridge, folder, stop, phone ? window : null);
         async Task SignIn(string uid)
@@ -145,11 +172,11 @@ internal static class Program
             CompleteSignOut(previous);
             vm.MainModel.AccountOwner = new AccountModel { Uid = uid, AccessToken = "fixture" };
         }
-        async Task OpenSettings()
+        async Task OpenSettings(bool offline = false)
         {
             await SignIn("three");
             StartInterface();
-            await page.Load();
+            await page.Load(offline);
         }
 
         if (phone)
@@ -176,23 +203,113 @@ internal static class Program
             string reply = "ok";
             switch (step)
             {
+#if GAME_UPDATE_TRIAL
+#if LAUNCHER_DOWNLOADS
+                case "gameInstallPc":
+                    reply = await Task.Run(() => LauncherInstallFixture.Desktop(stop), stop);
+                    break;
+                case "gameCaptureSettings" when RemoteUpdaterTrial.Enabled:
+                    reply = await gamePage.Capture(settings: true);
+                    break;
+                case "transferPause" or "transferResume" or "transferCancel" when gamePage.DownloadView != null:
+                    await gamePage.ClickTransfer(step);
+                    break;
+                // These local verification commands cannot arrive from Link or the WebView.
+                case "updaterInstall" or "updaterUpdate" or "updaterEnable" or
+                    "updaterDisable" or "updaterRemove" or "updaterRepair" when RemoteUpdaterTrial.Enabled:
+                    var change = Enum.Parse<Link025.Approval.Change>(step["updater".Length..]);
+                    reply = new TrialRegistration().Apply(change);
+                    break;
+#endif
+                case "gameHome":
+                    page.Dispose();
+                    await SignIn("one");
+                    StartInterface();
+                    await gamePage.Open();
+                    break;
+#if GAME_INSTALL_TRIAL
+                case "gameObserveLock":
+                    game.ObserveLock();
+                    break;
+                case "gameReservationKind":
+#if LAUNCHER_DOWNLOADS
+                    reply = "update_in_progress";
+#else
+                    reply = "simulator_busy";
+#endif
+                    break;
+                case "gameActivity":
+                    // Exercise the same entry points as the launcher without dispatching
+                    // any UI action, game, download or installer.
+                    var busy = UneekorLauncher.Link.LauncherActivity.CheckExit(false)?.kind;
+                    bool manual, start;
+                    using (var reservation = UneekorLauncher.Link.LauncherActivity.Begin(update: true))
+                        manual = reservation != null;
+                    using (var reservation = UneekorLauncher.Link.LauncherActivity.BeginStart("Gameday"))
+                        start = reservation != null;
+                    reply = System.Text.Json.JsonSerializer.Serialize(new { busy, manual, start });
+                    break;
+                case "gamePermission":
+                    reply = System.Text.Json.JsonSerializer.Serialize(game.Permission);
+                    break;
+                case "gameHostPid":
+                    reply = game.HostPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    break;
+                case "gameCaptured":
+                    game.Captured();
+                    break;
+                case "gameOther":
+                    await SignIn("two");
+                    break;
+#endif
+                case "gameReload":
+                    await gamePage.Reload();
+                    break;
+                case "gameCard":
+                    reply = await gamePage.ReadCard();
+                    break;
+                case string frame when frame.StartsWith("gameProgress ", StringComparison.Ordinal):
+                    gamePage.NotifyDownload(System.Text.Json.JsonSerializer.Serialize(new {
+                        requestId = "", status = "notification", message = "gameDayDownloadNotification",
+                        data = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(frame[13..])
+                    }));
+                    break;
+                case "gameCapture":
+                    reply = await gamePage.Capture();
+                    break;
+#endif
                 case "settings":
                     await OpenSettings();
+                    break;
+                case "settingsOffline":
+                    await OpenSettings(offline: true);
                     break;
                 case "switchAccount":
                     const string nextAccount = "two";
                     await SignIn(nextAccount);
                     await page.SwitchAccount(nextAccount);
                     break;
+                case "sameAccount":
+                    await page.CheckSettingsReplies(async () =>
+                    {
+                        await SignIn("three");
+                        StartInterface();
+                    });
+                    break;
                 case "startInterface":
                     StartInterface();
+                    break;
+                case "stopInterface":
+                    Ws.Stop();
                     break;
                 case "interfacePort":
                     reply = Ws.Port.ToString();
                     break;
                 case "update":
+                    if (update != null) throw new InvalidOperationException("Manual update already held");
                     update = (IDisposable)typeof(MainWindow).Assembly.GetType("UneekorLauncher.Link.LauncherActivity", true)!
                         .GetMethod("Begin", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [true])!;
+                    if (update == null) reply = "blocked";
                     break;
                 case "updated":
                     update!.Dispose();
@@ -223,6 +340,10 @@ internal static class Program
                     finally { vm._mainWebViewModel = null!; }
                     break;
                 case "observe":
+                    // The settings panel has its own test window. All controls must target the original launcher.
+                    if (app.MainWindow != window || app.Windows.OfType<MainWindow>().Single() != window ||
+                        interop.Handle != handle)
+                        throw new InvalidOperationException("Unexpected launcher window");
                     reply = !Native("IsWindowVisible") ? "tray" : Native("IsIconic") ? "minimized" :
                         !Native("HasExposedArea") ? "covered" : Native("IsZoomed") ? "maximized" : "normal";
                     break;

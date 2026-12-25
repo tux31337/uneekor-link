@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Version resources only. Never launch or load these placeholder PEs. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Product>Uneekor GameDay</Product>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+</Project>

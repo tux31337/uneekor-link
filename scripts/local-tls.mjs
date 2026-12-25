@@ -28,13 +28,17 @@ export async function createCertificates() {
     tls.setDefaultCACertificates([...tls.getCACertificates('default'), await readFile(root, 'utf8')]);
 }
 
-export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary, trustProxy = true, mockKey, windowControlsOnly, gameStart, updateTrial,
+export async function startAccountServer({ mode, endpoint, keyFile, ca, port = 0, binary, trustProxy = true, mockKey, windowControlsOnly, gameStart, gameUpdate, updateTrial,
     admin, database = join(scratch, 'link.sqlite3') }) {
     const server = launch('link-server', [], {
         LINK_MODE: mode, LINK_BIND: host, LINK_PORT: String(port), LINK_TRUST_PROXY: trustProxy ? '1' : '0',
         LINK_ACCOUNT_URL: endpoint,
         ...(windowControlsOnly ? { LINK_WINDOW_CONTROLS_ONLY: '1' } : {}),
         ...(gameStart ? { LINK_GAME_START: '1' } : {}),
+        ...(gameUpdate ? { LINK_TEST_GAME_UPDATE: '1' } : {}),
+        ...(gameUpdate && /^--game-download-(engine|setup)$/.test(process.argv[3]) ? { LINK_TEST_LAUNCHER_INSTALL: '1' } : {}),
+        ...(gameUpdate && ['--game-download-release', '--game-download-cache', '--game-download-registration',
+            '--game-download-review'].includes(process.argv[3]) ? { LINK_GAME_DOWNLOAD: '1' } : {}),
         ...(updateTrial ? { LINK_TEST_UPDATE: '1' } : {}),
         ...(admin?.catalog ? { LINK_AGENT_CATALOG: admin.catalog, LINK_AGENT_OPERATORS: admin.operators } : {}),
         ...(admin ? {

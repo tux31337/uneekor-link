@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Newtonsoft.Json.Linq;
 using UneekorLauncher.ViewModels;
 using UneekorLauncher.WebViewModule;
 using ZXing;
@@ -24,8 +25,9 @@ internal sealed class SettingsPage(MainWebViewModel bridge, string folder, Cance
     };
     private readonly WebView2 view = new();
     private int messages;
+    private string? settingsView;
 
-    internal async Task Load()
+    internal async Task Load(bool offline = false)
     {
         panel.Content = view;
         panel.Show();
@@ -60,7 +62,10 @@ internal sealed class SettingsPage(MainWebViewModel bridge, string folder, Cance
             if (request.GetProperty("module").GetString() != "advanced") return;
             switch (request.GetProperty("action").GetString())
             {
-                case "linkSettings": receive(sender, e); break;
+                case "linkSettings":
+                    settingsView = request.GetProperty("param").GetProperty("viewId").GetString();
+                    receive(sender, e);
+                    break;
                 case "getLauncherInfo":
                     web.PostWebMessageAsString(JsonSerializer.Serialize(new {
                         requestId = request.GetProperty("requestId").GetString(), status = "ok",
@@ -73,7 +78,98 @@ internal sealed class SettingsPage(MainWebViewModel bridge, string folder, Cance
             window.addEventListener('error', e => window.testError = e.error?.name ?? 'ScriptError');
             """);
         web.Navigate(Url);
-        await Wait(host == null ? Ready : $"({Ready}) || ({ExistingPc})");
+        if (offline)
+            await Wait("document.querySelector('[role=alert]') && !" + Qr);
+        else
+            await Wait(host == null ? Ready : $"({Ready}) || ({ExistingPc})");
+    }
+
+    // Hold the pipe continuation until the real WebView or account has changed.
+    // Only the request uses this context. The dispatcher keeps processing navigation.
+    private sealed class DeferredReply(SynchronizationContext ui) : SynchronizationContext
+    {
+        internal readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override void Post(SendOrPostCallback callback, object? state) =>
+            _ = Resume.Task.ContinueWith(_ => ui.Post(callback, state), TaskScheduler.Default);
+    }
+
+    internal async Task CheckSettingsReplies(Func<Task>? signInAgain = null)
+    {
+        const string otherPage = "https://app.local/settings/";
+        const string otherOrigin = "https://other.invalid/settings/link/";
+        var reply = typeof(MainWebViewModel).GetMethod("ReplyToLinkSettings", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<string, Protocol.WebMessageReceived, Task>>(bridge);
+        var model = bridge.MainViewModel.MainModel;
+        var owner = model.AccountOwner;
+        // A status request under a new ID would replace the Agent's last displayed view.
+        var viewId = settingsView ?? throw new InvalidOperationException("Missing settings view");
+        Task Request(string id, string source = Url, string? uid = null) =>
+            reply(source, new Protocol.WebMessageReceived("advanced", "linkSettings",
+                JObject.FromObject(new { ownerUid = uid ?? owner.Uid, viewId, operation = "status" }))
+                { RequestId = "probe-" + id });
+
+        async Task DuringRequest(string id, Func<Task> change)
+        {
+            var ui = SynchronizationContext.Current!;
+            var held = new DeferredReply(ui);
+            Task pending;
+            SynchronizationContext.SetSynchronizationContext(held);
+            try { pending = Request(id); }
+            finally { SynchronizationContext.SetSynchronizationContext(ui); }
+            if (pending.IsCompleted) throw new InvalidOperationException("Expected an in-flight settings request");
+            try { await change(); }
+            finally { held.Resume.SetResult(); }
+            await pending.WaitAsync(stop);
+        }
+
+        await view.ExecuteScriptAsync("""
+            window.probeReplies = [];
+            window.chrome.webview.addEventListener('message', function record(e) {
+                const {requestId, status, data} = JSON.parse(e.data);
+                if (!requestId?.startsWith('probe-')) return;
+                window.probeReplies.push([requestId, status, data != null, !!data?.qrPng]);
+                if (requestId === 'probe-end') window.chrome.webview.removeEventListener('message', record);
+            });
+            """);
+        if (signInAgain != null)
+        {
+            await DuringRequest("previous-login", signInAgain);
+            await Request("end");
+            await Wait("window.probeReplies.some(r => r[0] === 'probe-end')");
+            if (await view.ExecuteScriptAsync("window.probeReplies") !=
+                """[["probe-end","ok",true,false]]""")
+                throw new InvalidOperationException("Unexpected reply across sign-in");
+            return;
+        }
+        await Request("source", otherOrigin);
+        try
+        {
+            WebViewStaticHost.CurrentServerUrl = otherOrigin;
+            await Request("current-origin", otherOrigin);
+        }
+        finally { WebViewStaticHost.CurrentServerUrl = Url; }
+        await Request("page", otherPage);
+        await Request("owner", uid: "other");
+        await DuringRequest("navigated", () => view.ExecuteScriptAsync($"history.replaceState(null, '', '{otherPage}')"));
+        await Request("current-page");
+        await view.ExecuteScriptAsync($"history.replaceState(null, '', '{Url}')");
+        try
+        {
+            await DuringRequest("switched", () =>
+            {
+                model.AccountOwner = new UneekorLauncher.Models.AccountModel { Uid = "other" };
+                return Task.CompletedTask;
+            });
+        }
+        finally { model.AccountOwner = owner; }
+
+        // Wait for a valid QR reply after all earlier posts. Never return its contents to the driver.
+        await Request("end");
+        await Wait("window.probeReplies.some(r => r[0] === 'probe-end')");
+        if (await view.ExecuteScriptAsync("window.probeReplies") !=
+            """[["probe-owner","error",false,false],["probe-end","ok",true,true]]""")
+            throw new InvalidOperationException("Unexpected settings reply");
     }
 
     private async Task Wait(string condition)
@@ -159,6 +255,9 @@ internal sealed class SettingsPage(MainWebViewModel bridge, string folder, Cance
     {
         switch (step)
         {
+            case "settingsGuards":
+                await CheckSettingsReplies();
+                break;
             case "register":
                 await ShowRegistration();
                 return await Scan(false);

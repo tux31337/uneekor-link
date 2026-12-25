@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Reference Include="UneekorLauncher" HintPath="$(LINK_WPF_DIR)\UneekorLauncher.dll" ExternallyResolved="true"/>
+    <Reference Include="Newtonsoft.Json" HintPath="$(LINK_WPF_DIR)\Newtonsoft.Json.dll" />
+    <PackageReference Include="System.Text.Json" Version="10.0.3" />
+  </ItemGroup>
+  <Target Name="CheckLauncher" BeforeTargets="ResolveReferences" Condition="!Exists('$(LINK_WPF_DIR)\UneekorLauncher.dll')">
+    <Error Text="Build an isolated Debug launcher with GameUpdateTrial first." />
+  </Target>
+</Project>

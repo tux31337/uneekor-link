@@ -9,8 +9,31 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="$(LINK_WPF_DIR)\UneekorLauncher.dll;$(LINK_WPF_DIR)\Fleck.dll;$(LINK_WPF_DIR)\CommunityToolkit.Mvvm.dll;$(LINK_WPF_DIR)\Microsoft.Web.WebView2.Wpf.dll;$(LINK_WPF_DIR)\Microsoft.Web.WebView2.Core.dll" Private="false" ExternallyResolved="true" />
+    <Reference Include="$(LINK_WPF_DIR)\Newtonsoft.Json.dll" Private="false" ExternallyResolved="true" />
     <PackageReference Include="System.Text.Json" Version="10.0.3" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(GameUpdateTrial)' == 'true' and '$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);GAME_UPDATE_TRIAL</DefineConstants>
+    <DefineConstants Condition="'$(LauncherDownloads)' == 'true'">$(DefineConstants);LAUNCHER_DOWNLOADS</DefineConstants>
+    <DefineConstants Condition="'$(InstallTrialKit)' != ''">$(DefineConstants);GAME_INSTALL_TRIAL</DefineConstants>
+    <DefineConstants Condition="'$(InstallTrialKit)' != '' and '$(PcServiceKit)' == 'true' and '$(LauncherDownloads)' == 'true'">$(DefineConstants);PC_SERVICE_CHECK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GameUpdateTrial)' == 'true' and '$(Configuration)' == 'Debug'">
+    <Compile Include="../GameUpdateTrial/Trial.cs" />
+    <Compile Condition="'$(LauncherDownloads)' == 'true'" Include="../VerifyLauncherUpdate/Fixture.cs;../VerifyLauncherUpdate/PrivateRegistry.cs;../VerifyLauncherUpdate/RemoteUpdatePair.cs" />
+    <Compile Condition="'$(LauncherDownloads)' == 'true'" Include="../VerifyGameDaySetup/SetupPolicy.cs" />
+    <Compile Condition="'$(LauncherDownloads)' != 'true'" Include="../GameUpdateTrial/GameUpdateJob.cs;../GameUpdateTrial/GameUpdateCoordinator.cs;../GameUpdateTrial/InstallSafety.cs" />
+  </ItemGroup>
+  <!-- Only this Debug fixture trusts the publisher and manifests generated with its own kit. -->
+  <ItemGroup Condition="'$(GameUpdateTrial)' == 'true' and '$(Configuration)' == 'Debug' and '$(InstallTrialKit)' != ''">
+    <Compile Include="../GameUpdateTrial/SignedDownload.cs" />
+    <Compile Condition="'$(LauncherDownloads)' != 'true'" Include="../GameUpdateTrial/StagingPlan.cs;../GameUpdateTrial/DownloadCheckpoint.cs;../GameUpdateTrial/PackageDownload.cs" />
+    <Compile Include="../InstallTrial/Channel.cs;../InstallTrial/Engine.cs;../InstallTrial/Package.cs;../InstallTrial/InstallServiceClient.cs" />
+    <Compile Condition="'$(PcServiceKit)' == 'true'" Include="../InstallTrial/GuestManager.cs" />
+    <EmbeddedResource Include="$(InstallTrialKit)/publisher.cer" LogicalName="publisher" />
+    <EmbeddedResource Include="$(InstallTrialKit)/release1;$(InstallTrialKit)/release2;$(InstallTrialKit)/signature1;$(InstallTrialKit)/signature2" LogicalName="%(Filename)" />
+    <None Include="$(InstallTrialKit)/Link025Lab/*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
   </ItemGroup>
   <Target Name="CheckLauncher" BeforeTargets="ResolveReferences" Condition="!Exists('$(LINK_WPF_DIR)\UneekorLauncher.dll')">
     <Error Text="Set LINK_WPF_DIR to the isolated x64 launcher build directory." />
