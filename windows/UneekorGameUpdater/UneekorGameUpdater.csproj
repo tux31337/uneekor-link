@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ProbeFile>$(MSBuildProjectDirectory)\Control.exe</ProbeFile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ProbeFile)' != '' and '$(Configuration)' == 'Debug'">
+    <EmbeddedResource Include="$(ProbeFile)" LogicalName="Control" />
+  </ItemGroup>
+  <Target Name="RequireTrialKit" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(Configuration)' != 'Debug' or !Exists('$(ProbeFile)')" Text="Only the isolated signed GameDay test kit is supported." />
+  </Target>
+</Project>

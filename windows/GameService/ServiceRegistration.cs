@@ -8,7 +8,7 @@ using UneekorLauncher.Link.GameUpdates;
 namespace Uneekor.RefineUpdater;
 
 // The only elevated entry point outside Program Files. It can install only its own
-// binary and the two fixed actions. No launcher or user-supplied program is copied.
+// binary and the fixed per-product actions. No launcher or user-supplied program is copied.
 internal static class ServiceRegistration
 {
     private static readonly SecurityIdentifier Admin = new(WellKnownSidType.BuiltinAdministratorsSid, null);
@@ -71,8 +71,8 @@ internal static class ServiceRegistration
         dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
         scheduler.Connect();
         object folder = scheduler.GetFolder(@"\");
-        bool[] products = [true, false];
-        if (Path.Exists(GameService.Root) || products.Any(view => Setup.Find(folder, RefinePackage.TaskName(view)) != null))
+        var products = Enum.GetValues<InstallProduct>();
+        if (Path.Exists(GameService.Root) || products.Any(product => Setup.Find(folder, RefinePackage.TaskName(product)) != null))
             return 13;
 
         // SCM creation is exclusive. Never edit an existing registration, even on a race.
@@ -81,7 +81,7 @@ internal static class ServiceRegistration
             "DisplayName=", "Uneekor Launcher - Game Installation (Internal 025)");
         int stage = 14;
         bool created = false;
-        var attempted = new List<bool>();
+        var attempted = new List<InstallProduct>();
         try
         {
             CreateRoot(user);
@@ -90,10 +90,10 @@ internal static class ServiceRegistration
             Write(GameService.Receipt, JsonSerializer.SerializeToUtf8Bytes(saved));
             Deployment.Verify();
             stage = 15;
-            foreach (bool view in products)
+            foreach (var product in products)
             {
-                attempted.Add(view);
-                if (Setup.Apply((object)scheduler, folder, user, view, false, () => true) != 0)
+                attempted.Add(product);
+                if (Setup.Apply((object)scheduler, folder, user, product, false, () => true) != 0)
                     throw new InvalidOperationException("action_registration");
             }
             stage = 16;
@@ -113,8 +113,8 @@ internal static class ServiceRegistration
                 if (service.Status == ServiceControllerStatus.Running) service.Stop();
                 service.WaitForStatus(ServiceControllerStatus.Stopped, Limit);
             }
-            foreach (bool view in attempted)
-                if (Setup.Apply((object)scheduler, folder, user, view, true, () => false) != 0) return 17;
+            foreach (var product in attempted)
+                if (Setup.Apply((object)scheduler, folder, user, product, true, () => false) != 0) return 17;
             ConfigureScm("delete", GameService.Name);
             if (created)
             {
@@ -132,7 +132,7 @@ internal static class ServiceRegistration
         string.Equals(receiptHash, expected, StringComparison.OrdinalIgnoreCase) && old != next;
 
     // Only an explicit same-user elevation can approve a different build. The
-    // SCM entry, fixed actions, ACLs and every install claim stay in place.
+    // SCM entry, existing actions, ACLs and every install claim stay in place.
     private static int Renew(SecurityIdentifier user, GameService.Registration next, string source, string expected)
     {
         using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
@@ -147,13 +147,24 @@ internal static class ServiceRegistration
             Deployment.VerifyService();
             if (!CanRenew(GameService.Registration.Read(), next, GameService.Digest(GameService.Receipt), expected))
                 throw new UnauthorizedAccessException();
-            RefineTask.Approved(true);
-            RefineTask.Approved(false);
+            RefineTask.Approved(InstallProduct.View);
+            RefineTask.Approved(InstallProduct.RefinePlus);
         }
         Deployment.VerifyService();
         using var exclusive = new FileStream(Path.Combine(GameService.Root, "renew.lock"), FileMode.CreateNew,
             FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
         CheckExisting();
+        dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
+        scheduler.Connect();
+        object folder = scheduler.GetFolder(@"\");
+        var actions = new[] { InstallProduct.GameDay, InstallProduct.RefineSetup };
+        var missing = new List<InstallProduct>();
+        foreach (var product in actions)
+        {
+            if (Setup.Find(folder, RefinePackage.TaskName(product)) == null) missing.Add(product);
+            else RefineTask.Approved(product);
+        }
+        var added = new List<InstallProduct>();
         using var service = new ServiceController(GameService.Name);
         string suffix = "." + Guid.NewGuid().ToString("N");
         string image = GameService.Executable, receipt = GameService.Receipt;
@@ -177,6 +188,13 @@ internal static class ServiceRegistration
             File.Replace(pending, receipt, oldReceipt);
             Deployment.Verify();
             next.Verify(user, next.Launcher);
+            // Only an explicitly approved service renewal can add missing actions.
+            foreach (var product in missing)
+            {
+                if (Setup.Apply((object)scheduler, folder, user, product, false, () => true, () => added.Add(product)) != 0)
+                    throw new InvalidOperationException("setup_registration");
+            }
+            foreach (var product in actions) RefineTask.Approved(product);
             Start();
             return 0;
         }
@@ -189,6 +207,7 @@ internal static class ServiceRegistration
             service.WaitForStatus(ServiceControllerStatus.Stopped, Limit);
             if (File.Exists(oldReceipt)) File.Replace(oldReceipt, receipt, null);
             if (File.Exists(oldImage)) File.Replace(oldImage, image, null);
+            foreach (var product in added) Setup.Apply((object)scheduler, folder, user, product, true, () => false);
             Deployment.VerifyService();
             Start();
             return 18;

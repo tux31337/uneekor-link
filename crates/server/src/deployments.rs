@@ -538,6 +538,7 @@ mod tests {
             sessions.insert(
                 id,
                 Session {
+                    management: Default::default(),
                     downloads: None,
                     id: Uuid::new_v4(),
                     owner: name.into(),

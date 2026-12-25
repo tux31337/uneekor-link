@@ -8,6 +8,7 @@ pub(crate) struct Origin<'a> {
     pub controller: &'a str,
     pub session: Uuid,
     pub instance: Uuid,
+    pub grant: Option<&'a str>,
 }
 
 impl Store {
@@ -23,6 +24,12 @@ impl Store {
                PRIMARY KEY(device,job), UNIQUE(device,request_key)
              );",
         )?;
+        if !db.column_exists(None, "game_downloads", "management_grant")? {
+            db.execute(
+                "ALTER TABLE game_downloads ADD COLUMN management_grant TEXT",
+                [],
+            )?;
+        }
         if !db.column_exists(None, "game_downloads", "cancel_key")? {
             db.execute("ALTER TABLE game_downloads ADD COLUMN cancel_key TEXT", [])?;
         }
@@ -33,6 +40,24 @@ impl Store {
             )?;
         }
         Ok(())
+    }
+
+    pub(crate) fn verifying_game_setup(&self, device: &str, job: Uuid) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_downloads WHERE device=?1 AND job=?2
+               AND json_extract(snapshot,'$.phase')='verifying' AND permit_ms IS NULL
+               AND context_lost=0 AND cancel_key IS NULL AND denial IS NULL)",
+            params![device, job.to_string()],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(crate) fn game_install_permitted(&self, device: &str, job: Uuid) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_downloads WHERE device=?1 AND job=?2 AND permit_ms IS NOT NULL)",
+            params![device, job.to_string()],
+            |row| row.get(0),
+        )?)
     }
 
     // The decision and cancellation compete for a single durable transition.
@@ -113,8 +138,8 @@ impl Store {
             }
             if tx.execute(
                 "INSERT OR IGNORE INTO game_downloads
-                 (device,job,request_key,controller,session,instance,seq,snapshot)
-                 VALUES (?1,?2,?3,?4,?5,?6,1,?7)",
+                 (device,job,request_key,controller,session,instance,seq,snapshot,management_grant)
+                 VALUES (?1,?2,?3,?4,?5,?6,1,?7,?8)",
                 params![
                     origin.device,
                     id,
@@ -122,7 +147,8 @@ impl Store {
                     origin.controller,
                     session,
                     instance,
-                    status
+                    status,
+                    origin.grant
                 ],
             )? != 1
             {
@@ -154,7 +180,9 @@ impl Store {
             let prior = serde_json::from_str::<Job>(&saved)?;
             if job.release_id != prior.release_id
                 || job.total != prior.total
+                || job.received < prior.received
                 || job.starts < prior.starts
+                || (prior.phase == Phase::Checking && job.phase == Phase::Installing)
                 || (job.starts > 0 && permit.is_none())
                 || (job.seq > seq
                     && matches!(
@@ -231,9 +259,35 @@ mod tests {
     }
 
     #[test]
+    fn upgrading_an_existing_pc_preserves_its_job_without_inventing_consent() -> Result<()> {
+        let (mut db, device, controller) = registered()?;
+        let job = initial_job();
+        let start = Uuid::new_v4();
+        let origin = Origin {
+            grant: None,
+            device: &device,
+            controller: &controller,
+            session: Uuid::new_v4(),
+            instance: Uuid::new_v4(),
+        };
+        assert!(db.observe_game_download(origin, Some(start), &job, None)?);
+        // Reproduce the previous schema on the test's private in-memory connection.
+        db.0.execute_batch("ALTER TABLE game_downloads DROP COLUMN management_grant")?;
+        let db = Store::open_shared(db.0)?;
+        assert_eq!(db.identify(&digest("pc"))?.unwrap().0, device);
+        assert!(db.owns("owner", &device)?);
+        assert_eq!(db.game_replay(&device, start)?, Some(job.job_id));
+        assert!(db.transfer_authorized(&device, job.job_id, None)?);
+        assert!(!db.transfer_authorized(&device, job.job_id, Some("new"))?);
+        assert!(db.last_launcher(&device)?.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn product_staging_keeps_total_and_cancellation_separate_from_install() -> Result<()> {
         let (mut db, device, controller) = registered()?;
         let origin = || Origin {
+            grant: None,
             device: &device,
             controller: &controller,
             session: Uuid::from_u128(10),
@@ -249,6 +303,12 @@ mod tests {
         job.total -= 1;
         job.received = 5_000_000_000;
         assert!(db.observe_game_download(origin(), None, &job, None)?);
+        job.seq += 1;
+        job.phase = Phase::Paused;
+        job.received -= 1;
+        assert!(!db.observe_game_download(origin(), None, &job, None)?);
+        job.received += 1;
+        assert!(db.observe_game_download(origin(), None, &job, None)?);
         let key = Uuid::new_v4();
         assert!(!db.record_game_cancel(&device, job.job_id, key, true)?);
         assert!(db.record_game_cancel(&device, job.job_id, key, false)?);
@@ -262,6 +322,7 @@ mod tests {
         let session = Uuid::new_v4();
         let instance = Uuid::new_v4();
         let origin = || Origin {
+            grant: None,
             device: &device,
             controller: &controller,
             session,
@@ -307,6 +368,7 @@ mod tests {
     fn changing_controller_session_or_window_permanently_loses_the_origin() -> Result<()> {
         let (mut db, device, controller) = registered()?;
         let original = || Origin {
+            grant: None,
             device: &device,
             controller: &controller,
             session: Uuid::from_u128(1),
@@ -375,6 +437,7 @@ mod tests {
                 release_id: job.release_id.clone(),
             };
             let origin = Origin {
+                grant: None,
                 device: &device,
                 controller: &controller,
                 session: target.session,
@@ -404,6 +467,7 @@ mod tests {
                 !cancel
             );
             db = Store::open_shared(db.0)?;
+            assert_eq!(db.game_install_permitted(&device, job.job_id)?, !cancel);
             assert!(!db.permit_game_install(&device, &controller, &target, 3)?);
             assert_eq!(
                 db.record_game_cancel(&device, job.job_id, key, true)?,
@@ -418,6 +482,7 @@ mod tests {
         let (mut db, device, controller) = registered()?;
         let session = Uuid::new_v4();
         let origin = |instance| Origin {
+            grant: None,
             device: &device,
             controller: &controller,
             session,

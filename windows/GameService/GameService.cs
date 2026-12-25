@@ -97,10 +97,10 @@ internal static class GameService
     }
 
     // Neither endpoint accepts a filename, arguments, a URL or an arbitrary release.
-    internal static byte[] Frame(bool view, Guid job, int launcher)
+    internal static byte[] Frame(InstallProduct product, Guid job, int launcher)
     {
-        if (job == Guid.Empty || launcher <= 0) throw new InvalidDataException();
-        return [(byte)(view ? 1 : 2), .. job.ToByteArray(), .. BitConverter.GetBytes(launcher)];
+        if (!Enum.IsDefined(product) || job == Guid.Empty || launcher <= 0) throw new InvalidDataException();
+        return [(byte)product, .. job.ToByteArray(), .. BitConverter.GetBytes(launcher)];
     }
 
     internal static Task Exchange(string name, byte[] frame, CancellationToken stop) =>
@@ -133,7 +133,7 @@ internal static class GameService
         approved = true;
     }
 
-    internal static Task Request(bool view, Guid job, CancellationToken stop) =>
-        Exchange(Pipe, Frame(view, job, Environment.ProcessId), stop);
+    internal static Task Request(InstallProduct product, Guid job, CancellationToken stop) =>
+        Exchange(Pipe, Frame(product, job, Environment.ProcessId), stop);
 #endif
 }

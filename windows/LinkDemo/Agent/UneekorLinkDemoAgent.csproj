@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);LINK_INTERNAL_DEMO</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Agent/*.cs" />
+    <Compile Include="../../Shared/*.cs" Exclude="../../Shared/ViewSetupConsent.cs" />
+    <Compile Include="../DemoLayout.cs;../DemoClient.cs" />
+    <PackageReference Include="Serilog" Version="4.4.0" />
+  </ItemGroup>
+</Project>

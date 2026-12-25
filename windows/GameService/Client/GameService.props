@@ -15,8 +15,10 @@
     <Reference Include="Interop.IWshRuntimeLibrary" HintPath="$(MSBuildProjectDirectory)\obj\x64\Debug\Interop.IWshRuntimeLibrary.dll" Private="true" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="Link\AgentPipe.cs;Link\GameUpdates\GameDayRefinePackage.cs;Link\GameUpdates\GameDayRefineClient.cs;Link\GameUpdates\GameDayRefine.cs;Link\GameUpdates\GameDayDownload.cs" />
-    <Compile Include="$(GameServiceRoot)..\Shared\AgentPipe.cs;$(GameServiceRoot)GameService.cs;$(GameServiceRoot)InstallClaims.cs;$(MSBuildThisFileDirectory)*.cs" />
+    <Compile Remove="Link\AgentPipe.cs;Link\GameUpdates\GameDayRefineTask.cs;Link\GameUpdates\GameDayRefinePackage.cs;Link\GameUpdates\GameDayRefineClient.cs;Link\GameUpdates\GameDayRefine.cs;Link\GameUpdates\GameDayDownload.cs" />
+    <Compile Remove="Link\GameUpdates\GameDayJournal.cs;Link\GameUpdates\PackageDownload.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayJournal.cs;$(GameUpdateRoot)PackageDownload.cs" />
+    <Compile Include="$(GameServiceRoot)..\Shared\AgentPipe.cs;$(GameServiceRoot)GameService.cs;$(GameServiceRoot)InstallClaims.cs;$(GameServiceRoot)GameDayPackage.cs;$(GameServiceRoot)RefineSetupPackage.cs;$(GameUpdateRoot)GameDayRefineTask.cs;$(MSBuildThisFileDirectory)*.cs" />
     <Compile Include="$(GameUpdateRoot)GameDayRefinePackage.cs;$(GameUpdateRoot)GameDayRefineClient.cs;$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayDownload.cs" />
     <Compile Include="$(GameServiceRoot)..\..\scripts\wpf-pilot\registration\RegistrationFlow.cs;$(GameServiceBuild)\GameServicePin.g.cs" />
     <Content Include="$(GameServiceBuild)\service\UneekorGameService.exe" Link="GameService\UneekorGameService.exe" CopyToOutputDirectory="PreserveNewest" />

@@ -52,8 +52,12 @@ internal static class Program
             var folder = Path.GetDirectoryName(AgentPipe.Config)!;
 #if LINK_GAME_SERVICE
             using var parent = GameAgent.Parent(args);
+            bool first = true;
+            using var resident = GameAgent.Resident ? GameAgent.ReserveResident(out first) : null;
+            if (!first) return 0;
             bool check = false;
-            using var lease = GameAgent.Acquire(parent);
+            using var lease = await AcquireGameProfile(parent);
+            resident?.Set();
 #else
 #if LINK_INTERNAL_DEMO
             using var parent = ViewSetupConsent.Parent(args);
@@ -79,7 +83,7 @@ internal static class Program
 #endif
             if (!sameAgent || !string.Equals(Path.GetFileName(pipe.Launcher), launcherName, StringComparison.OrdinalIgnoreCase)) return 2;
 #if LINK_GAME_SERVICE
-            var config = new Configuration(GameAgent.Origin, null, false);
+            var config = new Configuration(GameAgent.Origin, null, GameAgent.Resident);
 #elif LINK_INTERNAL_DEMO
             var config = new Configuration(new Uri(DemoLayout.Origin), null, false);
 #else
@@ -125,7 +129,20 @@ internal static class Program
             var initialize = !shared && !pending && args is ["--initialize"];
             if (!File.Exists(path) && !initialize) return 3;
             using var lifetime = new CancellationTokenSource();
-#if LINK_INTERNAL_DEMO || LINK_GAME_SERVICE
+#if LINK_GAME_SERVICE
+            // Releasing the opt-in hands the original profile back to its installed watcher.
+            using var monitor = resident == null ? null : new System.Threading.Timer(_ => {
+                try { if (GameAgent.StillEnabled()) return; }
+                catch (Exception) { }
+                try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
+            }, null, 3000, 3000);
+            if (resident == null)
+            {
+                parent!.Exited += (_, _) => lifetime.Cancel();
+                parent.EnableRaisingEvents = true;
+                if (parent.HasExited) return 0;
+            }
+#elif LINK_INTERNAL_DEMO
             parent.Exited += (_, _) => lifetime.Cancel();
             parent.EnableRaisingEvents = true;
             if (parent.HasExited) return 0;
@@ -197,6 +214,22 @@ internal static class Program
         catch (Exception) { return 1; }
     }
 
+#if LINK_GAME_SERVICE
+    private static async Task<FileStream> AcquireGameProfile(System.Diagnostics.Process? parent)
+    {
+        // Windows may start the existing updater and this opt-in at the same logon.
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return GameAgent.Acquire(parent); }
+            catch (Exception error) when (GameAgent.Resident && attempt < 10 &&
+                error is IOException or InvalidOperationException)
+            {
+                await Task.Delay(500);
+            }
+        }
+    }
+#endif
+
     internal static FileStream? ReserveInstalledProfile(string folder, string installed)
     {
         if (string.Equals(folder, installed, StringComparison.OrdinalIgnoreCase) ||
@@ -223,16 +256,19 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
     internal sealed record Status(
         [property: JsonRequired] Guid? device_id, [property: JsonRequired] string? name,
         [property: JsonRequired] string? owner_hint, [property: JsonRequired] bool qr_active,
-        [property: JsonRequired] Guid? claim_id, [property: JsonRequired] string? applicant_hint, bool setup_complete = false);
+        [property: JsonRequired] Guid? claim_id, [property: JsonRequired] string? applicant_hint, bool setup_complete = false, string? management = null);
     private sealed record Issue(string qr, int expires_in);
     private sealed record Active(Guid View, Guid? Device, string Qr, long Expires, Guid? Claim = null);
     private Active? active;
     private (Guid View, Guid? Device)? displayed;
+    private (Guid View, Guid Device, Guid Login, string State)? managementView;
     private volatile string? commandDevice;
 
-    internal async Task<Status> Read(CancellationToken stop)
+    internal async Task<Status> Read(CancellationToken stop, Guid? login = null)
     {
-        using var result = await http.GetAsync("v1/pc", stop);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "v1/pc");
+        if (login.HasValue) request.Headers.Add("Link-Management-Login", login.Value.ToString("D"));
+        using var result = await http.SendAsync(request, stop);
         result.EnsureSuccessStatusCode();
         var status = await result.Content.ReadFromJsonAsync<Status>(stop) ?? throw new InvalidDataException();
         if (status.device_id == Guid.Empty || (status.device_id == null && status.owner_hint != null) ||
@@ -249,7 +285,7 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
         using var bound = new HttpMessageInvoker(new RegistrationSocket(socket, this, device, lifetime));
         var id = device.ToString("D");
         commandDevice = id;
-        try { await connection.RunAsync(origin, bound, token, Path.Combine(folder, id), lifetime.Token); }
+        try { await connection.RunAsync(origin, bound, token, Path.Combine(folder, id), lifetime.Token, device); }
         finally { commandDevice = null; }
     }
 
@@ -305,6 +341,7 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
         if (request.Operation == "cancel")
         {
             if (displayed?.View == view) displayed = null;
+            if (managementView?.View == view) managementView = null;
             if (active?.View == view)
             {
                 var qr = active.Qr;
@@ -314,13 +351,28 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
             }
             return new("checking", "", false);
         }
-        var state = await Read(stop);
+        var state = await Read(stop, request.Login);
         var name = state.name ?? Environment.MachineName;
         var online = state.device_id is Guid id && commandDevice == id.ToString("D") && connection.IsConnected;
         if (active?.Device != state.device_id || (!state.qr_active && state.claim_id == null)) active = null;
         if (active != null && active.View != view) return new("busy", name, online, state.owner_hint);
         switch (request.Operation)
         {
+            case "approveManagement" or "revokeManagement" when active == null:
+                bool approve = request.Operation == "approveManagement";
+                if (!online || state.device_id is not Guid deviceId || request.Login is not Guid login ||
+                    (approve ? state.management != "required" : state.management is not ("approved" or "inactive")) ||
+                    managementView != (view, deviceId, login, state.management))
+                    throw new InvalidDataException();
+                managementView = null;
+                using (var change = new HttpRequestMessage(HttpMethod.Post, "v1/pc/management"))
+                {
+                    change.Headers.Add("Link-Management", "1");
+                    change.Content = JsonContent.Create(new { device_id = deviceId, login, approve });
+                    using var response = await http.SendAsync(change, stop);
+                    response.EnsureSuccessStatusCode();
+                    return new("checking", name, online);
+                }
             case "create" when active == null:
                 // A late share click from a retired PC must not create an Owner QR.
                 if (displayed != (view, state.device_id)) return new("checking", name, false);
@@ -341,6 +393,9 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
                 }
             case "status":
                 displayed = (view, state.device_id);
+                managementView = active == null && online && state.device_id is Guid registered &&
+                    request.Login is Guid scope && state.management is "required" or "approved" or "inactive"
+                    ? (view, registered, scope, state.management) : null;
                 if (active != null)
                 {
                     if (state.claim_id != null && state.applicant_hint != null)
@@ -351,7 +406,7 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
                     if (state.qr_active)
                         return new("pending", name, online, state.owner_hint, Qr: active.Qr, Expires: active.Expires);
                 }
-                return new(state.device_id == null ? "ready" : "registered", name, online, state.owner_hint);
+                return new(state.device_id == null ? "ready" : "registered", name, online, state.owner_hint, Management: managementView?.State);
             default: throw new InvalidDataException();
         }
     }

@@ -15,14 +15,15 @@ static void Expect(bool condition, string test)
 Expect(Deployment.ConsoleOwner(user), "Use the active Windows desktop account");
 #if LINK_GAME_SERVICE
 Expect(RefinePackage.Helper == GameService.Executable &&
-    RefinePackage.TaskName(true) == GameService.Name + ".VIEW" &&
-    RefinePackage.TaskName(false) == GameService.Name + ".RefinePlus", "service-only actions");
+    RefinePackage.TaskName(InstallProduct.GameDay) == GameService.Name + ".GameDay" &&
+    RefinePackage.TaskName(InstallProduct.View) == GameService.Name + ".VIEW" &&
+    RefinePackage.TaskName(InstallProduct.RefinePlus) == GameService.Name + ".RefinePlus", "service-only actions");
 Expect(RefinePackage.Load() == RefinePackage.Observed, "internal signed Refine+ inventory");
 #elif LINK_INTERNAL_DEMO
 Expect(!ViewSetupConsent.Enabled && !ViewSetupConsent.Desktop, "unprotected client");
 Expect(RefinePackage.Launcher == DemoLayout.Launcher &&
-    RefinePackage.TaskName(true).StartsWith("UneekorLinkDemo025-") &&
-    RefinePackage.TaskName(false).StartsWith("UneekorLinkDemo025-"), "demo-only paths and tasks");
+    RefinePackage.TaskName(InstallProduct.View).StartsWith("UneekorLinkDemo025-") &&
+    RefinePackage.TaskName(InstallProduct.RefinePlus).StartsWith("UneekorLinkDemo025-"), "demo-only paths and tasks");
 #else
 const string original = @"C:\Uneekor\Launcher\UneekorLauncher.exe";
 Expect(ViewSetupConsent.Select(original, true, false, false) == RefinePackage.Launcher, "protected launcher after restart");
@@ -41,12 +42,12 @@ const System.Security.AccessControl.AccessControlSections sections =
 Expect(RefineTask.Protected(programFiles.GetAccessControl(sections).GetSecurityDescriptorSddlForm(sections)), "Program Files ACL");
 dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
 scheduler.Connect();
-foreach (bool view in new[] { true, false })
+foreach (var product in Enum.GetValues<InstallProduct>())
 {
-    var store = new TrialFolder((object)scheduler, view, user);
-    int Install(bool allowed = true) => Setup.Apply((object)scheduler, store, user, view, false, () => allowed);
-    int Remove() => Setup.Apply((object)scheduler, store, user, view, true, () => throw new InvalidOperationException());
-    void Request() => RefineTask.Demand(store, view, user);
+    var store = new TrialFolder((object)scheduler, product, user);
+    int Install(bool allowed = true) => Setup.Apply((object)scheduler, store, user, product, false, () => allowed);
+    int Remove() => Setup.Apply((object)scheduler, store, user, product, true, () => throw new InvalidOperationException());
+    void Request() => RefineTask.Demand(store, product, user);
     void Denied()
     {
         int starts = store.Starts;
@@ -61,7 +62,7 @@ foreach (bool view in new[] { true, false })
     Request();
     Expect(store.Writes == 1 && store.Starts == 2, "no second setup");
     store.Running = true;
-    RefineTask.Check(store, view, user, running: true);
+    RefineTask.Check(store, product, user, running: true);
     Denied();
     Expect(Remove() == 3 && Install() == 3, "active task");
     store.Running = false;
@@ -90,11 +91,11 @@ foreach (bool view in new[] { true, false })
     Expect(Remove() == 0 && Remove() == 0 && !store.Present, "idempotent removal");
     store.DisableOnSave = true;
     Expect(Install() == 3 && !store.Present, "failed registration rolled back");
-    Console.WriteLine($"{RefineTask.Source(view)}: native XML validated, simulated registration x1, demand x2, changes rejected, removal and rollback OK");
+    Console.WriteLine($"{RefineTask.Source(product)}: native XML validated, simulated registration x1, demand x2, changes rejected, removal and rollback OK");
 }
 Console.WriteLine("No system tasks created, no elevation or game execution.");
 
-internal sealed class TrialFolder(object service, bool view, SecurityIdentifier user)
+internal sealed class TrialFolder(object service, InstallProduct product, SecurityIdentifier user)
 {
     public dynamic Definition { get; private set; } = null!;
     public bool Present => Definition != null;
@@ -104,7 +105,7 @@ internal sealed class TrialFolder(object service, bool view, SecurityIdentifier 
     public int State => Running ? 4 : Enabled ? 3 : 1;
     public string Descriptor = "";
     public string GetSecurityDescriptor(int mask) => mask == 5 ? Descriptor : throw new ArgumentException();
-    public TrialFolder GetTask(string name) => Present && name == RefinePackage.TaskName(view)
+    public TrialFolder GetTask(string name) => Present && name == RefinePackage.TaskName(product)
         ? this : throw new FileNotFoundException();
     public void DeleteTask(string name, int flags)
     {
@@ -115,7 +116,7 @@ internal sealed class TrialFolder(object service, bool view, SecurityIdentifier 
     public void RegisterTaskDefinition(string name, dynamic spec, int flags, string account,
         object? password, int logon, string acl)
     {
-        if (name != RefinePackage.TaskName(view) || account != user.Value || password != null ||
+        if (name != RefinePackage.TaskName(product) || account != user.Value || password != null ||
             logon != 3 || acl != RefineTask.Descriptor(user) || Present) throw new InvalidDataException();
         dynamic scheduler = service;
         // Only the native validator sees the XML. Never pass any write flag to Windows.

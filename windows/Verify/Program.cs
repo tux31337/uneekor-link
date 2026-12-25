@@ -27,8 +27,10 @@ using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(countActions ?
 var token = stop.Token;
 var session = new LinkSession();
 var view = Guid.NewGuid();
-var reclaim = args[0] == "reclaim";
-var owner = args[0] == "owner" || reclaim;
+var cold = args.Length == 0;
+if (cold) Check(File.Exists(Path.Combine(folder, "test-management-cold")), "isolated cold launch");
+var reclaim = !cold && args[0] == "reclaim";
+var owner = cold || args[0] == "owner" || reclaim;
 var ownerHint = reclaim ? "tw****@example.com" : "on****@example.com";
 if (args is ["--pending"])
 {
@@ -41,8 +43,38 @@ var instance = Guid.NewGuid();
 var revision = Guid.NewGuid();
 var changedRevision = Guid.NewGuid();
 var exitTest = Path.Combine(folder, "test-exit");
+var management = File.Exists(Path.Combine(folder, "test-management")) ? new RemoteManagement(instance) : null;
+if (cold) Check(management != null, "management fixture");
+if (management != null)
+{
+    Check(owner && new Uri(Required("LINK_TEST_ORIGIN")).IsLoopback &&
+        Required("UNEEKOR_LINK_AGENT_CONFIG") == AgentPipe.Config, "isolated management PC");
+    if (!cold) await session.BeforeTokenUpdateAsync("player", "", true);
+}
 _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, cancellation) =>
 {
+    if (management != null)
+    {
+        if (request.Sample && request.Action == LinkAction.LauncherStatus && request.ManagementDevice is Guid device)
+            return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance,
+                management: management.Sample(device, session.Login, true, null));
+        if (request.Action == LinkAction.Open)
+            Check(request.Management is { } permit && management.AllowsWindow(permit, session.Login, true), "open permit");
+        if (request.Action == LinkAction.Exit)
+        {
+            Check(!request.Sample && request.Instance == instance && request.Management is { } exitPermit &&
+                management.AllowsWindow(exitPermit, session.Login, false), "exit permit");
+            return new("exit_accepted");
+        }
+        if (request.Action == LinkAction.GameDownload && request.Download is { } frame)
+        {
+            var caller = new SoftwareRequest(frame.GetProperty("call_id").GetGuid(), Guid.Empty,
+                frame.GetProperty("requester_tag").GetString()!);
+            Check(caller.Matches("one") && management.AllowsDownload(frame, frame.GetProperty("device_id").GetGuid(),
+                session.Login, caller), "management permit");
+            return new("game_download", download: JsonSerializer.SerializeToElement(new { job = (string?)null }));
+        }
+    }
     if (!request.Sample && countActions)
         await File.AppendAllTextAsync(Path.Combine(folder, "actions"), request.Action + "\n", cancellation);
     if (File.Exists(Path.Combine(folder, "test-games")))
@@ -115,10 +147,10 @@ _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, canc
     return new WindowResult(kind, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 }, token, async (_, reply, cancellation) =>
 {
-    // The test host accepted Exit, then failed during cleanup. The Agent must check its exit code.
+    // The abnormal-exit fixture fails after acknowledging Exit. The management fixture exits normally.
     if (reply.kind != "exit_accepted") return;
     await Task.Delay(200, cancellation);
-    Environment.Exit(7);
+    Environment.Exit(management == null ? 7 : 0);
 }));
 if (args is ["--registered-launcher"])
 {
@@ -138,6 +170,17 @@ async Task<LinkSettings> Wait(string state)
         if (result?.state == state) return result;
         await Task.Delay(750, token);
     }
+}
+if (cold)
+{
+    // Exercise the real Agent's wait for a login restored after the window pipe opens.
+    await Task.Delay(1000, token);
+    await session.BeforeTokenUpdateAsync("player", "", true);
+    while (!File.Exists(Path.Combine(folder, "revokeManagement"))) await Task.Delay(50, token);
+    Check((await Wait("registered")).management == "approved", "approval survived cold launch");
+    Check(await session.SharedSettingsAsync(view, "revokeManagement") != null, "cold revoke");
+    while (File.Exists(Path.Combine(folder, "test-management-cold"))) await Task.Delay(50, token);
+    return;
 }
 var first = await Wait(owner ? "ready" : "registered");
 Check(first.shared && (owner ? first.ownerHint == null : first.ownerHint == "on****@example.com"), "masked owner");
@@ -193,4 +236,14 @@ var registered = await Wait("registered");
 Check(registered.pcName == name && registered.ownerHint == ownerHint, "registered");
 // The parent harness owns this ephemeral directory. No credentials or QR on stdout.
 File.WriteAllText(Path.Combine(Path.GetDirectoryName(AgentPipe.Config)!, args[0] + ".test"), controller);
+if (management != null)
+{
+    foreach (var (state, operation) in new[] { ("required", "approveManagement"), ("approved", "revokeManagement") })
+    {
+        while (!File.Exists(Path.Combine(folder, operation))) await Task.Delay(50, token);
+        Check((await Wait("registered")).management == state, state);
+        Check(await session.SharedSettingsAsync(Guid.NewGuid(), operation) == null, "unseen settings view");
+        Check(await session.SharedSettingsAsync(view, operation) != null, operation);
+    }
+}
 await Task.Delay(Timeout.Infinite, token);

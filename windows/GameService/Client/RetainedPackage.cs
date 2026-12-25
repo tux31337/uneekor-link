@@ -1,41 +1,113 @@
 #nullable enable
 using System;
 using System.IO;
-using System.Linq;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace UneekorLauncher.Link.GameUpdates;
 
-internal static class RetainedPackage
+internal sealed record RetainedPackage(string Folder, DownloadCheckpoint Receipt)
 {
+    internal GameDayJournal.Files Hashes => new(Receipt.InstallerHash, Receipt.DataHash, Shared: true);
     internal static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Uneekor", "Link", "GameDay");
 
-    internal static string? Find(string device, string account, StagingPlan plan, string root)
+#if LINK_GAME_SERVICE
+    // The signed Setup table references exactly the same 13,700 compressed
+    // blocks. Its executable and uninstaller must always come from Setup.
+    internal const long SharedBytes = 16_571_745_508;
+    internal const string SharedHash = "BAFB1B97C1ED1D0633ECBF11D14AC47E1E168EE0E55F29CDE80C09E6BD63839C";
+    internal static StagingPlan RefineUpdateSource()
     {
-        bool view = plan.Id == ViewPackage.ViewRelease;
-        if (!Directory.Exists(root) || !GameUpdateJob.Supported(plan) ||
-            !DesktopPackage.Matches(plan, view, plan.Image.AbsoluteUri, plan.Version)) return null;
-        RefinePackage.Plain(root);
-        var entries = new GameDayJournal(root, device, account).Load();
-        string imageHash = view ? ViewPackage.ViewHash : RefinePackage.ImageHash;
-        foreach (string folder in Directory.EnumerateDirectories(root))
+        const string url = "https://download.uneekor.com/dist/Uneekor/REFINE%2B/REFINE%2B_Update_2.4.3.0.exe";
+        return new(RefinePackage.Release, "2.4.2", RefineSetupPackage.Version, new(url), new(url[..^4] + ".nsisbin"),
+            new(RefinePackage.ImageSize, "\"16e1d638c4f4a94e9ef9ef1417d46cfd\"", null),
+            new(RefinePackage.DataSize, "\"077ba27ded18abcc539e0996f0fcb59a-317\"", null));
+    }
+
+    internal static PackageDownload.LocalPrefix? SetupPrefix(string device, string root, string? legacy)
+    {
+        var previous = Find(device, RefineUpdateSource(), root, legacy);
+        if (previous == null) return null;
+        string path = Path.Combine(previous.Folder, "data.part");
+        if (!File.Exists(path)) return null;
+        RefinePackage.Plain(path);
+        return new(path, RefinePackage.DataSize, SharedBytes, SharedHash);
+    }
+#endif
+
+    internal static bool ApprovedHashes(StagingPlan plan, DownloadCheckpoint receipt)
+    {
+#if LINK_GAME_SERVICE
+        if (plan.Id == GameDayPackage.Release)
+            return RefineClient.GameDaySetup(plan) && receipt.InstallerHash == GameDayPackage.ImageHash &&
+                receipt.DataHash == GameDayPackage.DataHash;
+        if (plan.Id == ViewPackage.ViewRelease)
+            return DesktopPackage.Matches(plan, true, plan.Image.AbsoluteUri, plan.Version) &&
+                receipt.InstallerHash == ViewPackage.ViewHash;
+        if (RefineClient.UnifiedSetup(plan))
+            return receipt.InstallerHash == RefineSetupPackage.ImageHash && receipt.DataHash == RefineSetupPackage.DataHash;
+        if (plan.Id is RefinePackage.Release or "refine-release-update-2.4.3")
+            return DesktopPackage.Matches(plan with { Id = RefinePackage.Release }, false, plan.Image.AbsoluteUri, plan.Version) &&
+                receipt.InstallerHash == RefinePackage.ImageHash && receipt.DataHash == RefinePackage.Observed.PayloadHash;
+#endif
+        // Staging a catalog release never adds it to the installer's allowlist.
+        return true;
+    }
+
+    internal static RetainedPackage? Find(string device, StagingPlan plan, string root, string? legacy = null,
+        GameDayJournal.Files? expected = null)
+    {
+        var package = PackageDownload.ForPlan(plan, new object());
+        bool damaged = false;
+        foreach (var directory in new[] { root, legacy })
         {
-            var id = Path.GetFileName(folder);
-            if (!Guid.TryParseExact(id, "D", out _)) continue;
-            RefinePackage.Plain(folder);
-            var receipt = DownloadCheckpoint.Read(folder);
-            if (receipt?.InstallerHash != imageHash) continue;
-            // A receipt cannot authorize a different account or a new install.
-            // Do not silently fetch another copy when the retained job is inconsistent.
-            var entry = entries.FirstOrDefault(x => x.Key.JobId == id && x.Key.Registration == device &&
-                x.Key.User == account && x.Key.ReleaseId == plan.Id && x.Status.Phase == UpdatePhase.Downloaded &&
-                x.Status.Received == plan.Target.InstallerSize + plan.Target.DataSize && !x.Started && x.Plan == plan);
-            if (entry == null || receipt.Binding != DownloadCheckpoint.Bind(entry.Key, plan.Installer, plan.Data) ||
-                receipt.InstallerBytes != plan.Installer.Size || receipt.DataBytes != (plan.Data?.Size ?? 0) ||
-                receipt.DataHash != (view ? "" : RefinePackage.Observed.PayloadHash))
-                throw new InvalidDataException("retained_job_mismatch");
-            return folder;
+            if (!Directory.Exists(directory)) continue;
+            RefinePackage.Plain(directory);
+            foreach (var (folder, binding, hashes) in GameDayJournal.Completed(directory, device, plan, package))
+            {
+                if (!Directory.Exists(folder)) continue;
+                try
+                {
+                    RefinePackage.Plain(folder);
+                    var receipt = DownloadCheckpoint.Read(folder);
+                    if (receipt != null && receipt.Binding == binding && package.Complete(receipt) &&
+                        ApprovedHashes(plan, receipt) && (hashes == null || hashes.Matches(receipt)) &&
+                        (expected == null || expected.Matches(receipt)))
+                        return new(folder, receipt);
+                }
+                catch (InvalidDataException) { /* Another completed copy may still match. */ }
+                damaged = true;
+            }
         }
+        if (damaged || expected != null) throw new InvalidDataException("Invalid retained download");
         return null;
+    }
+
+    // Installers verify the streams while copying to protected storage. A file-only
+    // request has no such copy, so rehash in place without opening the source for writing.
+    internal async Task Verify(StagingPlan plan, CancellationToken token,
+        Func<DownloadCheckpoint, Stream, Stream, Task>? review)
+    {
+        FileStream Open(string name)
+        {
+            string path = Path.Combine(Folder, name);
+            if (!File.Exists(path)) throw new InvalidDataException("Missing retained file");
+            RefinePackage.Plain(path);
+            return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        async Task Check(Stream input, long size, string hash)
+        {
+            if (input.Length != size || Convert.ToHexString(await SHA256.HashDataAsync(input, token)) != hash)
+                throw new InvalidDataException("Retained file changed");
+            input.Position = 0;
+        }
+        using var image = Open("installer.part");
+        using var payload = plan.Data == null ? null : Open("data.part");
+        await Check(image, plan.Installer.Size, Receipt.InstallerHash);
+        if (plan.Data is { } data) await Check(payload!, data.Size, Receipt.DataHash);
+        else if (File.Exists(Path.Combine(Folder, "data.part"))) throw new InvalidDataException("Unexpected data file");
+        if (review != null) await review(Receipt, image, payload!);
     }
 }

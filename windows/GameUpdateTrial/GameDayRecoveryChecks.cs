@@ -90,7 +90,10 @@ internal static partial class DownloadChecks
                 "damaged protected journal fails closed");
             journal.Save([saved]);
             again.EndSession();
-            Check(journal.Load().Length == 0 && source.Calls == 0, "explicit logout clears recovery");
+            var retained = journal.Load().Single();
+            Check(retained.Key == saved.Key && retained.Status == saved.Status && source.Calls == 0 &&
+                Call(Open(next, "other"), next).GetProperty("job").ValueKind == JsonValueKind.Null,
+                "logout preserves the original account's history without exposing it to another login");
             await Tail(tmp.CreateSubdirectory("prefix").FullName);
             Console.WriteLine($"PASS {passed} recovery checks");
         }

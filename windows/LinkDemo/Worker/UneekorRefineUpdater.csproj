@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);LINK_INTERNAL_DEMO</DefineConstants>
+    <RestoreSources>$(MSBuildThisFileDirectory)</RestoreSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../RefineUpdater/*.cs" />
+    <Compile Include="../../GameUpdateTrial/GameDayRefinePackage.cs;../../GameUpdateTrial/GameDayRefineTask.cs" />
+    <Compile Include="../DemoLayout.cs;../DemoBundle.cs;../DemoStorage.cs" />
+  </ItemGroup>
+</Project>

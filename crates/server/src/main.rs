@@ -38,6 +38,7 @@ use tokio::sync::{mpsc, watch, Semaphore};
 use uuid::Uuid;
 
 struct Session {
+    management: shared_pc::management::Channel,
     downloads: Option<shared_pc::game_download::Pending>,
     #[cfg(debug_assertions)]
     game_trial: Option<shared_pc::game_trial::Pending>,
@@ -199,6 +200,10 @@ impl Hub {
         if !session.actions.contains(&req.action) {
             return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
         }
+        session
+            .management
+            .check_game_account(&req.device_id, owner, req.action)?;
+        let access = session.window_access(&self.store, &req.device_id, owner, req.action, now)?;
         let exit_instance = if req.action == Action::LauncherExit {
             session.exit_target(now)?
         } else {
@@ -252,6 +257,7 @@ impl Hub {
                 .map(|slot| {
                     self.store.log().stage(&command.id, "offer_queued");
                     slot.send(FromServer::Offer {
+                        management: access.permit.clone(),
                         command_id: command.id.clone(),
                         action: command.action,
                         exit_instance,
@@ -271,6 +277,7 @@ impl Hub {
             }
             if let Some(phone) = controller {
                 session.pending_start = Some(first_pc::PendingStart {
+                    access,
                     id: command.id.clone(),
                     start_by_ms: command.start_by_ms,
                     action: command.action,
@@ -343,11 +350,49 @@ impl App {
                             .supported_actions
                             .retain(|a| *a != Action::LauncherExit);
                     }
+                    let access = session.window_access(
+                        &hub.store,
+                        &device.id,
+                        &owner,
+                        Action::LauncherOpen,
+                        now,
+                    );
+                    if access.is_err()
+                        || (!registered && access.as_ref().is_ok_and(|a| a.permit.is_some()))
+                    {
+                        device
+                            .supported_actions
+                            .retain(|a| !matches!(a, Action::LauncherOpen | Action::LauncherExit));
+                    }
+                    if registered && version >= SOFTWARE_VERSION && session.owner == owner {
+                        use link_protocol::management::{State, Status};
+                        let state = match &access {
+                            Err(e) if e.code == "management_approval_required" => {
+                                Some(State::ApprovalRequired)
+                            }
+                            Err(e)
+                                if e.code == "account_mismatch"
+                                    && (session.management.has_login_report()
+                                        || session.current_window(now).is_some_and(|w| {
+                                            w.state == LauncherState::Stopped
+                                        })) =>
+                            {
+                                Some(State::AccountMismatch)
+                            }
+                            Ok(a) if a.grant.is_some() => Some(State::Approved),
+                            _ => None,
+                        };
+                        device.management = state.map(|state| Status {
+                            state,
+                            revision: session.management.revision,
+                        });
+                    }
                     device.monitor = session.current_monitor(now);
                     device.launcher = session.current_window(now);
                     if registered
                         && version >= SOFTWARE_VERSION
                         && session.owner == owner
+                        && access.is_ok()
                         && session.downloads.is_some()
                         && device
                             .launcher
@@ -363,7 +408,12 @@ impl App {
                         }
                     }
                     let software = registered
+                        && device.management.is_none()
                         && version >= SOFTWARE_VERSION
+                        && session
+                            .management
+                            .check_game_account(&device.id, &owner, Action::SoftwareStatus)
+                            .is_ok()
                         && session.software_revision(now).is_some();
                     if hub.store.shared()
                         && !(software

@@ -23,7 +23,7 @@ internal static class Setup
         dynamic folder = scheduler.GetFolder(@"\");
         bool view = args[0] is "--enable-view" or "--disable-view";
         bool remove = args[0] is "--disable" or "--disable-view";
-        return Apply((object)scheduler, (object)folder, user, view, remove, () => Ready(view));
+        return Apply((object)scheduler, (object)folder, user, view ? InstallProduct.View : InstallProduct.RefinePlus, remove, () => Ready(view));
 #endif
     }
 
@@ -45,15 +45,15 @@ internal static class Setup
         catch (COMException error) when (error.HResult == unchecked((int)0x80070002)) { return null; }
     }
 
-    internal static int Apply(object service, object store, SecurityIdentifier user, bool view,
-        bool remove, Func<bool> ready)
+    internal static int Apply(object service, object store, SecurityIdentifier user, InstallProduct product,
+        bool remove, Func<bool> ready, Action? created = null)
     {
         dynamic scheduler = service, folder = store;
-        string name = RefinePackage.TaskName(view), sid = user.Value;
+        string name = RefinePackage.TaskName(product), sid = user.Value;
         dynamic? existing = Find(store, name);
         if (existing != null)
         {
-            if ((int)existing.State is not (1 or 3) || !RefineTask.Matches(existing, view, user)) return 3;
+            if ((int)existing.State is not (1 or 3) || !RefineTask.Matches(existing, product, user)) return 3;
             // Re-running Setup must not re-enable a task the user has disabled.
             if (!remove) return 0;
             folder.DeleteTask(name, 0);
@@ -62,8 +62,16 @@ internal static class Setup
         if (remove) return 0;
         if (!ready()) return 4;
         dynamic spec = scheduler.NewTask(0);
-        spec.RegistrationInfo.Source = RefineTask.Source(view);
-        spec.RegistrationInfo.Description = view ? "Uneekor VIEW setup for the signed-in launcher" : "Uneekor Refine+ verified update for the signed-in launcher";
+        spec.RegistrationInfo.Source = RefineTask.Source(product);
+        spec.RegistrationInfo.Description = product switch {
+            InstallProduct.View => "Uneekor VIEW setup for the signed-in launcher",
+            InstallProduct.RefinePlus => "Uneekor Refine+ verified update for the signed-in launcher",
+#if LINK_GAME_SERVICE
+            InstallProduct.GameDay => "Uneekor GameDay setup for the signed-in launcher",
+            InstallProduct.RefineSetup => "Uneekor unified Refine setup for the signed-in launcher",
+#endif
+            _ => throw new InvalidDataException()
+        };
         spec.Principal.UserId = sid;
         spec.Principal.LogonType = Interactive;
         spec.Principal.RunLevel = Highest;
@@ -74,14 +82,15 @@ internal static class Setup
         spec.Settings.MultipleInstances = IgnoreNew;
         spec.Settings.ExecutionTimeLimit = "PT0S";
         dynamic action = spec.Actions.Create(Execute);
-        if (view) action.Arguments = "--view";
+        if (RefineTask.Arguments(product) is { Length: > 0 } arguments) action.Arguments = arguments;
         action.Path = RefinePackage.Helper;
         action.WorkingDirectory = RefinePackage.Root;
         var acl = RefineTask.Descriptor(user);
         folder.RegisterTaskDefinition(name, spec, ValidateOnly, sid, null, Interactive, acl);
         folder.RegisterTaskDefinition(name, spec, CreateOnly | NoPrincipalAce, sid, null, Interactive, acl);
+        created?.Invoke();
         dynamic? saved = Find(store, name);
-        if (saved is null || !RefineTask.Matches((object)saved, view, user)) return 3;
+        if (saved is null || !RefineTask.Matches((object)saved, product, user)) return 3;
         if (saved.Enabled && (int)saved.State == 3) return 0;
         if ((int)saved.State == 1) folder.DeleteTask(name, 0);
         return 3;

@@ -107,6 +107,7 @@ impl Store {
         )?;
         Self::prepare_controllers(&tx)?;
         Self::prepare_game_downloads(&tx)?;
+        Self::prepare_management(&tx)?;
         // Leave, revoke and administrative resets all delete the membership in their transaction.
         tx.execute_batch(
             "CREATE TRIGGER IF NOT EXISTS clear_member_selection AFTER DELETE ON members

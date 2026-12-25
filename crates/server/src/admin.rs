@@ -290,6 +290,7 @@ impl Log {
             }
             FromServer::HeartbeatAck
             | FromServer::PolicyChanged { .. }
+            | FromServer::ManagementRenewal { .. }
             | FromServer::GameInstallDecision { .. }
             | FromServer::GameDownload { .. } => return,
             #[cfg(debug_assertions)]

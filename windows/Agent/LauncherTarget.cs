@@ -106,9 +106,16 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         finally { windowPipe.Release(); }
     }
 
-    internal LauncherControl Control(Guid? instance) => new(allowLaunch, File.Exists(pipe.Launcher), instance);
+    private bool CanLaunch(bool verifyFiles) =>
+#if LINK_GAME_SERVICE
+        allowLaunch && GameAgent.CanLaunch(verifyFiles);
+#else
+        allowLaunch;
+#endif
 
-    internal async Task<WindowResult> Sample(LinkAction action, CancellationToken stop, bool watchSoftware = false)
+    internal LauncherControl Control(Guid? instance) => new(CanLaunch(false), File.Exists(pipe.Launcher), instance);
+
+    internal async Task<WindowResult> Sample(LinkAction action, CancellationToken stop, bool watchSoftware = false, Guid? device = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         // Allow a pending license read (8 s) to release the single WPF pipe first.
@@ -116,7 +123,7 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         timeout.CancelAfter(budget);
         try
         {
-            return await CallWindow(new(action, Environment.TickCount64 + budget, true, WatchSoftware: watchSoftware), timeout.Token);
+            return await CallWindow(new(action, Environment.TickCount64 + budget, true, WatchSoftware: watchSoftware, ManagementDevice: device), timeout.Token);
         }
         catch (Exception e) when (stop.IsCancellationRequested && e is TimeoutException or IOException)
         {
@@ -130,13 +137,13 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         }
     }
 
-    internal async Task<WindowResult> Execute(LinkAction action, Guid? instance, SoftwareRequest? software, long deadline, CancellationToken stop)
+    internal async Task<WindowResult> Execute(LinkAction action, Guid? instance, SoftwareRequest? software, long deadline, CancellationToken stop, System.Text.Json.JsonElement? management = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var product = action.Product();
         timeout.CancelAfter(TimeSpan.FromSeconds(product == null ? 42 : 88));
         var token = timeout.Token;
-        var request = new WindowRequest(action, deadline, false, instance, software);
+        var request = new WindowRequest(action, deadline, false, instance, software, Management: management);
         try
         {
             if (product != null)
@@ -166,6 +173,20 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
             var started = false;
             while (Environment.TickCount64 < deadline)
             {
+                if (started && management is { } cold)
+                {
+                    // The pipe can be ready before WebView2 has restored the login.
+                    // Only repeat a read. Never retry an Open after sending it to WPF.
+                    var sample = await Sample(LinkAction.LauncherStatus, token,
+                        device: cold.GetProperty("device_id").GetGuid());
+                    var account = sample.management?.GetProperty("context").GetProperty("account_tag").GetString();
+                    if (account == null)
+                    {
+                        await Task.Delay(250, token);
+                        continue;
+                    }
+                    if (account != cold.GetProperty("account_tag").GetString()) return new("interrupted");
+                }
                 try { return await CallWindow(request, token); }
                 catch (TimeoutException)
                 {
@@ -181,7 +202,13 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
                     continue;
                 }
                 if (Running() != false) return new("occupancy_unknown");
-                if (!allowLaunch) return new("launch_disabled");
+                // A live window permit cannot be reused to launch a replacement process.
+                if (management is { } permit && permit.GetProperty("instance").ValueKind != System.Text.Json.JsonValueKind.Null)
+                    return new("interrupted");
+#if LINK_GAME_SERVICE
+                if (management == null) return new("launch_disabled");
+#endif
+                if (!CanLaunch(true)) return new("launch_disabled");
                 if (!File.Exists(pipe.Launcher)) return new("launcher_not_installed");
                 // A second installation can forward startup to the singleton in a different directory.
                 if (WindowsSession.Running(Path.GetFileNameWithoutExtension(pipe.Launcher))) return new("occupancy_unknown");

@@ -6,6 +6,7 @@ pub mod assistant;
 pub mod game_download;
 #[cfg(debug_assertions)]
 pub mod game_trial;
+pub mod management;
 pub mod updates;
 
 pub const VERSION: u8 = 1;
@@ -719,6 +720,8 @@ pub struct Device {
     pub game_install: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game_download: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub management: Option<management::Status>,
     pub monitor: Option<MonitorStatus>,
     pub launcher: Option<LauncherStatus>,
 }
@@ -744,7 +747,15 @@ pub struct SoftwareRequest {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromServer {
+    ManagementRenewal {
+        instance: Uuid,
+        job: Uuid,
+        approved: bool,
+        expires_at_ms: i64,
+    },
     GameDownload {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        management: Option<management::Permit>,
         call_id: Uuid,
         device_id: String,
         instance: Uuid,
@@ -756,6 +767,10 @@ pub enum FromServer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         catalog: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        product_catalog: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trial_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         replay_job_id: Option<Uuid>,
         #[serde(skip_serializing_if = "Option::is_none")]
         install_session: Option<Uuid>,
@@ -763,6 +778,10 @@ pub enum FromServer {
         update_session: Option<Uuid>,
         #[serde(skip_serializing_if = "Option::is_none")]
         setup_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gameday_setup_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refine_setup_session: Option<Uuid>,
     },
     GameInstallDecision {
         target: game_download::InstallTarget,
@@ -789,6 +808,8 @@ pub enum FromServer {
     },
     HeartbeatAck,
     Offer {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        management: Option<management::Permit>,
         command_id: String,
         action: Action,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -809,6 +830,10 @@ pub enum FromServer {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromAgent {
+    ManagementContext {
+        context: Option<management::Context>,
+        job: Option<Uuid>,
+    },
     GameDownloadReply {
         call_id: Uuid,
         result: game_download::Reply,

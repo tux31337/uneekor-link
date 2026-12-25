@@ -12,10 +12,17 @@ namespace UneekorLauncher.Link.GameUpdates;
 // the worker reserves a slot, with CreateNew after the new job's final grant.
 internal static class InstallClaims
 {
-    internal static string? Next(bool view, Guid? job = null) =>
-        view ? NextView(ViewPackage.Claim, job) : File.Exists(RefinePackage.Claim) ? null : RefinePackage.Claim;
+    internal static string? Next(InstallProduct product, Guid? job = null) => product switch {
+        InstallProduct.View => NextSetup(ViewPackage.Claim, job),
+        InstallProduct.GameDay => NextSetup(GameDayPackage.Claim, job),
+        // The existing update receipt is slot zero. Only a confirmed success
+        // permits a new, independently authorized setup after removal.
+        InstallProduct.RefineSetup => NextSetup(RefinePackage.Claim, job),
+        InstallProduct.RefinePlus when !File.Exists(RefinePackage.Claim) => RefinePackage.Claim,
+        _ => null
+    };
 
-    internal static string? NextView(string first, Guid? job)
+    internal static string? NextSetup(string first, Guid? job)
     {
         if (job == Guid.Empty) return null;
         try

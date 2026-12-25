@@ -23,7 +23,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
         values?.Contains("6") == true ? 6 :
         values?.Contains("5") == true ? 5 : 4;
 
-    public async Task RunAsync(Uri origin, HttpMessageInvoker http, string deviceToken, string directory, CancellationToken stop)
+    public async Task RunAsync(Uri origin, HttpMessageInvoker http, string deviceToken, string directory, CancellationToken stop, Guid? device = null)
     {
         var endpoint = new UriBuilder(new Uri(origin, "v1/agent")) { Scheme = "wss" }.Uri;
         Directory.CreateDirectory(directory);
@@ -37,7 +37,13 @@ internal sealed class LinkClient(LauncherTarget launcher)
             ws.Options.SetRequestHeader("Link-Game-Start", "7");
             ws.Options.SetRequestHeader("Link-Policy-Notifications", "1");
             ws.Options.SetRequestHeader("Link-Game-Download", "1");
+            ws.Options.SetRequestHeader("Link-Product-Catalog", "1");
+            if (device != null) ws.Options.SetRequestHeader("Link-Management", "1");
             if (ViewSetup) ws.Options.SetRequestHeader("Link-View-Setup", "1");
+#if LINK_GAME_SERVICE
+            ws.Options.SetRequestHeader("Link-GameDay-Setup", "1");
+            ws.Options.SetRequestHeader("Link-Refine-Setup", "1");
+#endif
             if (RefineUpdates) ws.Options.SetRequestHeader("Link-Refine-Update", "1");
 #if GAME_UPDATE_TRIAL
             ws.Options.SetRequestHeader("Link-Game-Update-Trial", "2");
@@ -52,7 +58,9 @@ internal sealed class LinkClient(LauncherTarget launcher)
                 timeout.CancelAfter(TimeSpan.FromSeconds(5));
                 await ws.ConnectAsync(endpoint, http, timeout.Token);
                 var header = ws.HttpResponseHeaders?.TryGetValue("Link-Protocol", out var values) == true ? values : null;
-                await SessionAsync(ws, journal, Protocol(header), stop);
+                var management = ws.HttpResponseHeaders?.TryGetValue("Link-Management", out var support) == true &&
+                    support.SequenceEqual(new[] { "1" }) && Protocol(header) >= 6;
+                await SessionAsync(ws, journal, Protocol(header), stop, management ? device : null);
             }
             catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.Unauthorized)
             {
@@ -88,7 +96,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
         throw new InvalidDataException("Oversized Link frame");
     }
 
-    private async Task SessionAsync(ClientWebSocket ws, Journal journal, int version, CancellationToken login)
+    private async Task SessionAsync(ClientWebSocket ws, Journal journal, int version, CancellationToken login, Guid? device)
     {
         using var session = CancellationTokenSource.CreateLinkedTokenSource(login);
         var stop = session.Token;
@@ -109,8 +117,8 @@ internal sealed class LinkClient(LauncherTarget launcher)
         await Send(new { type = "hello", version, mode = "launcher" });
         IsConnected = true;
         // A slow command must not suspend monitoring. Retire all three loops on reconnect.
-        var loops = new[] { CommandsAsync(ws, journal, version, Send, stop),
-            WatchMonitorAsync(Send, stop), WatchWindowAsync(version, Send, stop) };
+        var loops = new[] { CommandsAsync(ws, journal, version, Send, stop, device),
+            WatchMonitorAsync(Send, stop), WatchWindowAsync(version, Send, stop, device) };
         await Task.WhenAny(loops);
         session.Cancel();
         await Task.WhenAll(loops);
@@ -147,7 +155,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
     }
 
 #if LINK_GAME_SERVICE
-    // Negotiate both wire operations on connect. WPF publishes each offer
+    // Negotiate installation capabilities on connect. WPF publishes each offer
     // only while the registered service is ready, including after first consent.
     private static bool ViewSetup => true;
     private static bool RefineUpdates => true;
@@ -160,17 +168,35 @@ internal sealed class LinkClient(LauncherTarget launcher)
 #endif
 #endif
 
-    private async Task WatchWindowAsync(int version, Func<object, Task> send, CancellationToken stop)
+    private async Task WatchWindowAsync(int version, Func<object, Task> send, CancellationToken stop, Guid? device)
     {
         string? previous = null;
         LauncherControl? previousControl = null;
+        string? lastContext = null;
+        Guid? lastJob = null;
         long lastSent = 0;
         var renewal = new Stopwatch();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         do
         {
-            var result = await launcher.Sample(LinkAction.LauncherStatus, stop, watchSoftware: version >= 6);
+            var result = await launcher.Sample(LinkAction.LauncherStatus, stop, watchSoftware: version >= 6, device: device);
             stop.ThrowIfCancellationRequested();
+            // Never include the native login in launcher_status, command results or the journal.
+            if (device != null)
+            {
+                JsonElement? context = result.management?.GetProperty("context");
+                Guid? job = result.management?.GetProperty("job").Deserialize<Guid?>();
+                // On reconnect the first launcher_status must reach the server
+                // before renewing a transfer against that instance.
+                bool changed = lastContext != context?.GetRawText();
+                // The start reply must also reach the store before the first renewal.
+                if (changed || (job != null && job == lastJob))
+                {
+                    await send(new { type = "management_context", context, job = changed ? null : job });
+                    lastContext = context?.GetRawText();
+                }
+                lastJob = job;
+            }
             bool pollInstall = RefineUpdates || ViewSetup;
 #if GAME_UPDATE_TRIAL
             pollInstall |= Environment.GetEnvironmentVariable("LINK_TEST_LAUNCHER_INSTALL") == "1";
@@ -220,7 +246,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
     }
 
     private async Task CommandsAsync(ClientWebSocket ws, Journal journal, int version,
-        Func<object, Task> Send, CancellationToken stop)
+        Func<object, Task> Send, CancellationToken stop, Guid? device)
     {
         Task Report(Guid id, WindowResult result)
         {
@@ -261,7 +287,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
             }
         }
 
-        (Guid Id, LinkAction Action, Guid? Instance, SoftwareRequest? Software)? offered = null;
+        (Guid Id, LinkAction Action, Guid? Instance, SoftwareRequest? Software, JsonElement? Management)? offered = null;
         var elapsed = new Stopwatch();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
         var tick = timer.WaitForNextTickAsync(stop).AsTask();
@@ -284,7 +310,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
                 await Send(new { type = "game_download_reply", call_id = frame.GetProperty("call_id"), result });
                 continue;
             }
-            if (type == "game_install_decision" && version >= 6)
+            if ((type == "game_install_decision" || type == "management_renewal") && version >= 6)
             {
                 await launcher.GameDownload(frame, stop);
                 continue;
@@ -333,7 +359,11 @@ internal sealed class LinkClient(LauncherTarget launcher)
                     }
                     if (action == LinkAction.Exit && frame.TryGetProperty("exit_instance", out var instance))
                         target = instance.GetGuid();
-                    offered = (command_id, action, target, software);
+                    JsonElement? permit = frame.TryGetProperty("management", out var grant) ? grant : null;
+                    if (permit is { } authorization && (authorization.GetProperty("version").GetInt32() != 1 ||
+                        authorization.GetProperty("device_id").GetGuid() != device))
+                        throw new WebSocketException("Invalid management permit");
+                    offered = (command_id, action, target, software, permit);
                     elapsed.Restart();
                     await Send(new { type = "received", command_id });
                     break;
@@ -355,7 +385,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
                             {
                                 var until = Environment.TickCount64 + Math.Min(remaining - elapsed.ElapsedMilliseconds,
                                     deadline - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                                var execution = launcher.Execute(accepted.Action, accepted.Instance, accepted.Software, until, stop);
+                                var execution = launcher.Execute(accepted.Action, accepted.Instance, accepted.Software, until, stop, accepted.Management);
                                 // A single WPF pipe can stay occupied for the whole game observation.
                                 while (await Task.WhenAny(execution, tick) == tick)
                                 {

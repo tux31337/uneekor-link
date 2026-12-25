@@ -88,7 +88,7 @@ internal sealed class GameInstallService : ServiceBase
     {
         var frame = new byte[21];
         await pipe.ReadExactlyAsync(frame, token);
-        if (frame[0] is not (1 or 2) || new Guid(frame.AsSpan(1, 16)) == Guid.Empty ||
+        if (!Enum.IsDefined((InstallProduct)frame[0]) || new Guid(frame.AsSpan(1, 16)) == Guid.Empty ||
             !GetNamedPipeClientProcessId(pipe.SafePipeHandle, out int pid) || pid <= 0)
             throw new InvalidDataException();
         using var peer = Process.GetProcessById(pid);
@@ -126,16 +126,16 @@ internal sealed class GameInstallService : ServiceBase
                 var token = timeout.Token;
                 var request = await Read(requests, owner, registration.Launcher, token);
                 registration.Verify(owner, registration.Launcher);
-                bool view = request[0] == 1;
-                if (InstallClaims.Next(view, new Guid(request.AsSpan(1, 16))) == null) continue;
+                var product = (InstallProduct)request[0];
+                if (InstallClaims.Next(product, new Guid(request.AsSpan(1, 16))) == null) continue;
 
                 // Session 0 must never run NSIS. Only dispatch the protected action
                 // in the consenting user's interactive session, without credentials.
                 using var worker = Open(GameService.Worker, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
                 dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
                 scheduler.Connect();
-                object task = scheduler.GetFolder(@"\").GetTask(RefinePackage.TaskName(view));
-                RefineTask.Demand(task, view, owner);
+                object task = scheduler.GetFolder(@"\").GetTask(RefinePackage.TaskName(product));
+                RefineTask.Demand(task, product, owner);
                 await Acknowledge(requests, request, token);
                 await worker.WaitForConnectionAsync(token);
                 var proof = await Read(worker, owner, GameService.Executable, token);

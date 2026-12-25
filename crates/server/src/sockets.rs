@@ -5,6 +5,7 @@ use axum::extract::{
 };
 use link_protocol::{supported_actions, AppHello, FromAgent, DEV_DEVICE, MONITOR_VERSION};
 use serde::de::DeserializeOwned;
+use shared_pc::management::Support as ManagementSupport;
 use tokio::time::timeout;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -178,12 +179,17 @@ pub(super) async fn agent(
         && std::env::var("LINK_TEST_LAUNCHER_INSTALL").as_deref() == Ok("1");
     #[cfg(not(debug_assertions))]
     let install = false;
+    let management = if extended {
+        ManagementSupport::negotiate(&headers)
+    } else {
+        ManagementSupport::Legacy
+    };
     let downloads = (extended
         && headers
             .get(link_protocol::game_download::CAPABILITY)
             .is_some_and(|v| v == link_protocol::game_download::VERSION))
     .then(|| {
-        shared_pc::game_download::Pending::new(
+        let mut pending = shared_pc::game_download::Pending::new(
             install
                 && headers
                     .get(link_protocol::game_download::INSTALL_CAPABILITY)
@@ -200,7 +206,39 @@ pub(super) async fn agent(
                 && headers
                     .get(link_protocol::game_download::VIEW_CAPABILITY)
                     .is_some_and(|v| v == "1"),
-        )
+            !install
+                && app.game_download_enabled()
+                && std::env::var("LINK_GAMEDAY_SETUP").as_deref() == Ok("1")
+                && headers
+                    .get(link_protocol::game_download::GAMEDAY_SETUP_CAPABILITY)
+                    .is_some_and(|v| v == "1"),
+        );
+        pending.refine_setup = !install
+            && app.game_download_enabled()
+            && std::env::var("LINK_REFINE_SETUP").as_deref() == Ok("1")
+            && headers
+                .get(link_protocol::game_download::REFINE_SETUP_CAPABILITY)
+                .is_some_and(|v| v == "1");
+        pending.products = !install
+            && app.game_download_enabled()
+            && headers
+                .get(link_protocol::game_download::PRODUCT_CAPABILITY)
+                .is_some_and(|v| v == "1");
+        #[cfg(debug_assertions)]
+        if pending.products
+            && shared_pc::game_trial::enabled(&app.auth)
+            && std::env::var("LINK_TEST_PRODUCT_INSTALL").as_deref() == Ok("1")
+            && headers
+                .get(link_protocol::game_download::TRIAL_CAPABILITY)
+                .is_some_and(|v| v == "1")
+        {
+            pending.trial = true;
+            pending.refine = false;
+            pending.view = false;
+            pending.gameday = false;
+            pending.refine_setup = false;
+        }
+        pending
     });
     #[cfg(debug_assertions)]
     let trial = extended
@@ -219,11 +257,18 @@ pub(super) async fn agent(
                 launcher,
                 negotiated,
                 notify,
+                management,
                 downloads,
                 #[cfg(debug_assertions)]
                 trial,
             )
         });
+    if management == ManagementSupport::V1 && negotiated >= SOFTWARE_VERSION {
+        response.headers_mut().insert(
+            link_protocol::management::HEADER,
+            link_protocol::management::VERSION.parse().unwrap(),
+        );
+    }
     if extended {
         response
             .headers_mut()
@@ -239,6 +284,7 @@ async fn agent_session(
     launcher: Option<(auth::Login, String)>,
     negotiated: u8,
     notify: bool,
+    management: ManagementSupport,
     downloads: Option<shared_pc::game_download::Pending>,
     #[cfg(debug_assertions)] trial: bool,
 ) {
@@ -303,6 +349,7 @@ async fn agent_session(
             hub.sessions.insert(
                 device.clone(),
                 Session {
+                    management: shared_pc::management::Channel::new(management, version),
                     downloads: downloads.filter(|_| version >= SOFTWARE_VERSION),
                     #[cfg(debug_assertions)]
                     game_trial: (trial && version >= SOFTWARE_VERSION).then(Default::default),
@@ -426,6 +473,19 @@ fn authorize_start(hub: &Hub, target: &str, pending: &first_pc::PendingStart) ->
     {
         return Err(auth::unauthorized());
     }
+    session
+        .management
+        .check_game_account(target, pending.phone.account(), pending.action)?;
+    if session.window_access(
+        &hub.store,
+        target,
+        pending.phone.account(),
+        pending.action,
+        now,
+    )? != pending.access
+    {
+        return Err(auth::unauthorized());
+    }
     if pending.action == Action::LauncherExit {
         if let Some(current) = session.exit_target(now_ms())? {
             if Some(current) != pending.launcher_instance {
@@ -456,6 +516,27 @@ fn process(
     let owner = session.owner.clone();
     let now = now_ms();
     let response = match frame {
+        FromAgent::ManagementContext { context, job } => {
+            let changed = session.management.observe(&hub.store, device, context)?;
+            let response = if let Some(job) = job {
+                session.renewal(&hub.store, device, job, now)?
+            } else {
+                None
+            };
+            session.management.transfer = match &response {
+                Some(FromServer::ManagementRenewal {
+                    job,
+                    approved: true,
+                    ..
+                }) => Some(*job),
+                _ => None,
+            };
+            if changed {
+                session.software.clear();
+                hub.device_changed(device, &owner)?;
+            }
+            return Ok(response);
+        }
         FromAgent::GameDownloadReply { call_id, result } => {
             let pending = session
                 .downloads
@@ -467,18 +548,21 @@ fn process(
             return Ok(None);
         }
         FromAgent::GameInstallCheck { target } => {
+            let access = session.management_access(&hub.store, device, now).ok();
             let current = session
                 .current_window(now)
                 .and_then(|w| w.control?.instance);
             let pending = session
                 .downloads
                 .as_mut()
-                .filter(|p| p.installer || p.refine || p.view)
+                .filter(|p| {
+                    p.installer || p.refine || p.refine_setup || p.view || p.gameday || p.trial
+                })
                 .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"))?;
             let approved = target.session == session_id
                 && current == Some(target.instance)
                 && hub.shared.transitions.allow_command(device).is_ok()
-                && pending.decide(&hub.store, device, &owner, &target, now)?;
+                && pending.decide(&hub.store, device, &owner, &target, now, access.as_ref())?;
             return Ok(Some(FromServer::GameInstallDecision {
                 target,
                 approved,
@@ -686,6 +770,7 @@ mod tests {
 
     fn test_session(id: Uuid) -> Session {
         Session {
+            management: Default::default(),
             downloads: None,
             id,
             owner: store::DEV_OWNER.into(),

@@ -151,6 +151,34 @@ internal sealed class PackageDownload
         }
     }
 
+    private static async Task<HttpResponseMessage> OpenRange(HttpClient? transport, Uri uri, DownloadFile expected,
+        long offset, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Range = new RangeHeaderValue(offset, expected.Size - 1);
+        request.Headers.IfRange = new RangeConditionHeaderValue(new EntityTagHeaderValue(expected.ETag));
+        return await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+    }
+
+#if LINK_GAME_SERVICE
+    internal static async Task<byte[]> ReadSmallRange(HttpClient? transport, Uri uri, DownloadFile expected,
+        long offset, string digest, CancellationToken token)
+    {
+        expected.Validate(observed: true);
+        long length = expected.Size - offset;
+        if (!Allowed(uri) || offset < 0 || length is <= 0 or > 512 * 1024) throw new InvalidDataException();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        using var response = await OpenRange(transport, uri, expected, offset, deadline.Token);
+        ValidateRange(response, expected, offset);
+        using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
+        var bytes = new byte[(int)length];
+        await input.ReadExactlyAsync(bytes, deadline.Token);
+        if (Convert.ToHexString(SHA256.HashData(bytes)) != digest) throw new InvalidDataException("Incorrect Setup range");
+        return bytes;
+    }
+#endif
+
     internal static void ValidateRange(HttpResponseMessage response, DownloadFile expected, long offset)
     {
         var headers = response.Content.Headers;
@@ -165,10 +193,28 @@ internal sealed class PackageDownload
 
     internal const int CheckpointBytes = 4 * 1024 * 1024;
 
-    internal async Task ReceiveAsync(string root, UpdateKey key, Action<long, long> progress, CancellationToken token,
+    // The legacy GameDay update uses the built-in file descriptors, including
+    // their hashes, even if the catalog returned only lengths and ETags.
+    internal string Binding(UpdateKey key) => DownloadCheckpoint.Bind(key, installer, data);
+
+    internal bool Complete(DownloadCheckpoint receipt)
+    {
+        installer.Validate(observed);
+        data?.Validate(observed);
+        static bool Matches(DownloadFile file, long size, string hash) => size == file.Size &&
+            hash is { Length: 64 } && Array.TrueForAll(hash.ToCharArray(), char.IsAsciiHexDigit) &&
+            (file.Sha256 == null || hash.Equals(file.Sha256, StringComparison.OrdinalIgnoreCase));
+        return Matches(installer, receipt.InstallerBytes, receipt.InstallerHash) &&
+            (data == null ? receipt.DataBytes == 0 && receipt.DataHash == "" :
+                Matches(data, receipt.DataBytes, receipt.DataHash));
+    }
+
+    internal sealed record LocalPrefix(string Path, long SourceSize, long Bytes, string Sha256);
+
+    internal async Task<DownloadCheckpoint> ReceiveAsync(string root, UpdateKey key, Action<long, long> progress, CancellationToken token,
         Action<DownloadCheckpoint>? persisted = null, bool inspectOnly = false, bool durable = false,
         HttpClient? transport = null,
-        Func<DownloadCheckpoint, Stream, Stream, Task>? verified = null)
+        Func<DownloadCheckpoint, Stream, Stream, Task>? verified = null, LocalPrefix? prefix = null)
     {
         // A pause can arrive before the first read. For a durable transfer, prepare
         // the empty prefix as well so that it can be reopened at byte zero.
@@ -182,7 +228,7 @@ internal sealed class PackageDownload
             File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
             throw new InvalidDataException("Invalid transfer");
 
-        string binding = DownloadCheckpoint.Bind(key, installer, data);
+        string binding = Binding(key);
         var saved = DownloadCheckpoint.Read(root);
         if ((inspectOnly && saved == null) || (saved != null && saved.Binding != binding))
             throw new InvalidDataException("Transfer belongs to another job or release");
@@ -214,26 +260,29 @@ internal sealed class PackageDownload
             persisted?.Invoke(saved);
         }
         else if (persisted != null || durable) Save();
-        if (inspectOnly) return;
+        if (inspectOnly) return saved!;
 
         async Task Receive(Part part, DownloadFile expected, Uri uri)
         {
             token.ThrowIfCancellationRequested();
             long start = part.Length;
             if (start == expected.Size) return;
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.Range = new RangeHeaderValue(start, expected.Size - 1);
-            request.Headers.IfRange = new RangeConditionHeaderValue(new EntityTagHeaderValue(expected.ETag));
-            using var response = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            using var response = await OpenRange(transport, uri, expected, start, token);
             ValidateRange(response, expected, start);
             using var stream = await response.Content.ReadAsStreamAsync(token);
+            await Append(part, stream, expected.Size);
+        }
+
+        async Task Append(Part part, Stream stream, long end, bool bounded = false)
+        {
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
-            while (part.Length < expected.Size)
+            while (part.Length < end)
             {
                 idle.CancelAfter(TimeSpan.FromSeconds(10));
-                int count = await stream.ReadAsync(buffer, idle.Token);
+                int size = bounded ? (int)Math.Min(buffer.Length, end - part.Length) : buffer.Length;
+                int count = await stream.ReadAsync(buffer.AsMemory(0, size), idle.Token);
                 if (count == 0) throw new EndOfStreamException();
-                if (count > expected.Size - part.Length) throw new InvalidDataException("Excess data");
+                if (count > end - part.Length) throw new InvalidDataException("Excess data");
                 // A pause must see either the previous count or the entire new chunk.
                 // Network reads, durable flushes and the permission check stay outside.
                 lock (commit)
@@ -244,7 +293,7 @@ internal sealed class PackageDownload
                 }
                 if (durable)
                 {
-                    if (part.Length == expected.Size ||
+                    if (part.Length == end ||
                         image.Length + DataLength() - saved!.InstallerBytes - saved.DataBytes >= CheckpointBytes)
                         Save();
                 }
@@ -271,6 +320,18 @@ internal sealed class PackageDownload
         try
         {
             await Receive(image, installer, imageUri);
+            if (prefix != null && payload != null && payload.Length < prefix.Bytes)
+            {
+                if (prefix.Bytes <= 0 || prefix.Bytes >= dataSize || prefix.Bytes > prefix.SourceSize ||
+                    File.GetAttributes(prefix.Path).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("Invalid payload prefix");
+                using var input = File.Open(prefix.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (input.Length != prefix.SourceSize) throw new InvalidDataException("Changed prefix source");
+                input.Position = payload.Length;
+                await Append(payload, input, prefix.Bytes, bounded: true);
+                if (!string.Equals(payload.Hash, prefix.Sha256, StringComparison.Ordinal))
+                    throw new InvalidDataException("Payload prefix mismatch");
+            }
             if (data != null) await Receive(payload!, data, dataUri);
             // Re-read both complete files while still holding the exclusive handles.
             await image.Verify(installer, token);
@@ -287,6 +348,7 @@ internal sealed class PackageDownload
         Save();
         // Do not reopen cache paths between verification and the pipe transfer.
         // Both handles remain exclusive until the reviewer returns.
-        if (verified != null) await verified(Snapshot(), image.Rewind(), payload!.Rewind());
+        if (verified != null) await verified(saved!, image.Rewind(), payload!.Rewind());
+        return saved!;
     }
 }

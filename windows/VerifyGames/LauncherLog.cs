@@ -49,6 +49,9 @@ internal sealed class LauncherLog
             {
                 "software=Gameday" => "GameDay",
                 "software=View" => "VIEW",
+                "software=Aimy" => "AIMY",
+                "software=Refine" => "Refine",
+                "software=RefinePlus" => "Refine+",
                 _ => "other"
             };
             clients[id] = new(product, ++nextConnection, []);

@@ -13,6 +13,7 @@
   <ItemGroup Condition="$(OS) == 'Windows_NT'">
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Compile Include="../GameInstaller/ReleaseReview.cs" />
+    <Compile Include="../GameService/Client/RetainedPackage.cs" />
     <Compile Include="../Shared/ViewSetupConsent.cs" />
   </ItemGroup>
   <ItemGroup Condition="$(OS) != 'Windows_NT'">

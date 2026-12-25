@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 pub mod game_download;
 #[cfg(debug_assertions)]
 pub mod game_trial;
+pub mod management;
 pub mod update_trial;
 
 type Hash = [u8; 32];
@@ -322,7 +323,22 @@ async fn enroll(State(app): State<App>) -> ApiResult<(StatusCode, Json<Value>)> 
 
 async fn read(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let agent = PcKey::parse(&headers)?;
-    app.with_hub(move |hub| status(hub, agent)).await
+    let login = headers
+        .get("link-management-login")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v).ok());
+    app.with_hub(move |hub| {
+        let Json(mut result) = status(hub, agent)?;
+        if let Some(login) = login.filter(|_| !agent.setup) {
+            if let Some(pc) = agent.current(&hub.store)? {
+                if let Some(state) = management::describe(hub, &pc, login)? {
+                    result["management"] = json!(state);
+                }
+            }
+        }
+        Ok(Json(result))
+    })
+    .await
 }
 
 async fn issue(
@@ -700,6 +716,10 @@ pub fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
         .merge(controllers::routes(limits))
         .route("/v1/pc/enroll", limits.route(Group::Create, post(enroll)))
         .route("/v1/pc", limits.route(Group::Exchange, get(read)))
+        .route(
+            "/v1/pc/management",
+            limits.route(Group::Exchange, post(management::confirm)),
+        )
         .route("/v1/pc/qr", limits.route(Group::Create, post(issue)))
         .route("/v1/pc/cancel", limits.route(Group::Revoke, post(cancel)))
         .route(

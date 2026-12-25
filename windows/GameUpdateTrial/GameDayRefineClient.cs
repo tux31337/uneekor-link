@@ -71,7 +71,8 @@ internal sealed partial class GameDayDownload
                     if (current?.Status.Busy == true || unavailable) throw new InvalidDataException();
                     journal.CheckRoot();
                 }
-                var source = Path.Combine(root, cached.Key.JobId);
+                var source = RetainedPackage.Find(registration, cached.Plan!, root, RetainedRoot, cached.StagedFiles)?.Folder
+                    ?? throw new InvalidDataException("Missing staged download");
                 if (view) await RefineClient.CopyView(source, destination, lifetime.Token);
                 else await RefineClient.CopyPair(source, destination, lifetime.Token);
             });
@@ -81,6 +82,49 @@ internal sealed partial class GameDayDownload
 
 internal sealed class RefineClient : ICatalogInstaller
 {
+#if LINK_GAME_SERVICE
+    internal RefineSetupParts? SetupParts { get; init; }
+
+    internal static bool UnifiedSetup(StagingPlan? plan) => plan is {
+        Id: RefineSetupPackage.Basic or RefineSetupPackage.Plus, From: "", Version: RefineSetupPackage.Version,
+        Installer.Size: RefineSetupPackage.ImageSize, Data.Size: RefineSetupPackage.DataSize
+    } && PackageDownload.Allowed(plan.Image) &&
+        (plan.Image.AbsoluteUri == RefineSetupPackage.Url || plan.Image.AbsoluteUri == RefineSetupPackage.Url.Replace("%2B", "+")) &&
+        plan.Payload?.AbsoluteUri == plan.Image.AbsoluteUri[..^4] + ".nsisbin";
+
+    internal static string? SetupBlock(StagingPlan plan)
+    {
+        if (!UnifiedSetup(plan)) return "release_changed";
+        try
+        {
+            if (!GameService.Ready || !string.Equals(Environment.ProcessPath, RefinePackage.Launcher, StringComparison.OrdinalIgnoreCase))
+                return "service_unavailable";
+            RefinePackage.Plain(RefinePackage.Helper);
+            RefineTask.Approved(InstallProduct.RefineSetup);
+            if (InstallClaims.Next(InstallProduct.RefineSetup) == null) return "previous_install";
+            return RefineSetupPackage.Blocked();
+        }
+        catch (Exception) { return "service_unavailable"; }
+    }
+
+    internal static bool GameDaySetup(StagingPlan? plan) => plan is {
+        Id: GameDayPackage.Release, From: "", Version: GameDayPackage.Version,
+        Installer.Size: GameDayPackage.ImageSize, Data.Size: GameDayPackage.DataSize
+    } && PackageDownload.Allowed(plan.Image) &&
+        plan.Image.AbsolutePath.EndsWith("/" + GameDayPackage.Image, StringComparison.Ordinal) &&
+        plan.Payload?.AbsoluteUri == plan.Image.AbsoluteUri[..^4] + ".nsisbin";
+#endif
+
+    private static InstallProduct Product(StagingPlan plan) => plan.Id switch {
+        ViewPackage.ViewRelease => InstallProduct.View,
+        RefinePackage.Release => InstallProduct.RefinePlus,
+#if LINK_GAME_SERVICE
+        GameDayPackage.Release => InstallProduct.GameDay,
+        RefineSetupPackage.Basic or RefineSetupPackage.Plus => InstallProduct.RefineSetup,
+#endif
+        _ => throw new InvalidDataException()
+    };
+
     internal static bool Pair(StagingPlan plan) =>
         plan.Id == RefinePackage.Release && plan.Installer.Size == RefinePackage.ImageSize &&
         plan.Data?.Size == RefinePackage.DataSize && PackageDownload.Allowed(plan.Image) &&
@@ -89,9 +133,15 @@ internal sealed class RefineClient : ICatalogInstaller
 
     public bool Available(StagingPlan plan)
     {
-        bool view = plan.Id == DesktopPackage.ViewRelease;
+#if LINK_PRODUCT_TRIAL
+        if (ProductTrial.Matches(plan)) return false;
+#endif
+        if (!GameUpdateJob.Supported(plan)) return false;
+        var product = Product(plan);
+        bool view = product == InstallProduct.View;
 #if LINK_GAME_SERVICE
-        if (!GameService.Ready || InstallClaims.Next(view) == null) return false;
+        if (product == InstallProduct.RefineSetup) return SetupBlock(plan) == null;
+        if (!GameService.Ready || InstallClaims.Next(product) == null) return false;
 #elif LINK_INTERNAL_DEMO
         if (!ViewSetupConsent.Desktop) return false;
 #else
@@ -100,15 +150,18 @@ internal sealed class RefineClient : ICatalogInstaller
 #if !LINK_GAME_SERVICE
         if (File.Exists(view ? ViewPackage.Claim : RefinePackage.Claim)) return false;
 #endif
-        if (!DesktopPackage.Matches(plan, view, plan.Image.AbsoluteUri, plan.Version)) return false;
         try
         {
             if (!string.Equals(Environment.ProcessPath, RefinePackage.Launcher, StringComparison.OrdinalIgnoreCase))
                 return false;
             RefinePackage.Plain(RefinePackage.Helper);
+#if LINK_GAME_SERVICE
+            if (product == InstallProduct.GameDay) return GameDayPackage.Ready();
+#endif
+            if (!DesktopPackage.Matches(plan, view, plan.Image.AbsoluteUri, plan.Version)) return false;
             if (!view) RefinePackage.Load();
 #if !LINK_GAME_SERVICE
-            RefineTask.Approved(view);
+            RefineTask.Approved(product);
 #endif
             return view ? ViewPackage.Ready() : RefinePackage.Registered(false);
         }
@@ -118,6 +171,7 @@ internal sealed class RefineClient : ICatalogInstaller
     private static async Task Transfer(string folder, string name, Stream output, long size, string hash, CancellationToken stop)
     {
         var path = Path.Combine(folder, name);
+        if (!File.Exists(path)) throw new InvalidDataException("Missing installation file");
         RefinePackage.Plain(path);
         using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (input.Length != size) throw new InvalidDataException();
@@ -142,17 +196,17 @@ internal sealed class RefineClient : ICatalogInstaller
     public async Task<int> Execute(StagingPlan plan, string folder, Guid job, Func<Task<long>> permit, Action started, CancellationToken stop)
     {
         if (!Available(plan)) throw new UnauthorizedAccessException();
-        bool view = plan.Id == ViewPackage.ViewRelease;
-        var release = view ? null : RefinePackage.Load();
-        using var pipe = new NamedPipeServerStream(RefinePackage.Pipe(view), PipeDirection.InOut, 1,
+        var product = Product(plan);
+        var release = product == InstallProduct.RefinePlus ? RefinePackage.Load() : null;
+        using var pipe = new NamedPipeServerStream(RefinePackage.Pipe(product), PipeDirection.InOut, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         stop.ThrowIfCancellationRequested();
 #if LINK_GAME_SERVICE
-        await GameService.Request(view, job, timeout.Token);
+        await GameService.Request(product, job, timeout.Token);
 #else
-        RefineTask.Approved(view, start: true);
+        RefineTask.Approved(product, start: true);
 #endif
         await pipe.WaitForConnectionAsync(timeout.Token);
         RefinePackage.CheckPeer(pipe, helper: false);
@@ -164,7 +218,22 @@ internal sealed class RefineClient : ICatalogInstaller
         if (ready[0] == 3) throw new GameService.SpaceRequired();
         if (ready[0] != 1) throw new UnauthorizedAccessException();
 #endif
-        if (view) await Transfer(folder, "installer.part", pipe, ViewPackage.ViewSize, ViewPackage.ViewHash, timeout.Token);
+        if (product == InstallProduct.View)
+            await Transfer(folder, "installer.part", pipe, ViewPackage.ViewSize, ViewPackage.ViewHash, timeout.Token);
+#if LINK_GAME_SERVICE
+        else if (product == InstallProduct.GameDay)
+        {
+            await Transfer(folder, "installer.part", pipe, GameDayPackage.ImageSize, GameDayPackage.ImageHash, timeout.Token);
+            await Transfer(folder, "data.part", pipe, GameDayPackage.DataSize, GameDayPackage.DataHash, timeout.Token);
+        }
+        else if (product == InstallProduct.RefineSetup && SetupParts != null)
+            await SetupParts.Send(pipe, timeout.Token);
+        else if (product == InstallProduct.RefineSetup)
+        {
+            await Transfer(folder, "installer.part", pipe, RefineSetupPackage.ImageSize, RefineSetupPackage.ImageHash, timeout.Token);
+            await Transfer(folder, "data.part", pipe, RefineSetupPackage.DataSize, RefineSetupPackage.DataHash, timeout.Token);
+        }
+#endif
         else
         {
             await Transfer(folder, "installer.part", pipe, RefinePackage.ImageSize, RefinePackage.ImageHash, timeout.Token);

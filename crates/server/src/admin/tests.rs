@@ -79,6 +79,7 @@ fn idle_timeout_removes_one_session_and_records_one_reason() -> anyhow::Result<(
     let (log, events) = Log::channel("test", 8, Some(Uuid::new_v4()));
     let id = Uuid::new_v4();
     let session = Session {
+        management: Default::default(),
         downloads: None,
         id,
         owner: DEV_OWNER.into(),

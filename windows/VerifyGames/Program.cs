@@ -5,6 +5,11 @@ using System.Text.Json;
 try
 {
     if (args is ["--self-test"]) return Checks.Run();
+    if (args is ["--build"])
+    {
+        Console.WriteLine(JsonSerializer.Serialize(LauncherBuild.Read()));
+        return 0;
+    }
     if (args is ["--logs", var date] &&
         DateOnly.TryParseExact(date, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
     {
@@ -35,7 +40,7 @@ try
     if (args.Length != 0 && (args is not ["--watch", var value] ||
         !int.TryParse(value, out seconds) || seconds is < 1 or > 3600))
     {
-        Console.Error.WriteLine("VerifyGames [--watch 1..3600 | --logs yyyyMMdd (UTC) | --self-test]");
+        Console.Error.WriteLine("VerifyGames [--build | --watch 1..3600 | --logs yyyyMMdd (UTC) | --self-test]");
         return 2;
     }
 

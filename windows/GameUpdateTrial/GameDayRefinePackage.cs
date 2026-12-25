@@ -15,6 +15,16 @@ using Microsoft.Win32.SafeHandles;
 
 namespace UneekorLauncher.Link.GameUpdates;
 
+internal enum InstallProduct : byte
+{
+    View = 1,
+    RefinePlus = 2,
+#if LINK_GAME_SERVICE
+    GameDay = 3,
+    RefineSetup = 4,
+#endif
+}
+
 // Shared with the fixed, same-user updater. Neither the cache nor a Link message
 // selects the release, installation path, command line or publisher key.
 internal sealed record RefinePackage(string PayloadHash, string RunHash)
@@ -34,8 +44,13 @@ internal sealed record RefinePackage(string PayloadHash, string RunHash)
     internal static readonly string Root = GameService.Root;
     internal static string Helper => GameService.Executable;
     internal static string Launcher => GameService.Registration.Read().Launcher;
-    // The SCM registration binds this machine-wide pair to one console SID.
-    internal static string TaskName(bool view) => GameService.Name + (view ? ".VIEW" : ".RefinePlus");
+    internal static string TaskName(InstallProduct product) => GameService.Name + (product switch {
+        InstallProduct.View => ".VIEW",
+        InstallProduct.RefinePlus => ".RefinePlus",
+        InstallProduct.GameDay => ".GameDay",
+        InstallProduct.RefineSetup => ".RefineSetup",
+        _ => throw new InvalidDataException()
+    });
 #else
 #if LINK_INTERNAL_DEMO
     internal static readonly string Root = Path.Combine(DemoLayout.Home, "RefineUpdater");
@@ -47,11 +62,11 @@ internal sealed record RefinePackage(string PayloadHash, string RunHash)
 #endif
     internal static string Helper => Path.Combine(Root, "UneekorRefineUpdater.exe");
     internal static string Launcher => Path.Combine(Path.GetDirectoryName(Root)!, "Launcher", "UneekorLauncher.exe");
-    internal static string TaskName(bool view) =>
-        TaskPrefix + (view ? "UneekorViewSetup-" : "UneekorRefineUpdate-") + WindowsIdentity.GetCurrent().User!.Value;
+    internal static string TaskName(InstallProduct product) =>
+        TaskPrefix + (product == InstallProduct.View ? "UneekorViewSetup-" : "UneekorRefineUpdate-") + WindowsIdentity.GetCurrent().User!.Value;
 #endif
     internal static string Claim => Path.Combine(Root, "refine-2.4.3.claim");
-    internal static string Pipe(bool view) => TaskName(view) + "-" + Process.GetCurrentProcess().SessionId;
+    internal static string Pipe(InstallProduct product) => TaskName(product) + "-" + Process.GetCurrentProcess().SessionId;
     internal static bool Busy()
     {
         foreach (var name in new[] { "REFINE+", "REFINE+_Run", "REFINE+_LCD", "QED_SwingHD", "QED_SwingMotion", "IP_SwingMotion" })

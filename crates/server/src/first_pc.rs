@@ -16,6 +16,7 @@ pub struct Controller {
 }
 
 pub struct PendingStart {
+    pub(crate) access: shared_pc::management::Access,
     pub id: String,
     pub start_by_ms: i64,
     pub action: Action,
@@ -24,6 +25,10 @@ pub struct PendingStart {
 }
 
 impl Controller {
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+
     pub fn software_scope(&self) -> (Hash, Option<String>) {
         (self.token, self.membership.clone())
     }

@@ -4,18 +4,27 @@ $awsArgs=@('--profile','uneekor-link-personal','--region','ap-northeast-2','--no
 $name='uneekor-link-test'
 $sshConfig=Join-Path $env:USERPROFILE '.ssh\uneekor-link-test\config'
 $sshArgs=@('-F',$sshConfig,'-o','StrictHostKeyChecking=yes','-o','BatchMode=yes','-o','ConnectTimeout=8')
-$ip=(ssh @sshArgs -G link-personal | Where-Object { $_ -match '^hostname ' }) -replace '^hostname ',''
-if ($ip -notmatch '^(\d{1,3}\.){3}\d{1,3}$') { throw 'Check target' }
+$profileSettings=ssh @sshArgs -G link-personal
+$ip=($profileSettings | Where-Object { $_ -match '^hostname ' }) -replace '^hostname ',''
+$sshPort=[int](($profileSettings | Where-Object { $_ -match '^port ' }) -replace '^port ','')
+if ($ip -notmatch '^(\d{1,3}\.){3}\d{1,3}$' -or $sshPort -notin @(22,10022)) { throw 'Check target' }
 $account = aws sts get-caller-identity @awsArgs --output text --query Account
 if ("$account" -notmatch '^\d{8}4606$') {throw 'Check AWS profile'}
 $instance=aws lightsail get-instance @awsArgs --instance-name $name --query 'instance.[publicIpAddress, isStaticIp, state.name]' | ConvertFrom-Json
 if ($instance[0] -ne $ip -or $instance[2] -ne 'running') {throw 'Check instance'}
 $ports=(aws lightsail get-instance-port-states @awsArgs --instance-name $name | ConvertFrom-Json).portStates
 if ($LASTEXITCODE -ne 0) { throw 'Cloud port check failed' }
-$office=((ssh @sshArgs link-personal 'printenv SSH_CLIENT') -split '\s+')[0]
+$connection=(ssh @sshArgs link-personal 'printenv SSH_CONNECTION') -split '\s+'
+if ($LASTEXITCODE -or $connection.Count -ne 4 -or $connection[3] -ne "$sshPort") {throw 'Check SSH connection'}
+$office=$connection[0]
 $legacy=($ports | Where-Object {$_.fromPort -eq 443}).cidrs[0]
-$legacySSH=($ports | Where-Object {$_.fromPort -eq 22}).cidrs[0]
-if ($office -notmatch '^(\d{1,3}\.){3}\d{1,3}$' -or $legacySSH -ne ($office+'/32')) {throw 'SSH source must be the existing management address'}
+$sshPorts=@($ports | Where-Object {$_.fromPort -in @(22,10022)} | Select-Object -ExpandProperty fromPort -Unique)
+$sshRanges=@(($ports | Where-Object {$_.fromPort -eq $sshPort}).cidrs)
+# The additional SSH address is for deployment only. Never derive legacy HTTPS access from rule order.
+$legacySSH=ssh @sshArgs link-personal 'sudo -n sed -n "s/^SHARED_LEGACY_NET=//p" /etc/link-shared/shared.env'
+if ($LASTEXITCODE -or $office -notmatch '^(\d{1,3}\.){3}\d{1,3}$' -or $legacySSH -ne ($office+'/32') -or
+    $sshRanges -notcontains $legacySSH -or $sshRanges.Count -notin @(1,2) -or
+    ($sshRanges | Where-Object {$_ -notmatch '^(\d{1,3}\.){3}\d{1,3}/32$'})) {throw 'SSH source must be the original management address'}
 if ($Action -eq 'Open') {
  if ($legacy -ne $legacySSH) { throw 'Expected restricted HTTPS first' }
  $hashes=ssh @sshArgs link-personal 'sudo -n sha256sum /etc/link-personal/Caddyfile /etc/link-personal/legacy-routes.caddy /etc/systemd/system/link-proxy.service.d/shared.conf'
@@ -44,14 +53,22 @@ check /shared/accounts/info 404
  if ($legacy -ne '0.0.0.0/0') { throw 'Expected public HTTPS first' }
  $target=$legacySSH
 }
-if ($ports.Count -ne 3) {throw 'Check existing rules before deployment'}
-foreach ($p in $ports) {
- if ($p.fromPort -ne $p.toPort -or $p.fromPort -notin @(22,80,443) -or $p.protocol -ne 'tcp' -or $p.state -ne 'open' -or $p.cidrs.Count -ne 1 -or $p.ipv6Cidrs.Count -or $p.cidrListAliases.Count -or ($p.fromPort -eq 80 -and $p.cidrs[0] -ne "0.0.0.0/0")) {throw 'Existing network policy changed'}
+function Test-SharedPortPolicy($Rules, [string]$Range) {
+ # During an SSH migration the two ports must have exactly the same restricted sources.
+ $expected=$sshPorts + @(80,443)
+ if (($Rules.fromPort | Sort-Object) -join ',' -ne (($expected | Sort-Object) -join ',')) {return $false}
+ foreach ($p in $Rules) {
+  if ($p.fromPort -ne $p.toPort -or $p.protocol -ne 'tcp' -or $p.state -ne 'open' -or $p.ipv6Cidrs.Count -or $p.cidrListAliases.Count) {return $false}
+  $cidrs=if ($p.fromPort -eq 80) {'0.0.0.0/0'} elseif ($p.fromPort -eq 443) {$Range} else {($sshRanges | Sort-Object) -join ','}
+  if ((($p.cidrs | Sort-Object) -join ',') -ne $cidrs) {return $false}
+ }
+ return $true
 }
+if (!(Test-SharedPortPolicy $ports $legacy)) {throw 'Existing network policy changed'}
 function Set-SharedHttpsRange([string]$Range) {
- # Replace the validated three-rule set so a rollback also removes the public CIDR.
+ # Preserve all verified SSH rules and replace only the HTTPS source.
  $rules=foreach ($p in $ports) {
-  $cidr=if ($p.fromPort -eq 443) {$Range} else {$p.cidrs[0]}
+  $cidr=if ($p.fromPort -eq 443) {$Range} else {$p.cidrs -join ','}
   "fromPort=$($p.fromPort),toPort=$($p.toPort),protocol=tcp,cidrs=$cidr"
  }
  $operation=aws lightsail put-instance-public-ports @awsArgs --instance-name $name --port-infos @rules --query operation.id --output text
@@ -60,12 +77,7 @@ function Set-SharedHttpsRange([string]$Range) {
   Start-Sleep -Seconds 1
   $after=(aws lightsail get-instance-port-states @awsArgs --instance-name $name | ConvertFrom-Json).portStates
   if ($LASTEXITCODE) {continue}
-  $https=$after | Where-Object { $_.fromPort -eq 443 }
-  $ssh=$after | Where-Object { $_.fromPort -eq 22 }
-  $http=$after | Where-Object { $_.fromPort -eq 80 }
-  if ($after.Count -eq 3 -and $ssh.cidrs.Count -eq 1 -and $ssh.cidrs[0] -eq $legacySSH -and
-      $http.cidrs[0] -eq '0.0.0.0/0' -and $https.cidrs.Count -eq 1 -and $https.cidrs[0] -eq $Range -and
-      $https.state -eq 'open' -and !($after | Where-Object {$_.ipv6Cidrs.Count -or $_.cidrListAliases.Count})) {return}
+  if (Test-SharedPortPolicy $after $Range) {return}
  }
  throw 'Review post-change rules'
 }

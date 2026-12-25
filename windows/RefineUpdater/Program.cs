@@ -17,15 +17,22 @@ internal static class Program
     [DllImport("kernel32.dll")]
     private static extern int WTSGetActiveConsoleSessionId();
 
-    private static void CheckPc(bool view)
+    private static void CheckPc(InstallProduct product)
     {
         using var process = Process.GetCurrentProcess();
-        if (process.SessionId <= 0 || process.SessionId != WTSGetActiveConsoleSessionId() ||
-            (view ? !ViewPackage.Ready() : !RefinePackage.Registered(false) ||
-                !RefinePackage.Installed(false, RefinePackage.OldHash)))
+        if (process.SessionId <= 0 || process.SessionId != WTSGetActiveConsoleSessionId())
             throw new UnauthorizedAccessException();
-        // The reviewed NSIS image tries to terminate all six processes, including swing capture.
-        if (!view && RefinePackage.Busy()) throw new InvalidOperationException();
+        bool ready = product switch {
+            InstallProduct.View => ViewPackage.Ready(),
+#if LINK_GAME_SERVICE
+            InstallProduct.GameDay => GameDayPackage.Ready(),
+            InstallProduct.RefineSetup => RefineSetupPackage.Ready(),
+#endif
+            InstallProduct.RefinePlus => RefinePackage.Registered(false) &&
+                RefinePackage.Installed(false, RefinePackage.OldHash) && !RefinePackage.Busy(),
+            _ => false
+        };
+        if (!ready) throw new UnauthorizedAccessException();
     }
 
     private static async Task Stage(Stream input, string path, long size, string hash, CancellationToken stop)
@@ -48,23 +55,32 @@ internal static class Program
                 !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator) ||
                 !string.Equals(Environment.ProcessPath, RefinePackage.Helper, StringComparison.OrdinalIgnoreCase)) return 2;
             RefinePackage.Plain(RefinePackage.Helper);
-            bool view = args is ["--view"];
+            var product = args switch {
+                ["--view"] => InstallProduct.View,
 #if LINK_GAME_SERVICE
-            if (!view && args.Length != 0) return 2;
+                ["--gameday"] => InstallProduct.GameDay,
+                ["--refine-setup"] => InstallProduct.RefineSetup,
+                [] => InstallProduct.RefinePlus,
+                _ => throw new ArgumentException()
 #else
+                _ => InstallProduct.RefinePlus
+#endif
+            };
+            bool view = product == InstallProduct.View, refine = product == InstallProduct.RefinePlus;
+#if !LINK_GAME_SERVICE
             if (!view && args.Length != 0) return Setup.Configure(args, identity.User!);
 #endif
-            var release = view ? null : RefinePackage.Load();
+            var release = refine ? RefinePackage.Load() : null;
 #if !LINK_GAME_SERVICE
             var claim = view ? ViewPackage.Claim : RefinePackage.Claim;
             if (File.Exists(claim)) return 5;
 #endif
-            using var pipe = new NamedPipeClientStream(".", RefinePackage.Pipe(view), PipeDirection.InOut,
+            using var pipe = new NamedPipeClientStream(".", RefinePackage.Pipe(product), PipeDirection.InOut,
                 PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             await pipe.ConnectAsync(5000);
             int launcher = RefinePackage.CheckPeer(pipe, helper: true);
             if (!Deployment.ConsoleOwner(identity.User!)) return 2;
-            RefineTask.Approved(view, running: true);
+            RefineTask.Approved(product, running: true);
             Deployment.Verify();
 #if LINK_GAME_SERVICE
             // A scheduled action has no independent authority. Match the live SCM
@@ -73,23 +89,27 @@ internal static class Program
             var job = new byte[16];
             await pipe.ReadExactlyAsync(job, timeout.Token);
             var id = new Guid(job);
-            await GameService.Exchange(GameService.Worker, GameService.Frame(view, id, launcher), timeout.Token);
-            var claim = InstallClaims.Next(view, id);
+            await GameService.Exchange(GameService.Worker, GameService.Frame(product, id, launcher), timeout.Token);
+            var claim = InstallClaims.Next(product, id);
             if (claim == null) return 5;
             timeout.CancelAfter(TimeSpan.FromMinutes(20));
 #endif
-            CheckPc(view);
+            CheckPc(product);
             var drive = new DriveInfo(Path.GetPathRoot(RefinePackage.Root)!);
 #if LINK_GAME_SERVICE
             using var layout = typeof(Program).Assembly.GetManifestResourceStream("refine-space.json")!;
             if (!string.Equals(drive.Name, @"C:\", StringComparison.OrdinalIgnoreCase)) return 3;
-            var required = DemoStorage.Required(view, layout);
+            var required = product switch {
+                InstallProduct.GameDay => GameDayPackage.Required,
+                InstallProduct.RefineSetup => RefineSetupPackage.Required,
+                _ => DemoStorage.Required(view, layout)
+            };
             if (drive.AvailableFreeSpace < required)
             {
                 await pipe.WriteAsync(new byte[] { 3 }, timeout.Token);
                 return 3;
             }
-            if (!view) DemoStorage.CheckTree(RefinePackage.Game);
+            if (refine) DemoStorage.CheckTree(RefinePackage.Game);
             await pipe.WriteAsync(new byte[] { 1 }, timeout.Token);
 #elif LINK_INTERNAL_DEMO
             if (!string.Equals(drive.Name, @"C:\", StringComparison.OrdinalIgnoreCase) ||
@@ -112,11 +132,32 @@ internal static class Program
             if (Directory.Exists(directory)) return 5;
             Directory.CreateDirectory(directory);
             RefinePackage.Plain(directory);
-            string image = Path.Combine(directory, view ? ViewPackage.Image : "RefineUpdate.exe");
+            var (file, description, arguments) = product switch {
+                InstallProduct.View => (ViewPackage.Image, "Uneekor VIEW Setup", "/S /D=" + ViewPackage.Game),
+                InstallProduct.RefinePlus => ("RefineUpdate.exe", "Uneekor REFINE+ Update", "/S"),
+#if LINK_GAME_SERVICE
+                InstallProduct.GameDay => (GameDayPackage.Image, "Uneekor GameDay Setup", "/S /D=" + GameDayPackage.Game),
+                InstallProduct.RefineSetup => (RefineSetupPackage.Image, "Uneekor REFINE+ Setup", "/S /D=" + RefinePackage.Game),
+#endif
+                _ => throw new InvalidDataException()
+            };
+            string image = Path.Combine(directory, file);
             string data = Path.ChangeExtension(image, ".nsisbin");
             try
             {
                 if (view) await Stage(pipe, image, ViewPackage.ViewSize, ViewPackage.ViewHash, timeout.Token);
+#if LINK_GAME_SERVICE
+                else if (product == InstallProduct.GameDay)
+                {
+                    await Stage(pipe, image, GameDayPackage.ImageSize, GameDayPackage.ImageHash, timeout.Token);
+                    await Stage(pipe, data, GameDayPackage.DataSize, GameDayPackage.DataHash, timeout.Token);
+                }
+                else if (product == InstallProduct.RefineSetup)
+                {
+                    await Stage(pipe, image, RefineSetupPackage.ImageSize, RefineSetupPackage.ImageHash, timeout.Token);
+                    await Stage(pipe, data, RefineSetupPackage.DataSize, RefineSetupPackage.DataHash, timeout.Token);
+                }
+#endif
                 else
                 {
                     await Stage(pipe, image, RefinePackage.ImageSize, RefinePackage.ImageHash, timeout.Token);
@@ -124,19 +165,18 @@ internal static class Program
                 }
                 using var imageLock = File.Open(image, FileMode.Open, FileAccess.Read, FileShare.Read);
                 using var dataLock = view ? null : File.Open(data, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (FileVersionInfo.GetVersionInfo(image).FileDescription !=
-                    (view ? "Uneekor VIEW Setup" : "Uneekor REFINE+ Update")) return 6;
+                if (FileVersionInfo.GetVersionInfo(image).FileDescription != description) return 6;
                 InstallerTrust.Verify(image);
-                CheckPc(view);
+                CheckPc(product);
 #if LINK_INTERNAL_DEMO || LINK_GAME_SERVICE
-                if (!view) DemoStorage.CheckTree(RefinePackage.Game);
+                if (refine) DemoStorage.CheckTree(RefinePackage.Game);
 #endif
                 await pipe.WriteAsync(job, timeout.Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 var bytes = new byte[8];
                 await pipe.ReadExactlyAsync(bytes, timeout.Token);
                 var expires = BitConverter.ToInt64(bytes);
-                CheckPc(view);
+                CheckPc(product);
                 long remaining = expires - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (remaining is <= 0 or > 4000) return 7;
                 // A crash after this marker always requires inspection on the PC.
@@ -147,7 +187,7 @@ internal static class Program
                     marker.Flush(true);
                 }
                 if (expires <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return 7;
-                using var child = Process.Start(new ProcessStartInfo(image, view ? "/S /D=" + ViewPackage.Game : "/S") {
+                using var child = Process.Start(new ProcessStartInfo(image, arguments) {
                     WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true
                 }) ?? throw new InvalidOperationException();
                 try { await pipe.WriteAsync(job); }
@@ -157,10 +197,28 @@ internal static class Program
 #if LINK_INTERNAL_DEMO || LINK_GAME_SERVICE
                     // Keep evidence independent of the phone connection. A
                     // missing or invalid result never authorizes another run.
-                    bool installed = child.ExitCode == 0 && (view ? ViewPackage.Installed() :
-                        RefinePackage.Registered(true) && RefinePackage.Installed(true, release!.RunHash));
-                    if (installed) InstallerTrust.Verify(view ? Path.Combine(ViewPackage.Game, "VIEW.exe") :
-                        Path.Combine(RefinePackage.Game, RefinePackage.Executable));
+                    bool installed = child.ExitCode == 0 && (product switch {
+                        InstallProduct.View => ViewPackage.Installed(),
+                        InstallProduct.RefinePlus => RefinePackage.Registered(true) && RefinePackage.Installed(true, release!.RunHash),
+#if LINK_GAME_SERVICE
+                        InstallProduct.GameDay => GameDayPackage.Installed(),
+                        InstallProduct.RefineSetup => RefineSetupPackage.Installed(),
+#endif
+                        _ => false
+                    });
+                    if (installed)
+                    {
+#if LINK_GAME_SERVICE
+                        if (product == InstallProduct.GameDay)
+                        {
+                            InstallerTrust.Verify(GameDayPackage.Main);
+                            InstallerTrust.Verify(GameDayPackage.Shipping);
+                        }
+                        else
+#endif
+                            InstallerTrust.Verify(view ? Path.Combine(ViewPackage.Game, "VIEW.exe") :
+                                Path.Combine(RefinePackage.Game, RefinePackage.Executable));
+                    }
                     using var result = File.Open(claim, FileMode.Append, FileAccess.Write, FileShare.None);
                     JsonSerializer.Serialize(result, new { id, pid = child.Id, exit = child.ExitCode, installed,
                         start = child.StartTime.ToUniversalTime(), end = child.ExitTime.ToUniversalTime() });

@@ -8,7 +8,10 @@ internal sealed class WindowsProbe
 {
     private static readonly string[] Names = [
         "UneekorLauncher", "UneekorLinkAgent", "G3_Main", "G3_Main-Win64-Shipping",
-        "Gameday_G", "Gameday_G-Win64-Shipping", "VIEW", "SubVIEW", "GSPLauncher", "GSPro", "GSPconnect"
+        "Gameday_G", "Gameday_G-Win64-Shipping", "VIEW", "SubVIEW", "GSPLauncher", "GSPro", "GSPconnect",
+        "AIMY", "AIMY-Win64-Shipping", "AIMY-Win64-Development",
+        "REFINE_Run", "REFINE", "REFINE_LCB", "REFINE_LCD",
+        "REFINE+_Run", "REFINE+", "REFINE+_LCB", "REFINE+_LCD"
     ];
     private readonly Dictionary<(int Session, int Pid, long Creation), (int Number, bool Existing)> instances = new();
     private bool baseline = true;
@@ -48,18 +51,35 @@ internal sealed class WindowsProbe
     }
 
     // VIEW.exe itself can be launched as a companion. Neither its title nor SubVIEW proves the pairing.
-    internal static string Image(string name, string? file, string? game, string? view, string? gspro)
+    internal sealed record Installations(string? GameDay, string? View, string? Gspro, string? Aimy,
+        string? Refine, string? RefinePlus);
+
+    internal static string Image(string name, string? file, Installations installed)
     {
         var root = name switch
         {
-            "VIEW" or "SubVIEW" => view,
-            "GSPLauncher" or "GSPro" or "GSPconnect" => gspro,
-            _ => game
+            "VIEW" or "SubVIEW" => installed.View,
+            "GSPLauncher" or "GSPro" or "GSPconnect" => installed.Gspro,
+            "AIMY" or "AIMY-Win64-Shipping" or "AIMY-Win64-Development" => installed.Aimy,
+            "REFINE_Run" or "REFINE" or "REFINE_LCB" or "REFINE_LCD" => installed.Refine,
+            "REFINE+_Run" or "REFINE+" or "REFINE+_LCB" or "REFINE+_LCD" => installed.RefinePlus,
+            _ => installed.GameDay
         };
         if (root == null || file == null) return "unknown";
-        bool At(string relative) => string.Equals(Path.Combine(root, relative), file, StringComparison.OrdinalIgnoreCase);
+        var full = Path.GetFullPath(file);
+        bool At(string relative) => string.Equals(Path.Combine(root, relative), full, StringComparison.OrdinalIgnoreCase);
+        bool UnderRoot()
+        {
+            var relative = Path.GetRelativePath(root, full);
+            return !relative.StartsWith(@"..\", StringComparison.Ordinal) && !Path.IsPathRooted(relative) &&
+                Path.GetFileName(full).Equals(name + ".exe", StringComparison.OrdinalIgnoreCase);
+        }
         return name switch
         {
+            "AIMY-Win64-Shipping" => UnderRoot() ? "shipping" : "other",
+            "AIMY-Win64-Development" => UnderRoot() ? "development" : "other",
+            "REFINE+" or "REFINE+_LCB" or "REFINE+_LCD" or "REFINE" or "REFINE_LCB" or "REFINE_LCD" =>
+                !UnderRoot() ? "other" : At(name + ".exe") ? "root" : "child",
             "GSPro" when At(@"Core\GSP\GSPro.exe") => "GSP",
             "GSPro" when At(@"Core\GSPv4\GSPro.exe") => "GSPv4",
             "GSPro" => "other",
@@ -82,6 +102,14 @@ internal sealed class WindowsProbe
         ("G3_Main" or "G3_Main-Win64-Shipping" or "Gameday_G" or "Gameday_G-Win64-Shipping",
             "G3_Main" or "Gameday_G", "UnrealWindow") => title + "/UnrealWindow",
         ("VIEW", "VIEW", "UnityWndClass") => "VIEW/UnityWndClass",
+        ("AIMY" or "AIMY-Win64-Shipping" or "AIMY-Win64-Development", _, "UnrealWindow")
+            when title.TrimEnd() == "AIMY" => "AIMY/UnrealWindow",
+        ("AIMY" or "AIMY-Win64-Shipping" or "AIMY-Win64-Development", _, "UnrealWindow")
+            when title.TrimEnd() == "AIMY (64-bit Development PCD3D_SM6)" => "AIMY-development/UnrealWindow",
+        ("REFINE+_Run" or "REFINE+" or "REFINE+_LCB" or "REFINE+_LCD", "REFINE+", "UnityWndClass" or "AppWindow")
+            => "REFINE+/" + windowClass,
+        ("REFINE_Run" or "REFINE" or "REFINE_LCB" or "REFINE_LCD", "REFINE", "UnityWndClass" or "AppWindow")
+            => "REFINE/" + windowClass,
         ("SubVIEW", "SubVIEW", "UnityWndClass") => "SubVIEW/UnityWndClass",
         ("GSPro", "GSPro", "UnityWndClass") => "GSPro/UnityWndClass",
         ("GSPro" or "GSPLauncher", "GSPro Configuration", _) => "configuration",
@@ -116,6 +144,8 @@ internal sealed class WindowsProbe
         var view = ProductDirectory("VIEW");
         var configured = Setting("Path_GSPro");
         var gspro = LocalDirectory(configured is null or "" ? @"C:\GSProV1" : configured);
+        var installed = new Installations(game, view, gspro, ProductDirectory("AIMY"),
+            ProductDirectory("REFINE"), ProductDirectory("REFINE+"));
         var additional = settings?.GetValue("Setting_Software_AdditionalSoftware_GSPro") switch
         {
             "View" => "VIEW",
@@ -142,7 +172,7 @@ internal sealed class WindowsProbe
                     }
                     var id = Identify(process.SessionId, process.Id, process.StartTime.ToFileTimeUtc());
                     var systemApp = name is "UneekorLauncher" or "UneekorLinkAgent";
-                    var image = systemApp ? "name_only" : Image(name, process.MainModule?.FileName, game, view, gspro);
+                    var image = systemApp ? "name_only" : Image(name, process.MainModule?.FileName, installed);
                     var window = systemApp ? "not_checked" : MainWindow(process, name);
                     if (process.HasExited) continue;
                     observed.Add(new { name, instance = id.Number, existing = id.Existing, image, window });
@@ -158,6 +188,9 @@ internal sealed class WindowsProbe
         {
             gameDay = VersionOf(game, "G3_Main.exe"),
             view = VersionOf(view, "VIEW.exe"),
+            aimy = VersionOf(installed.Aimy, "AIMY.exe"),
+            refine = VersionOf(installed.Refine, "REFINE_Run.exe"),
+            refinePlus = VersionOf(installed.RefinePlus, "REFINE+_Run.exe"),
             gspro = new
             {
                 path = settings == null ? "unknown" : configured is null or "" ? "unset" : "configured",

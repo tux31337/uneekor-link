@@ -9,7 +9,25 @@ namespace UneekorLauncher.Link.GameUpdates;
 // demand-only action, including who may change it.
 internal static class RefineTask
 {
-    internal static string Source(bool view) => view ? "Uneekor.Link.ViewSetup" : "Uneekor.Link.RefineUpdate";
+    internal static string Source(InstallProduct product) => product switch {
+        InstallProduct.View => "Uneekor.Link.ViewSetup",
+        InstallProduct.RefinePlus => "Uneekor.Link.RefineUpdate",
+#if LINK_GAME_SERVICE
+        InstallProduct.GameDay => "Uneekor.Link.GameDaySetup",
+        InstallProduct.RefineSetup => "Uneekor.Link.RefineSetup",
+#endif
+        _ => throw new ArgumentOutOfRangeException(nameof(product))
+    };
+
+    internal static string Arguments(InstallProduct product) => product switch {
+        InstallProduct.View => "--view",
+        InstallProduct.RefinePlus => "",
+#if LINK_GAME_SERVICE
+        InstallProduct.GameDay => "--gameday",
+        InstallProduct.RefineSetup => "--refine-setup",
+#endif
+        _ => throw new ArgumentOutOfRangeException(nameof(product))
+    };
     internal static string Descriptor(SecurityIdentifier user) =>
         $"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;{user.Value})";
 
@@ -42,13 +60,13 @@ internal static class RefineTask
         return taskUser == null || runnable;
     }
 
-    internal static bool Matches(dynamic task, bool view, SecurityIdentifier user)
+    internal static bool Matches(dynamic task, InstallProduct product, SecurityIdentifier user)
     {
         dynamic def = task.Definition;
         string owner = def.Principal.UserId;
         if (owner != user.Value && (string.IsNullOrEmpty(owner) || owner.StartsWith("S-1-", StringComparison.Ordinal) ||
             !new NTAccount(owner).Translate(typeof(SecurityIdentifier)).Equals(user))) return false;
-        if (def.RegistrationInfo.Source != Source(view) || !Protected((string)task.GetSecurityDescriptor(5), user) ||
+        if (def.RegistrationInfo.Source != Source(product) || !Protected((string)task.GetSecurityDescriptor(5), user) ||
             (int)def.Principal.LogonType != 3 || (int)def.Principal.RunLevel != 1 ||
             (int)def.Triggers.Count != 0 || (int)def.Actions.Count != 1 || !def.Settings.AllowDemandStart ||
             def.Settings.StartWhenAvailable || def.Settings.Hidden || (int)def.Settings.MultipleInstances != 2 ||
@@ -57,29 +75,29 @@ internal static class RefineTask
         dynamic action = def.Actions.Item(1);
         return (int)action.Type == 0 && action.Path == RefinePackage.Helper &&
             action.WorkingDirectory == RefinePackage.Root &&
-            (view ? (string?)action.Arguments == "--view" : string.IsNullOrEmpty((string?)action.Arguments));
+            ((string?)action.Arguments ?? "") == Arguments(product);
     }
 
-    internal static void Check(object entry, bool view, SecurityIdentifier user, bool running = false)
+    internal static void Check(object entry, InstallProduct product, SecurityIdentifier user, bool running = false)
     {
         dynamic task = entry;
-        if (!task.Enabled || (int)task.State != (running ? 4 : 3) || !Matches(entry, view, user))
+        if (!task.Enabled || (int)task.State != (running ? 4 : 3) || !Matches(entry, product, user))
             throw new UnauthorizedAccessException();
     }
 
-    internal static void Demand(object entry, bool view, SecurityIdentifier user)
+    internal static void Demand(object entry, InstallProduct product, SecurityIdentifier user)
     {
-        Check(entry, view, user);
+        Check(entry, product, user);
         ((dynamic)entry).Run(null);
     }
 
-    internal static void Approved(bool view, bool running = false, bool start = false)
+    internal static void Approved(InstallProduct product, bool running = false, bool start = false)
     {
         dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
         scheduler.Connect();
-        object task = scheduler.GetFolder(@"\").GetTask(RefinePackage.TaskName(view));
+        object task = scheduler.GetFolder(@"\").GetTask(RefinePackage.TaskName(product));
         using var identity = WindowsIdentity.GetCurrent();
-        if (start) Demand(task, view, identity.User!);
-        else Check(task, view, identity.User!, running);
+        if (start) Demand(task, product, identity.User!);
+        else Check(task, product, identity.User!, running);
     }
 }

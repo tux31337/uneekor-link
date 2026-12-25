@@ -1,7 +1,7 @@
     route {
         handle_path /shared/* {
             # PC enrollment is restricted to the administrator on this host.
-            @shared path /healthz /v1/devices /v1/selected-device /v1/agent /v1/app/events /v1/pc /v1/pc/qr /v1/pc/confirm /v1/pc/cancel /v1/commands /v1/commands/* /v1/access/*
+            @shared path /healthz /v1/devices /v1/selected-device /v1/agent /v1/app/events /v1/pc /v1/pc/qr /v1/pc/confirm /v1/pc/management /v1/pc/cancel /v1/commands /v1/commands/* /v1/access/*
             handle @shared {
                 reverse_proxy 127.0.0.1:8789
             }

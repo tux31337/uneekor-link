@@ -215,6 +215,7 @@ mod tests {
         )?);
         let device = store.identify(&digest("pc"))?.unwrap().0;
         let session = Session {
+            management: Default::default(),
             downloads: None,
             id: Uuid::new_v4(),
             owner: "A".into(),

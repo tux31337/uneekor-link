@@ -20,6 +20,13 @@ internal static class ServiceTests
         {
             using var current = WindowsIdentity.GetCurrent();
             Expect(!new WindowsPrincipal(current).IsInRole(WindowsBuiltInRole.Administrator), "Use a non-elevated desktop");
+            if (args is ["--verify-refine-setup" or "--stream-refine-setup", var source, var parts])
+            {
+                await RefineSetupFixture.FullPair(source, parts, args[0] == "--stream-refine-setup");
+                return 0;
+            }
+            await RefineSetupFixture.CheckDistribution();
+            await RefineSetupFixture.CheckPrefix();
             await Verify.Main();
             CheckProgress();
             CheckViewClaims();
@@ -33,10 +40,19 @@ internal static class ServiceTests
             using var layout = typeof(ServiceTests).Assembly.GetManifestResourceStream("refine-space.json")!;
             Console.WriteLine($"Refine+ bytes required {DemoStorage.Required(false, layout)}, free {new DriveInfo("C").AvailableFreeSpace}");
             await Pipe(owner);
-            foreach (bool view in new[] { true, false })
+            foreach (var product in Enum.GetValues<InstallProduct>())
+            {
                 foreach (string result in new[] { "ok", "deny", "unknown", "mismatch", "space" })
-                    await CheckIntent(view, result);
-            Console.WriteLine("VIEW + Refine+ installation checks OK. No UAC, installer, credential change or network.");
+                    await CheckIntent(product, result);
+                await CheckIntent(product, "ok", currentFolder: true);
+                await CheckIntent(product, "ok", sameAccount: true);
+            }
+            await CheckIntent(InstallProduct.GameDay, "ok", currentFolder: true, sameAccount: true);
+            await CheckIntent(InstallProduct.RefineSetup, "ok", basic: true);
+            await CheckIntent(InstallProduct.RefineSetup, "deny", basic: true);
+            await CheckIntent(InstallProduct.RefineSetup, "ok", otherAlias: true, basic: true);
+            await CheckIntent(InstallProduct.RefineSetup, "ok", currentFolder: true, sameAccount: true, otherAlias: true);
+            Console.WriteLine("GameDay + VIEW + Refine/Refine+ setup and update OK. No UAC, installer, credential change or network.");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
@@ -54,29 +70,29 @@ internal static class ServiceTests
                 JsonSerializer.SerializeToUtf8Bytes(new { id = recorded, pid = 42, exit, installed, start, end = DateTime.UtcNow });
             string First(string name) => Path.Combine(temp.FullName, name + ".claim");
             string first = First("view");
-            Expect(InstallClaims.NextView(first, null) == first && !File.Exists(first), "read-only first offer");
-            Expect(InstallClaims.NextView(first, Guid.Empty) == null, "empty job");
+            Expect(InstallClaims.NextSetup(first, null) == first && !File.Exists(first), "read-only first offer");
+            Expect(InstallClaims.NextSetup(first, Guid.Empty) == null, "empty job");
             File.WriteAllBytes(first, id.ToByteArray());
-            Expect(InstallClaims.NextView(first, next) == null, "unconfirmed attempt");
+            Expect(InstallClaims.NextSetup(first, next) == null, "unconfirmed attempt");
             using (var marker = File.Open(first, FileMode.Append, FileAccess.Write, FileShare.None))
             {
                 marker.Write(Receipt(id));
-                Expect(InstallClaims.NextView(first, next) == null, "still writing result");
+                Expect(InstallClaims.NextSetup(first, next) == null, "still writing result");
             }
             var original = File.ReadAllBytes(first);
-            var second = InstallClaims.NextView(first, next);
-            Expect(second == first + ".000001" && InstallClaims.NextView(first, null) == second &&
-                InstallClaims.NextView(first, id) == null, "fresh job only after verified success");
+            var second = InstallClaims.NextSetup(first, next);
+            Expect(second == first + ".000001" && InstallClaims.NextSetup(first, null) == second &&
+                InstallClaims.NextSetup(first, id) == null, "fresh job only after verified success");
             using (var slot = File.Open(second!, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 slot.Write(next.ToByteArray());
-            Expect(InstallClaims.NextView(first, null) == null, "second attempt incomplete");
+            Expect(InstallClaims.NextSetup(first, null) == null, "second attempt incomplete");
             using (var slot = File.Open(second!, FileMode.Append, FileAccess.Write, FileShare.None))
                 slot.Write(Receipt(next));
-            Expect(InstallClaims.NextView(first, id) == null && InstallClaims.NextView(first, next) == null &&
-                InstallClaims.NextView(first, Guid.NewGuid()) == first + ".000002" &&
+            Expect(InstallClaims.NextSetup(first, id) == null && InstallClaims.NextSetup(first, next) == null &&
+                InstallClaims.NextSetup(first, Guid.NewGuid()) == first + ".000002" &&
                 File.ReadAllBytes(first).SequenceEqual(original), "history and replay after second success");
             File.WriteAllBytes(first + ".000003", original);
-            Expect(InstallClaims.NextView(first, null) == null, "gap in history");
+            Expect(InstallClaims.NextSetup(first, null) == null, "gap in history");
 
             foreach (var (name, bytes) in new (string, byte[])[] {
                 ("failed", Receipt(id, exit: 1)), ("missing", Receipt(id, installed: false)),
@@ -86,7 +102,7 @@ internal static class ServiceTests
             {
                 string path = First(name);
                 File.WriteAllBytes(path, [.. id.ToByteArray(), .. bytes]);
-                Expect(InstallClaims.NextView(path, null) == null && InstallClaims.NextView(path, next) == null, name);
+                Expect(InstallClaims.NextSetup(path, null) == null && InstallClaims.NextSetup(path, next) == null, name);
             }
             Console.WriteLine("VIEW receipts: verified prior installs retained, incomplete results and replay blocked");
         }
@@ -184,9 +200,9 @@ internal static class ServiceTests
         using var pipe = GameInstallService.Open(name, owner);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         var token = timeout.Token;
-        foreach (bool view in new[] { true, false })
+        foreach (var product in Enum.GetValues<InstallProduct>())
         {
-            var frame = GameService.Frame(view, Guid.NewGuid(), Environment.ProcessId);
+            var frame = GameService.Frame(product, Guid.NewGuid(), Environment.ProcessId);
             var wait = pipe.WaitForConnectionAsync(token);
             var client = GameService.Exchange(name, frame, () => Environment.ProcessId, token);
             await wait;
@@ -198,12 +214,12 @@ internal static class ServiceTests
         }
         try
         {
-            await GameService.Exchange(name, GameService.Frame(true, Guid.NewGuid(), Environment.ProcessId),
+            await GameService.Exchange(name, GameService.Frame(InstallProduct.View, Guid.NewGuid(), Environment.ProcessId),
                 () => Environment.ProcessId + 1, token);
             throw new Exception("wrong service PID accepted");
         }
         catch (UnauthorizedAccessException) { }
-        Console.WriteLine("Local pipe checked SID, console session, path and PID for both actions, foreign service refused");
+        Console.WriteLine("Local pipe checked SID, console session, path and PID for all four actions, foreign service refused");
     }
 
     private sealed class NoNetwork : HttpMessageHandler
@@ -229,45 +245,97 @@ internal static class ServiceTests
         }
     }
 
-    private static async Task CheckIntent(bool view, string result)
+    private static async Task CheckIntent(InstallProduct product, string result, bool currentFolder = false, bool sameAccount = false,
+        bool basic = false, bool otherAlias = false)
     {
         using var transport = new HttpClient(new NoNetwork());
         const string url = "https://download.uneekor.com/dist/fixture";
-        var plan = view ? new StagingPlan(ViewPackage.ViewRelease, "", ViewPackage.Version, new(url + ".exe"),
+        bool view = product == InstallProduct.View, game = product == InstallProduct.GameDay;
+        bool unified = product == InstallProduct.RefineSetup;
+        bool setup = view || game || unified;
+        const string gameUrl = "https://download.uneekor.com/dist/Uneekor/Gameday/" + GameDayPackage.Image;
+        var plan = unified ? new StagingPlan(basic ? RefineSetupPackage.Basic : RefineSetupPackage.Plus, "", "2.4.3",
+            new(RefineSetupPackage.Url), new(RefineSetupPackage.Url[..^4] + ".nsisbin"),
+            new(RefineSetupPackage.ImageSize, "\"a\"", null), new(RefineSetupPackage.DataSize, "\"b\"", null)) :
+            game ? new StagingPlan(GameDayPackage.Release, "", GameDayPackage.Version, new(gameUrl),
+            new(gameUrl[..^4] + ".nsisbin"), new(GameDayPackage.ImageSize, "\"a\"", null), new(GameDayPackage.DataSize, "\"b\"", null)) :
+            view ? new StagingPlan(ViewPackage.ViewRelease, "", ViewPackage.Version, new(url + ".exe"),
             null, new(ViewPackage.ViewSize, "\"a\"", null), null) :
             new StagingPlan(RefinePackage.Release, "2.4.2", "2.4.3", new(url + ".exe"), new(url + ".nsisbin"),
                 new(RefinePackage.ImageSize, "\"a\"", null), new(RefinePackage.DataSize, "\"b\"", null));
+        if (game)
+        {
+            Expect(GameUpdateJob.Supported(plan) && !GameUpdateJob.Supported(plan with { From = "2026.7.21" }) &&
+                !GameUpdateJob.Supported(plan with { Payload = null }) &&
+                !GameUpdateJob.Supported(plan with { Installer = plan.Installer with { Size = 69864 } }) &&
+                !GameUpdateJob.Supported(plan with { Data = plan.Data! with { Size = 7681818592 } }) &&
+                !GameUpdateJob.Supported(plan with { Image = new Uri(PackageDownload.GameDayUrl) }),
+                "only the exact GameDay Setup pair");
+        }
+        if (unified)
+        {
+            Expect(GameUpdateJob.Supported(plan) && !GameUpdateJob.Supported(plan with { From = "2.4.2" }) &&
+                !GameUpdateJob.Supported(plan with { Version = "2.4.4" }) &&
+                !GameUpdateJob.Supported(plan with { Data = plan.Data! with { Size = 13000 } }) &&
+                !GameUpdateJob.Supported(plan with { Installer = plan.Installer with { Size = 1 } }) &&
+                !GameUpdateJob.Supported(plan with { Image = new(url + ".exe"), Payload = new(url + ".nsisbin") }) &&
+                !GameUpdateJob.Supported(plan with { Payload = null }), "only the reviewed unified setup pair");
+        }
+        var saved = otherAlias ? plan with { Id = basic ? RefineSetupPackage.Plus : RefineSetupPackage.Basic } : plan;
+        if (otherAlias)
+            Expect(GameDayDownload.SamePackage(saved, plan) &&
+                !GameDayDownload.SamePackage(saved with { From = "2.4.1" }, plan) &&
+                !GameDayDownload.SamePackage(saved with { Data = saved.Data! with { Size = 1 } }, plan) &&
+                !GameDayDownload.SamePackage(saved with { Id = RefinePackage.Release, From = "2.4.2" }, plan),
+                "share identical setup files across aliases only");
         var temp = Directory.CreateTempSubdirectory("uneekor-service-test-");
         string originals = Path.Combine(temp.FullName, "fixture"), cache = Path.Combine(temp.FullName, "session");
+        if (currentFolder) cache = originals;
         string device = Guid.NewGuid().ToString(), account = "fixture";
-        var key = new UpdateKey(device, account, Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), plan.Id);
+        var key = new UpdateKey(device, sameAccount ? account : "original", Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), saved.Id);
         string source = Path.Combine(originals, key.JobId);
         Directory.CreateDirectory(source);
-        var old = new GameUpdateJob(key, plan.Target);
+        var old = new GameUpdateJob(key, saved.Target);
         old.Progress(plan.Installer.Size, plan.Data?.Size ?? 0);
         old.Downloaded();
-        new GameDayJournal(originals, device, account).Save([new(key, old.Status,
-            [new("start", Guid.NewGuid(), release_id: plan.Id)], Plan: plan)]);
-        new DownloadCheckpoint(DownloadCheckpoint.Bind(key, plan.Installer, plan.Data), plan.Installer.Size,
-            plan.Data?.Size ?? 0, view ? ViewPackage.ViewHash : RefinePackage.ImageHash,
-            view ? "" : RefinePackage.Observed.PayloadHash).Save(source);
+        var stagingRequest = new DownloadRequest("start", Guid.NewGuid(), release_id: saved.Id);
+        var history = new List<GameDayJournal.Entry> { new(key, old.Status, [stagingRequest], Plan: saved) };
+        if (currentFolder && sameAccount)
+        {
+            // Historical files are checked by the worker. The latest download is rehashed on
+            // login, so use a later canceled request to exercise this branch without a 7 GiB file.
+            var canceled = new GameUpdateJob(key with { JobId = Guid.NewGuid().ToString() }, saved.Target);
+            canceled.Stop("canceled");
+            history.Add(new(canceled.Key, canceled.Status, [stagingRequest with { request_key = Guid.NewGuid() }], Plan: saved));
+        }
+        new GameDayJournal(originals, device, key.User).Save(history.ToArray());
+        var receipt = new DownloadCheckpoint(DownloadCheckpoint.Bind(key, plan.Installer, plan.Data), plan.Installer.Size,
+            plan.Data?.Size ?? 0, game ? GameDayPackage.ImageHash : view ? ViewPackage.ViewHash :
+            unified ? RefineSetupPackage.ImageHash : RefinePackage.ImageHash,
+            game ? GameDayPackage.DataHash : view ? "" : unified ? RefineSetupPackage.DataHash : RefinePackage.Observed.PayloadHash);
+        receipt.Save(source);
         var session = Guid.NewGuid();
         var instance = Guid.NewGuid();
-        var request = new DownloadRequest(view ? "setup" : "update", Guid.NewGuid(), release_id: plan.Id);
+        var request = new DownloadRequest(setup ? "setup" : "update", Guid.NewGuid(), release_id: plan.Id);
         var install = new Install(source, result);
         bool offered = true;
         int checks = 0;
+        var phases = new List<string>();
         GameDayDownload Open() => new(cache, device, account, instance, default, () => null,
             _ => throw new InvalidOperationException(), transport, reserved: () => true, resolve: _ => offered ? plan : null,
             recheck: (_, _) => Task.FromResult<string?>(null), updater: install, confirm: (_, _) =>
             {
                 checks++;
                 return Task.FromResult<string?>(result == "mismatch" ? "installed_files" : null);
-            }) { RetainedRoot = originals };
+            }) {
+                RetainedRoot = currentFolder ? Path.Combine(temp.FullName, "empty") : originals,
+                LauncherPhaseChanged = status => phases.Add(status.WirePhase)
+            };
         var pc = Open();
         long Deadline() => DateTimeOffset.UtcNow.AddSeconds(4).ToUnixTimeMilliseconds();
         JsonElement Send(Guid? grant) => pc.Handle(new(Guid.NewGuid(), device, instance, account, Deadline(),
-            request, true, catalog: true, setup_session: view ? grant : null, update_session: view ? null : grant));
+            request, true, catalog: true, setup_session: view ? grant : null, update_session: setup ? null : grant,
+            gameday_setup_session: game ? grant : null, refine_setup_session: unified ? grant : null));
         async Task Decide(Guid job)
         {
             var poll = JsonSerializer.SerializeToElement(new { type = "game_install_poll", expires_at_ms = Deadline() });
@@ -276,6 +344,7 @@ internal static class ServiceTests
             do
             {
                 await Task.Delay(15, limit.Token);
+                Expect(pc.Current?.Phase != UpdatePhase.Stopped, $"stopped before permit: {pc.Current}");
                 target = pc.Permission(poll).GetProperty("target");
             } while (target.ValueKind != JsonValueKind.Object);
             Expect(target.GetProperty("job_id").GetGuid() == job &&
@@ -288,14 +357,56 @@ internal static class ServiceTests
         }
         try
         {
-            try
+            if (!sameAccount && result == "ok")
             {
-                RetainedPackage.Find(device, "other", plan, originals);
-                throw new Exception("wrong account accepted");
+                Expect(RetainedPackage.Find(Guid.NewGuid().ToString(), plan, originals) == null, "other PC");
+                foreach (var invalid in new[] {
+                    receipt with { Binding = new string('0', 64) },
+                    receipt with { InstallerHash = new string('0', 64) },
+                    receipt with { DataHash = new string('0', 64) },
+                    receipt with { InstallerBytes = receipt.InstallerBytes - 1 },
+                    receipt with { DataBytes = receipt.DataBytes + 1 }
+                })
+                {
+                    invalid.Save(source);
+                    try
+                    {
+                        RetainedPackage.Find(device, plan, originals);
+                        throw new Exception("modified legacy receipt accepted");
+                    }
+                    catch (InvalidDataException) { }
+                }
+                receipt.Save(source);
+                var snapshot = pc.Handle(new(Guid.NewGuid(), device, instance, account, Deadline(), null, true, catalog: true));
+                Expect(snapshot.GetProperty("job").ValueKind == JsonValueKind.Null, "previous login's job exposed");
             }
-            catch (InvalidDataException) { }
+            if (unified)
+            {
+                var otherGrants = new DownloadCall(Guid.NewGuid(), device, instance, account, Deadline(), request,
+                    true, catalog: true, setup_session: session, update_session: session, gameday_setup_session: session);
+                Expect(pc.Handle(otherGrants).TryGetProperty("error", out _) && install.Calls == 0, "wrong setup permission");
+                Expect(pc.Handle(otherGrants with { request = request with { action = "update" }, refine_setup_session = session })
+                    .TryGetProperty("error", out _) && install.Calls == 0, "wrong action");
+            }
+            if (game)
+            {
+                var oldPhone = new DownloadCall(Guid.NewGuid(), device, instance, account, Deadline(), request,
+                    true, catalog: true, setup_session: session, update_session: session);
+                Expect(pc.Handle(oldPhone).TryGetProperty("error", out _) && install.Calls == 0, "VIEW grant not reusable");
+                if (currentFolder && sameAccount)
+                {
+                    var current = pc.Handle(oldPhone with { request = null, gameday_setup_session = session });
+                    await pc.WhenIdle;
+                    var previous = pc.Handle(oldPhone with { request = stagingRequest, gameday_setup_session = session });
+                    Expect(current.GetProperty("job").GetProperty("reason").GetString() == "canceled" &&
+                        previous.GetProperty("job").GetProperty("phase").GetString() == "downloaded" &&
+                        install.Calls == 0, "GET and staging replay cannot install a previous download");
+                }
+            }
             Expect(Send(null).TryGetProperty("error", out _) && install.Calls == 0, "missing grant");
+            Expect(pc.LauncherStatus == null && phases.Count == 0, "lookup did not start a visible job");
             var job = Send(session).GetProperty("job").GetProperty("job_id").GetGuid();
+            Expect(job.ToString() != key.JobId, "original job reused");
             if (result == "space")
             {
                 await pc.WhenIdle;
@@ -310,15 +421,22 @@ internal static class ServiceTests
             };
             Expect(pc.Current?.Phase == expected && install.Starts == (result == "deny" ? 0 : 1) &&
                 checks == (result is "ok" or "mismatch" ? 1 : 0), "terminal status");
-            if (result == "ok") Expect(pc.Current?.Version == plan.Version, "confirmed version");
+            if (result == "ok")
+            {
+                Expect(pc.Current?.Version == plan.Version, "confirmed version");
+                Expect(phases.SequenceEqual(["downloading", "verifying", "installing", "checking", "completed"]),
+                    "visible install steps with retained files");
+            }
             instance = Guid.NewGuid();
             pc = Open();
+            phases.Clear();
             Expect(Send(Guid.NewGuid()).GetProperty("job").GetProperty("job_id").GetGuid() == job, "replay id");
             await pc.WhenIdle;
             Expect(install.Calls == 1 && pc.Current?.Phase == expected &&
-                RetainedPackage.Find(device, account, plan, originals) == source, "duplicate or lost fixture");
+                RetainedPackage.Find(device, plan, originals)?.Folder == source, "duplicate or lost fixture");
+            Expect(phases.Count == 0 && pc.LauncherStatus == null, "no second completion on replay");
             Console.WriteLine($"{plan.Id} {result}: {expected}, starts={install.Starts}, replay suppressed");
-            if (!view || expected == UpdatePhase.Stopped) return;
+            if (!setup || expected == UpdatePhase.Stopped) return;
             var original = request;
             request = new DownloadRequest("setup", Guid.NewGuid(), release_id: plan.Id);
             if (expected == UpdatePhase.RepairRequired)
@@ -344,7 +462,7 @@ internal static class ServiceTests
             pc = Open();
             Expect(Send(session).GetProperty("job").GetProperty("job_id").GetGuid() == job &&
                 pc.Current?.JobId == next.ToString() && install.Calls == 1, "first request still cannot run again");
-            Console.WriteLine("VIEW removed: new offer and permit required, first and second keys each executed once");
+            Console.WriteLine($"{product} removed: new offer and permit required, first and second keys each executed once");
         }
         finally { await pc.WhenIdle; temp.Delete(true); }
     }

@@ -18,7 +18,7 @@
       ReferenceOutputAssembly="false" Targets="Publish"
       AdditionalProperties="GameServiceBuild=$(GameServiceBuild);PublishDir=$(GameServiceBuild)/service/" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
-    <Compile Include="../*.cs;../Client/RetainedPackage.cs;$(GameServiceBuild)/GameServicePin.g.cs" />
+    <Compile Include="../*.cs;../Client/RetainedPackage.cs;../Client/RefineSetupParts.cs;$(GameServiceBuild)/GameServicePin.g.cs" />
     <Compile Include="../../../scripts/wpf-pilot/registration/RegistrationFlow.cs;../../../scripts/wpf-pilot/registration/Verify.cs" />
     <Compile Include="$(GameUpdateRoot)GameDayDownload.cs;$(GameUpdateRoot)GameDayInstallation.cs;$(GameUpdateRoot)GameDayJournal.cs" />
     <Compile Include="$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayRefineClient.cs" />

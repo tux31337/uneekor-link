@@ -13,6 +13,7 @@
     <Compile Include="../VerifySetup/AgentUpdate.cs" />
     <Compile Include="../VerifySetup/TrialHost.cs" />
     <Compile Include="../../../uneekor-launcher/UneekorLauncher/Link/*.cs" />
+    <Compile Include="../../../uneekor-launcher/UneekorLauncher/Link/Wpf/RemoteManagement.cs" />
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />

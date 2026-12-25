@@ -15,12 +15,32 @@ internal interface ICatalogInstaller
 
 internal sealed partial class GameUpdateJob
 {
-    internal static bool Supported(StagingPlan? plan) => plan is
+    internal static bool SetupRelease(string? release) => release is
+#if LINK_PRODUCT_TRIAL
+        ProductTrial.RefineSetup or ProductTrial.PlusSetup or ProductTrial.GameSetup or ProductTrial.AimySetup or
+#endif
+#if LINK_GAME_SERVICE
+        GameDayPackage.Release or
+#if !LINK_PRODUCT_TRIAL
+        RefineSetupPackage.Basic or RefineSetupPackage.Plus or
+#endif
+#endif
+        ViewPackage.ViewRelease;
+
+    internal static bool Supported(StagingPlan? plan) =>
+#if LINK_PRODUCT_TRIAL
+        ProductTrial.Matches(plan) ||
+#endif
+#if LINK_GAME_SERVICE
+        RefineClient.GameDaySetup(plan) || RefineClient.UnifiedSetup(plan) ||
+#endif
+        plan is
         { Id: RefinePackage.Release, From: "2.4.2", Version: "2.4.3", Data: not null, Payload: not null } or
         { Id: ViewPackage.ViewRelease, From: "", Version: ViewPackage.Version, Data: null, Payload: null };
     internal bool UpdateIntent { get; private set; }
     internal bool InstallerStarted { get; private set; }
     internal GameUpdateJob? Cached { get; private set; }
+    internal GameDayJournal.Files? StagedFiles { get; set; }
     internal Guid Connection { get; private set; }
     internal Guid Request { get; private set; }
 
@@ -100,7 +120,7 @@ internal sealed partial class GameDayDownload
         }
     }
 
-    private async Task ApplyInstall(GameUpdateJob job, string folder, CancellationToken stop)
+    private async Task ApplyInstall(GameUpdateJob job, string folder, CancellationToken stop, ICatalogInstaller? installer = null)
     {
         long deadline = 0;
         string? reason = "permit_denied";
@@ -155,7 +175,7 @@ internal sealed partial class GameDayDownload
         try
         {
             stop.ThrowIfCancellationRequested();
-            int exit = await updater!.Execute(job.Plan!, folder, Guid.Parse(job.Key.JobId), Authorize, Started, stop);
+            int exit = await (installer ?? updater!).Execute(job.Plan!, folder, Guid.Parse(job.Key.JobId), Authorize, Started, stop);
             if (job.InstallerStarted)
             {
                 lock (gate) { job.Check(); Remember(); }

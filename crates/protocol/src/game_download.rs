@@ -4,17 +4,45 @@ use super::*;
 
 pub const CAPABILITY: &str = "link-game-download";
 pub const VERSION: &str = "1";
+pub const UPDATE_DISABLED: &str = "update_disabled";
 pub const RELEASE: &str = "gameday-release-update-2026.11.9";
 pub const TOTAL: u64 = 69_864 + 7_681_818_592;
+pub const GAMEDAY_SETUP_CAPABILITY: &str = "link-gameday-setup";
+pub const GAMEDAY_SETUP: &str = "gameday-release-setup-2026.11.9";
+pub const GAMEDAY_SETUP_TOTAL: u64 = 70_664 + 7_681_818_749;
 pub const VIEW_CAPABILITY: &str = "link-view-setup";
 pub const VIEW_SETUP: &str = "view-release-setup-2026.7.30";
 pub const VIEW_TOTAL: u64 = 1_380_713_424;
+pub const REFINE_SETUP_TOTAL: u64 = 300_184 + 16_571_794_300;
+pub const REFINE_SETUP_CAPABILITY: &str = "link-refine-setup";
+pub const REFINE_SETUP: &str = "refine-release-setup-2.4.3";
+pub const REFINE_PLUS_SETUP: &str = "refine_plus-release-setup-2.4.3";
 pub const REFINE_CAPABILITY: &str = "link-refine-update";
 pub const REFINE_UPDATE: &str = "refine_plus-release-update-2.4.3";
 pub const REFINE_TOTAL: u64 = 299_360 + 16_571_794_151;
 // Only the PC can resolve an offer to a URL. This grammar never names a path.
-pub const PRODUCTS: [&str; 4] = ["gameday", "view", "refine", "refine_plus"];
+pub const PRODUCT_CAPABILITY: &str = "link-product-catalog";
+pub const TRIAL_CAPABILITY: &str = "link-product-trial";
+pub const PRODUCTS: [&str; 5] = ["gameday", "view", "refine", "refine_plus", "aimy"];
 pub const MAX_TOTAL: u64 = 256 * 1024 * 1024 * 1024;
+
+// Tiny fixtures in the loopback Debug host. These never add a production install target.
+pub fn trial_target(id: &str) -> Option<(u64, &'static str)> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    Some(match id {
+        REFINE_SETUP | "refine-release-update-2.4.3" | REFINE_PLUS_SETUP | REFINE_UPDATE => {
+            (13000, "2.4.3")
+        }
+        VIEW_SETUP | "view-release-update-2026.7.30" => (1000, "2026.7.30"),
+        "gameday-release-setup-2026.11.10" | "gameday-release-update-2026.11.10" => {
+            (13000, "2026.11.10")
+        }
+        "aimy-release-setup-1.0.1" | "aimy-release-update-1.0.1" => (13000, "1.0.1"),
+        _ => return None,
+    })
+}
 
 pub fn valid_version(version: &str) -> bool {
     version != "0.0.0"
@@ -42,6 +70,16 @@ pub struct Offer {
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
+pub enum RefineSetupBlock {
+    ServiceUnavailable,
+    PreviousInstall,
+    InstallConflict,
+    SoftwareRunning,
+    ReleaseChanged,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum OfferState {
     Setup,
     Update,
@@ -59,44 +97,59 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    fn matches_product(&self, id: &str, release: &str) -> bool {
+    fn matches_release(&self, offer: &Offer, release: &str) -> bool {
         let Some(target) = release_product(release) else {
             return false;
         };
+        let id = offer.product.as_str();
+        let version = release.rsplit('-').next().unwrap_or_default();
+        if offer.version.as_deref() != Some(version) {
+            return false;
+        }
+        let mut parts = version.split('.').filter_map(|n| n.parse::<u32>().ok());
+        let unified = (parts.next(), parts.next()) >= (Some(2), Some(4));
+        // Only a standalone Refine upgrade can require the unified setup package.
+        if release.contains("-setup-") {
+            if offer.state != OfferState::Setup && !(id == "refine" && unified) {
+                return false;
+            }
+        } else if offer.state != OfferState::Update {
+            return false;
+        }
         if id == target {
             return true;
         }
         // A unified Refine installer can be offered under both cards only
         // when the canonical, licensed card offers that exact same release.
-        matches!(
-            (id, target),
-            ("refine", "refine_plus") | ("refine_plus", "refine")
-        ) && self
-            .products
-            .iter()
-            .any(|o| o.product == target && o.release_id.as_deref() == Some(release))
-            && release.rsplit('-').next().is_some_and(|v| {
-                let mut parts = v.split('.').filter_map(|n| n.parse::<u32>().ok());
-                (parts.next(), parts.next()) >= (Some(2), Some(4))
-            })
+        unified
+            && matches!(
+                (id, target),
+                ("refine", "refine_plus") | ("refine_plus", "refine")
+            )
+            && self
+                .products
+                .iter()
+                .any(|o| o.product == target && o.release_id.as_deref() == Some(release))
     }
 
     pub fn valid(&self) -> bool {
         if self.pending {
             return self.products.is_empty();
         }
-        self.products.len() == PRODUCTS.len()
-            && PRODUCTS.iter().all(|&id| {
+        let expected = if self.products.iter().any(|o| o.product == "aimy") {
+            &PRODUCTS[..]
+        } else {
+            &PRODUCTS[..4]
+        };
+        self.products.len() == expected.len()
+            && expected.iter().all(|&id| {
                 self.products.iter().any(|o| {
                     o.product == id
                         && match o.state {
-                            OfferState::Setup | OfferState::Update => {
-                                o.release_id.as_deref().is_some_and(|r| {
-                                    self.matches_product(id, r)
-                                        && r.rsplit('-').next() == o.version.as_deref()
-                                        && (o.state == OfferState::Update || r.contains("-setup-"))
-                                })
-                            }
+                            OfferState::Setup | OfferState::Update => o
+                                .release_id
+                                .as_deref()
+                                .is_some_and(|r| self.matches_release(o, r)),
                             OfferState::Downloaded | OfferState::Current => {
                                 o.release_id.is_none()
                                     && o.version.as_deref().is_some_and(valid_version)
@@ -207,6 +260,12 @@ pub struct Reply {
     pub update_release: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup_release: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gameday_setup_release: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refine_setup_release: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refine_setup_blocked: Option<RefineSetupBlock>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catalog: Option<Catalog>,
     pub job: Option<Job>,
