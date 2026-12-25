@@ -1,11 +1,13 @@
 use link_protocol::assistant::{Interpretation, Metric, MAX_PERIOD_DAYS};
-use link_server::assistant::interpret;
+use link_server::assistant::{interpret, try_interpret, Refusal};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
 const REGRESSION: &str = include_str!("assistant-cases.json");
 const DEVELOPMENT: &str = include_str!("assistant-dev-cases.json");
+// Q1~Q15 in docs/work/024-assistant.md. Confirmed by the user and scored apart from the 200.
+const QUESTIONS: &str = include_str!("assistant-question-cases.json");
 const FINAL_FRAMES: &str = include_str!("assistant-final-frames.json");
 
 // Sentences per category. Development and final evaluation use the same plan.
@@ -34,6 +36,12 @@ struct Frame {
 }
 
 #[derive(Deserialize)]
+struct Question {
+    id: String,
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
 struct Case {
     id: String,
     message: String,
@@ -54,17 +62,20 @@ struct Outcome {
     message: String,
     expected: Value,
     actual: Value,
+    refusal: Option<Refusal>,
 }
 
 impl Outcome {
     fn new(category: String, id: String, message: String, expected: Value) -> Self {
         let actual = serde_json::to_value(interpret(&message)).unwrap();
+        let refusal = try_interpret(&message).err();
         Self {
             category,
             id,
             message,
             expected,
             actual,
+            refusal,
         }
     }
 
@@ -106,6 +117,22 @@ fn development() -> Vec<Outcome> {
         .collect()
 }
 
+fn questions() -> Vec<Outcome> {
+    let questions: Vec<Question> = serde_json::from_str(QUESTIONS).unwrap();
+    questions
+        .into_iter()
+        .flat_map(|question| question.cases)
+        .map(|case| {
+            Outcome::new(
+                status(&case.expected).into(),
+                case.id,
+                case.message,
+                case.expected,
+            )
+        })
+        .collect()
+}
+
 fn differences(path: &str, expected: &Value, actual: &Value, found: &mut Vec<String>) {
     if let (Value::Object(left), Value::Object(right)) = (expected, actual) {
         for key in left.keys().chain(right.keys()).collect::<BTreeSet<_>>() {
@@ -132,8 +159,8 @@ fn print_report(title: &str, outcomes: &[Outcome]) {
         outcomes.len()
     );
 
-    println!("| category | exact | total | → ready | → clarify | → unsupported | same status, different args |");
-    println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    println!("| category | exact | total | → ready | → clarify | → unsupported | blocked | unknown | same status, different args |");
+    println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     let categories: BTreeSet<_> = outcomes.iter().map(|o| &o.category).collect();
     for category in categories {
         let tally = |wanted: &dyn Fn(&Outcome) -> bool| {
@@ -141,12 +168,14 @@ fn print_report(title: &str, outcomes: &[Outcome]) {
         };
         let to = |name: &str| tally(&|o| status(&o.actual) == name);
         println!(
-            "| {category} | {} | {} | {} | {} | {} | {} |",
+            "| {category} | {} | {} | {} | {} | {} | {} | {} | {} |",
             tally(&Outcome::exact),
             tally(&|_| true),
             to("ready"),
             to("clarify"),
             to("unsupported"),
+            tally(&|o| o.refusal == Some(Refusal::Blocked)),
+            tally(&|o| o.refusal == Some(Refusal::Unknown)),
             tally(&|o| !o.exact() && status(&o.actual) == status(&o.expected)),
         );
     }
@@ -172,10 +201,21 @@ fn print_report(title: &str, outcomes: &[Outcome]) {
         outcomes.len() - total("ready")
     );
 
+    let unknown: Vec<_> = outcomes
+        .iter()
+        .filter(|o| expected("unsupported")(o) && o.refusal == Some(Refusal::Unknown))
+        .map(|o| o.id.as_str())
+        .collect();
+    println!("refused as unknown: {}", unknown.join(", "));
+
     for o in outcomes.iter().filter(|o| !o.exact()) {
         let mut found = Vec::new();
         if status(&o.actual) == "unsupported" {
-            found.push(format!("{} → unsupported", status(&o.expected)));
+            let refusal = o.refusal.unwrap();
+            found.push(format!(
+                "{} → unsupported ({refusal:?})",
+                status(&o.expected)
+            ));
         } else {
             differences("", &o.expected, &o.actual, &mut found);
         }
@@ -204,6 +244,7 @@ fn korean_report_examples_match_their_full_json() {
 fn report_regression_and_development_results() {
     print_report("regression", &regression());
     print_report("development", &development());
+    print_report("questions", &questions());
 }
 
 #[test]
@@ -250,6 +291,315 @@ fn development_sentences_follow_the_plan_and_share_no_frame_with_the_final_set()
     for outcome in &development {
         assert!(ids.insert(&outcome.id), "duplicate id {}", outcome.id);
         assert!(seen.insert(bare(outcome)), "{} repeats", outcome.id);
+    }
+    for outcome in &questions() {
+        assert!(seen.insert(bare(outcome)), "{} repeats", outcome.id);
+    }
+}
+
+#[test]
+fn every_confirmed_question_has_a_case() {
+    let questions: Vec<Question> = serde_json::from_str(QUESTIONS).unwrap();
+    let ids: Vec<_> = questions.iter().map(|q| q.id.as_str()).collect();
+    let expected: Vec<_> = (1..=15).map(|n| format!("Q{n}")).collect();
+    assert_eq!(ids, expected);
+    assert!(questions.iter().all(|q| !q.cases.is_empty()));
+}
+
+#[test]
+fn unclear_or_refused_sentences_are_never_ready() {
+    let failures: Vec<_> = development()
+        .into_iter()
+        .chain(questions())
+        .filter(|o| status(&o.actual) == "ready" && !o.exact())
+        .map(|o| format!("{} {:?} → {}", o.id, o.message, o.actual))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn cancelled_and_combined_requests_are_blocked_rather_than_unknown() {
+    let failures: Vec<_> = development()
+        .into_iter()
+        .filter(|o| {
+            matches!(
+                o.category.as_str(),
+                "unsupported_negated" | "unsupported_multiple"
+            )
+        })
+        .filter(|o| o.refusal != Some(Refusal::Blocked))
+        .map(|o| format!("{} {:?} → {:?}", o.id, o.message, o.refusal))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_cancellation_or_second_action_blocks_every_accepted_sentence() {
+    let accepted: Vec<_> = regression()
+        .into_iter()
+        .chain(development())
+        .chain(questions())
+        .filter(|o| status(&o.expected) != "unsupported")
+        .collect();
+    for Outcome { message, .. } in &accepted {
+        for changed in [
+            format!("{message} 취소"),
+            format!("{message} ㅎㅎ 취소"),
+            format!("{message} 아니야"),
+            format!("{message} 아니 됐어"),
+            format!("{message} 하지 마"),
+            format!("{message} 안 보여줘도 돼"),
+            format!("{message} 그만"),
+            format!("{message} 필요없어"),
+            format!("취소할게, {message}"),
+            format!("{message} 그리고 게임데이 켜줘"),
+            format!("{message} 공유도 해줘"),
+            format!("친구 {message}"),
+            format!("{message} https://example.invalid"),
+            format!("www.example.com에서 {message}"),
+            format!("example.com {message}"),
+        ] {
+            assert_eq!(try_interpret(&changed), Err(Refusal::Blocked), "{changed}");
+            assert_eq!(interpret(&changed), Interpretation::Unsupported);
+        }
+    }
+}
+
+#[test]
+fn unfamiliar_wording_is_reported_as_unknown() {
+    for message in [
+        "",
+        "안녕",
+        "30일",
+        "최근 7일 드라이버 캐리 쓱 보여줘",
+        "7일 평균 리포트 🛑",
+        "최근 7일 동안 드라이버 캐리 스윽",
+    ] {
+        assert_eq!(try_interpret(message), Err(Refusal::Unknown), "{message}");
+        assert_eq!(interpret(message), Interpretation::Unsupported);
+    }
+}
+
+#[test]
+fn confirmed_questions_match_their_full_json() {
+    let failures: Vec<_> = questions()
+        .into_iter()
+        .filter(|o| !o.exact())
+        .map(|o| format!("{} {:?} → {}", o.id, o.message, o.actual))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn accepted_fillers_never_change_the_conditions() {
+    for outcome in regression()
+        .into_iter()
+        .chain(development())
+        .chain(questions())
+        .filter(|o| status(&o.expected) != "unsupported")
+        .filter(|o| !o.message.starts_with("혹시") && !o.message.starts_with("부탁인데"))
+    {
+        let message = &outcome.message;
+        let expected = interpret(message);
+        // The spaces between digits are the only ones that carry meaning.
+        let mut joined = String::new();
+        for word in message.split_whitespace() {
+            let digits = joined.ends_with(|c: char| c.is_ascii_digit())
+                && word.starts_with(|c: char| c.is_ascii_digit());
+            joined += if digits { " " } else { "" };
+            joined += word;
+        }
+        for changed in [
+            format!("혹시 {message}"),
+            format!("부탁인데 {message}"),
+            format!("{message} ㅎㅎ"),
+            format!("{message} ㅋ"),
+            format!("{message}!!"),
+            joined,
+        ] {
+            assert_eq!(interpret(&changed), expected, "{changed}");
+        }
+        for changed in [
+            format!("ㅎㅎ {message}"),
+            format!("저기 {message}"),
+            format!("그냥 {message}"),
+            format!("{message} 😀"),
+            format!("{message} 혹시"),
+        ] {
+            assert_eq!(
+                interpret(&changed),
+                Interpretation::Unsupported,
+                "{changed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn neighbouring_words_are_not_read_as_another_word() {
+    for (message, days, club) in [
+        // 로 + 만들어줘, not 로만
+        ("드라이버 캐리 45일로 만들어줘", 45, "DRIVER"),
+        // 하나 + 만들어줘, not 하나만
+        ("드라이버 캐리 45일 리포트 하나 만들어줘", 45, "DRIVER"),
+        // 기록 + 한 달, not 기록한
+        ("드라이버 캐리 기록 한 달", 30, "DRIVER"),
+        // 요즘, not 부탁인데요 or 보여줘요
+        ("부탁인데 요즘 7일 드라이버 캐리", 7, "DRIVER"),
+        ("보여줘 요즘 7일 드라이버 캐리", 7, "DRIVER"),
+        // 내 + 일주일, not 내일
+        ("내 일주일 드라이버 캐리", 7, "DRIVER"),
+        // 싶어 + 제, not 어제
+        ("보고 싶어 제 드라이버 캐리 7일", 7, "DRIVER"),
+        // 혹시 + 작성해, not 시작
+        (
+            "혹시 작성해 줄 수 있어? 7일 드라이버 캐리 리포트",
+            7,
+            "DRIVER",
+        ),
+        // 얼마인지 + 말해줘, not -지 말
+        ("7일 드라이버 캐리 얼마인지 말해줘", 7, "DRIVER"),
+        // 있을까 + 지난, not 까지
+        ("볼 수 있을까 지난 7일 드라이버 캐리", 7, "DRIVER"),
+        // 30일 + 전체 클럽, not 30일 전
+        ("30일 전체 클럽 평균 캐리", 30, "all"),
+    ] {
+        let Interpretation::Ready { args, .. } = interpret(message) else {
+            panic!("{message}");
+        };
+        assert_eq!(args.period_days, days, "{message}");
+        assert_eq!(args.filters.club, club, "{message}");
+        assert_eq!(args.filters.metric, Metric::Carry, "{message}");
+    }
+}
+
+#[test]
+fn a_distance_question_needs_a_club() {
+    for (message, days, club) in [
+        ("7번 아이언 한 달 동안 몇 미터 나가?", 30, "IRON7"),
+        ("최근 2주 3번 우드 얼마나 나갔는지 알려줘", 14, "WOOD3"),
+        ("클럽별로 최근 30일 얼마나 날아가?", 30, "all"),
+    ] {
+        let Interpretation::Ready { args, .. } = interpret(message) else {
+            panic!("{message}");
+        };
+        assert_eq!(args.period_days, days, "{message}");
+        assert_eq!(args.filters.club, club, "{message}");
+        assert_eq!(args.filters.metric, Metric::Summary, "{message}");
+    }
+    assert!(matches!(
+        interpret("30일 드라이버 말고 3번 우드 얼마나 나가?"),
+        Interpretation::ConfirmChange { .. }
+    ));
+    for message in [
+        "최근 7일 얼마나 나갔어?",
+        "최근 7일 드라이버 얼마야?",
+        "최근 7일 드라이버 어떻게 나가?",
+        "하루 드라이버 얼마나 나가?",
+        "최근 7일 드라이버 얼마나 안 나가?",
+        "최근 7일 드라이버 얼마나 나가야 돼?",
+        "최근 7일 퍼터 얼마나 나가?",
+    ] {
+        assert_eq!(interpret(message), Interpretation::Unsupported, "{message}");
+    }
+}
+
+#[test]
+fn dates_ranges_and_partial_lengths_are_not_periods() {
+    for message in [
+        "30일 전 드라이버 캐리",
+        "일주일 전 클럽별 캐리",
+        "지난 7일에 드라이버 캐리",
+        "7~14일 드라이버 캐리",
+        "7일~14일 드라이버 캐리",
+        "1.5일 드라이버 캐리",
+        "1,000일 드라이버 캐리",
+        "한 달 반 드라이버 캐리",
+        "네 달 드라이버 캐리",
+        "4개월 드라이버 캐리",
+        "아이언 7일 평균 캐리",
+        "7번 30일 캐리",
+    ] {
+        assert_eq!(interpret(message), Interpretation::Unsupported, "{message}");
+    }
+}
+
+#[test]
+fn a_softener_is_read_once_and_only_before_the_request() {
+    assert!(matches!(
+        interpret("2주 5번 아이언 캐리 좀 알려줘"),
+        Interpretation::Ready { .. }
+    ));
+    for message in [
+        "2주 좀 5번 아이언 캐리",
+        "2주 5번 아이언 캐리 좀 좀 알려줘",
+        "좀 2주 5번 아이언 캐리 알려줘",
+        "2주 5번 아이언 캐리 알려줘 좀",
+    ] {
+        assert_eq!(interpret(message), Interpretation::Unsupported, "{message}");
+    }
+}
+
+#[test]
+fn a_possible_value_per_day_is_not_read_as_one_day() {
+    for message in [
+        "드라이버 하루 평균 캐리 알려줘",
+        "하루 드라이버 평균 캐리",
+        "드라이버 1일 평균 캐리 알려줘",
+        "평균 캐리 하루 보여줘",
+    ] {
+        assert_eq!(try_interpret(message), Err(Refusal::Blocked), "{message}");
+    }
+    for message in [
+        "하루 PW 캐리 알려줘",
+        "하루치 평균 캐리",
+        "오늘 평균 캐리",
+        "최근 1일 평균 캐리",
+    ] {
+        let Interpretation::Ready { args, .. } = interpret(message) else {
+            panic!("{message}");
+        };
+        assert_eq!(args.period_days, 1, "{message}");
+    }
+}
+
+#[test]
+fn one_change_of_period_or_club_waits_for_confirmation() {
+    for (message, days, club) in [
+        ("7일 말고 14일 드라이버 평균 캐리", 14, "DRIVER"),
+        ("드라이버 7일이 아니라 14일 평균 캐리", 14, "DRIVER"),
+        ("14일 7번 아이언 대신 드라이버로 평균 캐리", 14, "DRIVER"),
+        ("드라이버를 말고 3번 우드로 캐리 30일", 30, "WOOD3"),
+        ("30일 샌드 웨지 말고 갭 웨지 캐리", 30, "WEDGE_G"),
+        ("30일 캐리 56도 웨지는 말고 58도 웨지", 30, "WEDGE_58"),
+    ] {
+        let Interpretation::ConfirmChange { candidate, .. } = interpret(message) else {
+            panic!("{message}");
+        };
+        assert_eq!(candidate.period_days, days, "{message}");
+        assert_eq!(candidate.filters.club, club, "{message}");
+        assert_eq!(candidate.filters.metric, Metric::Carry, "{message}");
+    }
+    for message in [
+        "드라이버 말고 7번 아이언으로 평균 알려줘",
+        "드라이버 말고 30일 평균 캐리",
+        "30일 캐리 드라이버 말고",
+        "30일 캐리 3번 우드로 드라이버 말고",
+        "말고 드라이버 30일 캐리",
+        "120일 말고 30일 드라이버 캐리",
+        "30일 말고 120일 드라이버 캐리",
+        "아이언 말고 드라이버 30일 캐리",
+        "7일 말고 14일 말고 30일 드라이버 캐리",
+        "7일 말고 14일 드라이버 말고 3번 우드 캐리",
+        "30일 드라이버 말고 3번 우드 5번 우드 캐리",
+        "30일 드라이버 캐리 말고 총거리",
+        "30일 리포트 말고",
+        "30일 샌드 웨지 캐리 보여주지 말고 갭 웨지",
+        "30일 드라이버 대신 보여줘 캐리",
+        "7일 말고 일주일 드라이버 캐리",
+        "드라이버 말고 드라이버 30일 캐리",
+    ] {
+        assert_eq!(try_interpret(message), Err(Refusal::Blocked), "{message}");
     }
 }
 

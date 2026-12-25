@@ -1,0 +1,57 @@
+[
+  {"id":"Q1","rule":"기간 뒤의 ‘정도’·‘쯤’은 빼고 조회","cases":[
+    {"id":"Q1-1","message":"최근 일주일 정도 드라이버 캐리 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"Q1-2","message":"2주쯤 7번 아이언 총거리 평균","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"IRON7","metric":"total"}}}
+  ]},
+  {"id":"Q2","rule":"‘요즘’·‘최근에’만 있으면 기간을 질문","cases":[
+    {"id":"Q2-1","message":"요즘 7번 아이언 캐리 어때?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"IRON7","metric":"carry"}}},
+    {"id":"Q2-2","message":"최근에 친 드라이버 총거리 알려줘","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"Q3","rule":"한 달을 30일로 계산하고 90일까지 조회","cases":[
+    {"id":"Q3-1","message":"최근 두 달 캐리 평균 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":60,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"Q3-2","message":"3개월 드라이버 총거리 평균","expected":{"status":"ready","intent":"get_report","args":{"period_days":90,"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"Q4","rule":"30일과 31로 모두 읽히면 거절","cases":[
+    {"id":"Q4-1","message":"최근 삼십일 드라이버 캐리 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q5","rule":"번호가 없는 클럽은 거절","cases":[
+    {"id":"Q5-1","message":"아이언 30일 평균 캐리","expected":{"status":"unsupported"}},
+    {"id":"Q5-2","message":"최근 2주 웨지 총거리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q6","rule":"‘거리’는 캐리와 총거리를 함께 조회","cases":[
+    {"id":"Q6-1","message":"드라이버 거리 최근 2주 알려줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"Q7","rule":"지표 정정은 거절","cases":[
+    {"id":"Q7-1","message":"최근 2주 드라이버 캐리 말고 총거리 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q8","rule":"‘아니고’·‘아니라’는 정정 확인, ‘아니’는 거절","cases":[
+    {"id":"Q8-1","message":"최근 30일 드라이버 아니고 3번 우드 캐리 보여줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"WOOD3","metric":"carry"}}},
+    {"id":"Q8-2","message":"7일 아니 14일 드라이버 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q9","rule":"요청 동사가 두 번이면 거절","cases":[
+    {"id":"Q9-1","message":"최근 2주 드라이버 캐리 보여주고 총거리도 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q10","rule":"문장 끝의 웃음만 허용","cases":[
+    {"id":"Q10-1","message":"최근 10일 드라이버 캐리 보여줘 ㅋㅋㅋㅋ","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"Q10-2","message":"ㅎㅎ 최근 10일 드라이버 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q11","rule":"요청 앞의 ‘한번’과 문장 끝의 ‘고마워’만 허용","cases":[
+    {"id":"Q11-1","message":"최근 10일 드라이버 캐리 한번 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"Q11-2","message":"최근 10일 드라이버 캐리 보여줘 고마워","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"Q11-3","message":"저기 최근 10일 드라이버 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q12","rule":"허용 표현이 붙어도 정정 확인","cases":[
+    {"id":"Q12-1","message":"혹시 최근 2주 드라이버 말고 3번 우드 캐리 좀 보여줘 ㅎㅎ","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":14,"aggregation":"average","club":"WOOD3","metric":"carry"}}}
+  ]},
+  {"id":"Q13","rule":"하루별 평균일 수 있으면 거절","cases":[
+    {"id":"Q13-1","message":"드라이버 하루 평균 캐리 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q14","rule":"부정과 부탁을 구분하기 어려우면 거절","cases":[
+    {"id":"Q14-1","message":"최근 30일 드라이버 리포트 없어?","expected":{"status":"unsupported"}},
+    {"id":"Q14-2","message":"최근 7일 캐리 보여주면 안 돼?","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"Q15","rule":"클럽과 ‘얼마나 나가’만 있으면 평균 캐리와 총거리를 함께 조회 · 시험용","cases":[
+    {"id":"Q15-1","message":"최근 7일 드라이버 얼마나 나가?","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"summary"}}},
+    {"id":"Q15-2","message":"드라이버 얼마나 나가?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]}
+]

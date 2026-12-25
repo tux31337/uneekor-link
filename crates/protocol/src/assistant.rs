@@ -15,6 +15,12 @@ pub enum Interpretation {
         #[serde(skip_serializing_if = "Option::is_none")]
         args: Option<ReportFilters>,
     },
+    /// "A 말고 B". Nothing is queried until the user confirms the candidate.
+    #[serde(rename = "clarify")]
+    ConfirmChange {
+        reason: Reason,
+        candidate: ReportArgs,
+    },
     Unsupported,
 }
 
@@ -28,6 +34,12 @@ pub enum Intent {
 #[serde(rename_all = "snake_case")]
 pub enum Missing {
     PeriodDays,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    ConfirmChange,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
