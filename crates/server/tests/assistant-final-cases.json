@@ -1,0 +1,462 @@
+[
+  {"id":"E-R01","category":"ready_plain","frame":"기간-클럽-지표 | 부탁형","cases":[
+    {"id":"E-R01-1","message":"최근 3주 5번 유틸 총거리 부탁드려요","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"HYBRID5","metric":"total"}}},
+    {"id":"E-R01-2","message":"지난 보름간 드라이버 캐리 부탁할게","expected":{"status":"ready","intent":"get_report","args":{"period_days":15,"aggregation":"average","club":"DRIVER","metric":"carry"}}}
+  ]},
+  {"id":"E-R02","category":"ready_plain","frame":"기간-클럽-지표 | 요청 의문형","cases":[
+    {"id":"E-R02-1","message":"최근 12일 7번 아이언 캐리 알려줄래?","expected":{"status":"ready","intent":"get_report","args":{"period_days":12,"aggregation":"average","club":"IRON7","metric":"carry"}}},
+    {"id":"E-R02-2","message":"지난 8주 동안 3번 우드 총거리 확인할 수 있을까요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":56,"aggregation":"average","club":"WOOD3","metric":"total"}}}
+  ]},
+  {"id":"E-R03","category":"ready_plain","frame":"기간-지표 | 희망형","cases":[
+    {"id":"E-R03-1","message":"최근 한 달 캐리 보고 싶어","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-R03-2","message":"지난 26일 동안 제 비거리가 어땠는지 보고 싶어요","expected":{"status":"ready","intent":"get_report","args":{"period_days":26,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-R04","category":"ready_plain","frame":"기간-지표 | 값 의문형","cases":[
+    {"id":"E-R04-1","message":"최근 2주 캐리 얼마야?","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-R04-2","message":"지난 45일간 총거리는 어느 정도 나왔어요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":45,"aggregation":"average","club":"all","metric":"total"}}}
+  ]},
+  {"id":"E-R05","category":"ready_plain","frame":"기간-지표 | 명령형","cases":[
+    {"id":"E-R05-1","message":"최근 5주 총거리 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":35,"aggregation":"average","club":"all","metric":"total"}}},
+    {"id":"E-R05-2","message":"지난 열흘 동안 친 캐리 거리 찾아줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"all","metric":"carry"}}}
+  ]},
+  {"id":"E-R06","category":"ready_plain","frame":"기간-리포트 | 희망형","cases":[
+    {"id":"E-R06-1","message":"최근 2주 연습 리포트 받아보고 싶어","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"all","metric":"summary"}}},
+    {"id":"E-R06-2","message":"지난 한 달 리포트가 필요해요","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-R07","category":"ready_plain","frame":"기간-리포트 | 요청 의문형","cases":[
+    {"id":"E-R07-1","message":"최근 50일 리포트 보여줄래요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":50,"aggregation":"average","club":"all","metric":"summary"}}},
+    {"id":"E-R07-2","message":"일주일치 연습 보고서 뽑아줄 수 있나요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-R08","category":"ready_plain","frame":"기간-클럽-평균 | 희망형","cases":[
+    {"id":"E-R08-1","message":"최근 3주 9번 아이언 평균이 궁금해요","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"IRON9","metric":"summary"}}},
+    {"id":"E-R08-2","message":"두 달 동안 친 드라이버 평균을 알고 싶어","expected":{"status":"ready","intent":"get_report","args":{"period_days":60,"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"E-R09","category":"ready_plain","frame":"기간-클럽-평균 | 명령형","cases":[
+    {"id":"E-R09-1","message":"지난 2주 피칭웨지 평균 계산해줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"WEDGE_P","metric":"summary"}}},
+    {"id":"E-R09-2","message":"최근 80일 클럽별 평균 정리해줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":80,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-R10","category":"ready_plain","frame":"기간-클럽-리포트 | 명령형","cases":[
+    {"id":"E-R10-1","message":"최근 한 달 5번 아이언 리포트 만들어줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON5","metric":"summary"}}},
+    {"id":"E-R10-2","message":"지난 10일 드라이버 연습 리포트 띄워줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"E-R11","category":"ready_plain","frame":"기간-평균-지표 | 값 의문형","cases":[
+    {"id":"E-R11-1","message":"최근 3개월 평균 캐리가 얼마나 돼?","expected":{"status":"ready","intent":"get_report","args":{"period_days":90,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-R11-2","message":"지난 2주 평균 총거리는 몇 미터야?","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"all","metric":"total"}}}
+  ]},
+  {"id":"E-R12","category":"ready_plain","frame":"기간-평균-지표 | 부탁형","cases":[
+    {"id":"E-R12-1","message":"최근 40일 평균 총거리 부탁해","expected":{"status":"ready","intent":"get_report","args":{"period_days":40,"aggregation":"average","club":"all","metric":"total"}}},
+    {"id":"E-R12-2","message":"지난 일주일 평균 비거리 부탁드립니다","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-R13","category":"ready_plain","frame":"클럽-기간-지표 | 희망형","cases":[
+    {"id":"E-R13-1","message":"드라이버 최근 6주 총거리 보고 싶어요","expected":{"status":"ready","intent":"get_report","args":{"period_days":42,"aggregation":"average","club":"DRIVER","metric":"total"}}},
+    {"id":"E-R13-2","message":"52도 웨지 지난 20일 캐리 궁금합니다","expected":{"status":"ready","intent":"get_report","args":{"period_days":20,"aggregation":"average","club":"WEDGE_52","metric":"carry"}}}
+  ]},
+  {"id":"E-R14","category":"ready_plain","frame":"클럽-기간-지표 | 요청 의문형","cases":[
+    {"id":"E-R14-1","message":"4번 유틸리티 최근 2주 캐리 보여줄래?","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"HYBRID4","metric":"carry"}}},
+    {"id":"E-R14-2","message":"드라이버 지난 한 달 비거리 알려주실 수 있을까요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"E-R15","category":"ready_plain","frame":"클럽-기간-평균-지표 | 값 의문형","cases":[
+    {"id":"E-R15-1","message":"7번 아이언 최근 한 달 평균 캐리가 어떻게 돼?","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON7","metric":"carry"}}},
+    {"id":"E-R15-2","message":"샌드웨지 지난 15일 평균 총거리 얼마였어?","expected":{"status":"ready","intent":"get_report","args":{"period_days":15,"aggregation":"average","club":"WEDGE_S","metric":"total"}}}
+  ]},
+  {"id":"E-R16","category":"ready_plain","frame":"클럽-지표-기간 | 값 의문형","cases":[
+    {"id":"E-R16-1","message":"드라이버 총거리 최근 3주 기준으로 얼마야?","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"DRIVER","metric":"total"}}},
+    {"id":"E-R16-2","message":"6번 아이언 캐리는 지난 30일 동안 몇 미터였어?","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON6","metric":"carry"}}}
+  ]},
+  {"id":"E-R17","category":"ready_plain","frame":"클럽-지표-기간 | 명사형","cases":[
+    {"id":"E-R17-1","message":"5번 우드 캐리 최근 2주","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"WOOD5","metric":"carry"}}},
+    {"id":"E-R17-2","message":"갭웨지 총거리, 지난 한 달치","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"WEDGE_G","metric":"total"}}}
+  ]},
+  {"id":"E-R18","category":"ready_plain","frame":"클럽-지표-평균-기간 | 요청 의문형","cases":[
+    {"id":"E-R18-1","message":"드라이버 캐리 평균 최근 10일 걸로 볼 수 있을까?","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-R18-2","message":"8번 아이언 총거리 평균을 지난 4주로 계산해 주실래요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":28,"aggregation":"average","club":"IRON8","metric":"total"}}}
+  ]},
+  {"id":"E-R19","category":"ready_plain","frame":"클럽-기간-리포트 | 부탁형","cases":[
+    {"id":"E-R19-1","message":"3번 아이언 최근 3주 리포트 부탁해","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"IRON3","metric":"summary"}}},
+    {"id":"E-R19-2","message":"드라이버로 지난 보름치 리포트 부탁드릴게요","expected":{"status":"ready","intent":"get_report","args":{"period_days":15,"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"E-R20","category":"ready_plain","frame":"지표-기간-클럽 | 값 의문형","cases":[
+    {"id":"E-R20-1","message":"캐리 최근 한 달 드라이버는 얼마나 돼?","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-R20-2","message":"총거리, 지난 2주 동안 9번 아이언은 어떻게 나왔어요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"IRON9","metric":"total"}}}
+  ]},
+  {"id":"E-R21","category":"ready_plain","frame":"지표-클럽-기간 | 명사형","cases":[
+    {"id":"E-R21-1","message":"캐리 7번 아이언 최근 보름","expected":{"status":"ready","intent":"get_report","args":{"period_days":15,"aggregation":"average","club":"IRON7","metric":"carry"}}},
+    {"id":"E-R21-2","message":"총거리, 드라이버, 지난 35일","expected":{"status":"ready","intent":"get_report","args":{"period_days":35,"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"E-R22","category":"ready_plain","frame":"지표-기간 | 명령형","cases":[
+    {"id":"E-R22-1","message":"총거리 최근 2주치 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"all","metric":"total"}}},
+    {"id":"E-R22-2","message":"캐리 거리를 지난 한 달 기준으로 알려주세요","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"all","metric":"carry"}}}
+  ]},
+  {"id":"E-R23","category":"ready_plain","frame":"평균-지표-클럽-기간 | 희망형","cases":[
+    {"id":"E-R23-1","message":"평균 캐리를 5번 아이언으로 최근 3주치 보고 싶어","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"IRON5","metric":"carry"}}},
+    {"id":"E-R23-2","message":"평균 총거리 드라이버 지난 60일 거 궁금해","expected":{"status":"ready","intent":"get_report","args":{"period_days":60,"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"E-R24","category":"ready_plain","frame":"평균-클럽-지표-기간 | 명령형","cases":[
+    {"id":"E-R24-1","message":"평균으로 3번 우드 캐리 최근 한 달 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"WOOD3","metric":"carry"}}},
+    {"id":"E-R24-2","message":"평균값으로 드라이버 총거리 지난 2주치 뽑아주세요","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"E-R25","category":"ready_plain","frame":"요청-지표-클럽-기간 | 명령형","cases":[
+    {"id":"E-R25-1","message":"보여줘 캐리, 드라이버로 최근 2주","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-R25-2","message":"알려줘요 총거리 7번 아이언 지난 한 달","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON7","metric":"total"}}}
+  ]},
+  {"id":"E-R26","category":"ready_plain","frame":"클럽-지표-요청-기간 | 희망형","cases":[
+    {"id":"E-R26-1","message":"드라이버 캐리 보고 싶어, 최근 열흘 동안","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-R26-2","message":"60도 웨지 총거리가 궁금해요. 지난 3주로요","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"WEDGE_60","metric":"total"}}}
+  ]},
+  {"id":"E-R27","category":"ready_plain","frame":"리포트-클럽-기간 | 명령형","cases":[
+    {"id":"E-R27-1","message":"리포트 드라이버로 최근 한 달 만들어줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"summary"}}},
+    {"id":"E-R27-2","message":"보고서를 7번 아이언 지난 2주 걸로 작성해줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"IRON7","metric":"summary"}}}
+  ]},
+  {"id":"E-R28","category":"ready_plain","frame":"클럽-기간-지표 | 명령형 | 관형절","cases":[
+    {"id":"E-R28-1","message":"드라이버로 최근 일주일 동안 내가 친 캐리 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-R28-2","message":"피칭웨지 지난 20일간 연습한 총거리 알려줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":20,"aggregation":"average","club":"WEDGE_P","metric":"total"}}}
+  ]},
+  {"id":"E-R29","category":"ready_plain","frame":"기간-클럽-지표 | 명령형 | 이유 절","cases":[
+    {"id":"E-R29-1","message":"연습 많이 했으니까 최근 2주 드라이버 캐리 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-R29-2","message":"곧 라운드 나가니까 지난 한 달 7번 아이언 총거리 알려줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON7","metric":"total"}}}
+  ]},
+  {"id":"E-R30","category":"ready_plain","frame":"클럽-기간-지표+지표 | 명사형","cases":[
+    {"id":"E-R30-1","message":"드라이버 최근 2주 캐리랑 총거리","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"DRIVER","metric":"summary"}}},
+    {"id":"E-R30-2","message":"5번 유틸 지난 한 달 캐리하고 총거리 둘 다","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"HYBRID5","metric":"summary"}}}
+  ]},
+  {"id":"E-F01","category":"ready_filler","frame":"기간-클럽-지표 | 요청 의문형 | 문두 표현","base":"E-R02","cases":[
+    {"id":"E-F01-1","message":"혹시 최근 12일 7번 아이언 캐리 알려줄래?","expected":{"status":"ready","intent":"get_report","args":{"period_days":12,"aggregation":"average","club":"IRON7","metric":"carry"}}},
+    {"id":"E-F01-2","message":"부탁인데 지난 8주 동안 3번 우드 총거리 확인할 수 있을까요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":56,"aggregation":"average","club":"WOOD3","metric":"total"}}}
+  ]},
+  {"id":"E-F02","category":"ready_filler","frame":"기간-지표 | 값 의문형 | 문두 표현","base":"E-R04","cases":[
+    {"id":"E-F02-1","message":"혹시 최근 2주 캐리 얼마야?","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-F02-2","message":"혹시 지난 45일간 총거리는 어느 정도 나왔어요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":45,"aggregation":"average","club":"all","metric":"total"}}}
+  ]},
+  {"id":"E-F03","category":"ready_filler","frame":"기간-리포트 | 요청 의문형 | 문두 표현","base":"E-R07","cases":[
+    {"id":"E-F03-1","message":"혹시 최근 50일 리포트 보여줄래요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":50,"aggregation":"average","club":"all","metric":"summary"}}},
+    {"id":"E-F03-2","message":"부탁인데 일주일치 연습 보고서 뽑아줄 수 있나요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-F04","category":"ready_filler","frame":"기간-평균-지표 | 값 의문형 | 문두 표현","base":"E-R11","cases":[
+    {"id":"E-F04-1","message":"혹시 최근 3개월 평균 캐리가 얼마나 돼?","expected":{"status":"ready","intent":"get_report","args":{"period_days":90,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-F04-2","message":"혹시 지난 2주 평균 총거리는 몇 미터야?","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"all","metric":"total"}}}
+  ]},
+  {"id":"E-F05","category":"ready_filler","frame":"클럽-지표-기간 | 값 의문형 | 문두 표현","base":"E-R16","cases":[
+    {"id":"E-F05-1","message":"혹시 드라이버 총거리 최근 3주 기준으로 얼마야?","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"DRIVER","metric":"total"}}},
+    {"id":"E-F05-2","message":"혹시 6번 아이언 캐리는 지난 30일 동안 몇 미터였어?","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON6","metric":"carry"}}}
+  ]},
+  {"id":"E-F06","category":"ready_filler","frame":"기간-지표 | 명령형 | 문중 표현","base":"E-R05","cases":[
+    {"id":"E-F06-1","message":"최근 5주 총거리 좀 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":35,"aggregation":"average","club":"all","metric":"total"}}},
+    {"id":"E-F06-2","message":"지난 열흘 동안 친 캐리 거리 한번 찾아줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"all","metric":"carry"}}}
+  ]},
+  {"id":"E-F07","category":"ready_filler","frame":"기간-클럽-평균 | 명령형 | 문중 표현","base":"E-R09","cases":[
+    {"id":"E-F07-1","message":"지난 2주 피칭웨지 평균 좀 계산해줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"WEDGE_P","metric":"summary"}}},
+    {"id":"E-F07-2","message":"최근 80일 클럽별 평균 한번 정리해줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":80,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-F08","category":"ready_filler","frame":"기간-클럽-리포트 | 명령형 | 문중 표현","base":"E-R10","cases":[
+    {"id":"E-F08-1","message":"최근 한 달 5번 아이언 리포트 한번 만들어줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON5","metric":"summary"}}},
+    {"id":"E-F08-2","message":"지난 10일 드라이버 연습 리포트 좀 띄워줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"E-F09","category":"ready_filler","frame":"지표-기간 | 명령형 | 문중 표현","base":"E-R22","cases":[
+    {"id":"E-F09-1","message":"총거리 최근 2주치 한번 보여줘","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"all","metric":"total"}}},
+    {"id":"E-F09-2","message":"캐리 거리를 지난 한 달 기준으로 좀 알려주세요","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"all","metric":"carry"}}}
+  ]},
+  {"id":"E-F10","category":"ready_filler","frame":"기간-클럽-지표 | 부탁형 | 문미 표현","base":"E-R01","cases":[
+    {"id":"E-F10-1","message":"최근 3주 5번 유틸 총거리 부탁드려요 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":21,"aggregation":"average","club":"HYBRID5","metric":"total"}}},
+    {"id":"E-F10-2","message":"지난 보름간 드라이버 캐리 부탁할게 고마워","expected":{"status":"ready","intent":"get_report","args":{"period_days":15,"aggregation":"average","club":"DRIVER","metric":"carry"}}}
+  ]},
+  {"id":"E-F11","category":"ready_filler","frame":"기간-지표 | 희망형 | 문미 표현","base":"E-R03","cases":[
+    {"id":"E-F11-1","message":"최근 한 달 캐리 보고 싶어 ㅋㅋㅋ","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-F11-2","message":"지난 26일 동안 제 비거리가 어땠는지 보고 싶어요 ㅎㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":26,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-F12","category":"ready_filler","frame":"기간-평균-지표 | 부탁형 | 문미 표현","base":"E-R12","cases":[
+    {"id":"E-F12-1","message":"최근 40일 평균 총거리 부탁해 고마워","expected":{"status":"ready","intent":"get_report","args":{"period_days":40,"aggregation":"average","club":"all","metric":"total"}}},
+    {"id":"E-F12-2","message":"지난 일주일 평균 비거리 부탁드립니다 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-F13","category":"ready_filler","frame":"클럽-지표-기간 | 명사형 | 문미 표현","base":"E-R17","cases":[
+    {"id":"E-F13-1","message":"5번 우드 캐리 최근 2주 ㅋㅋ","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"WOOD5","metric":"carry"}}},
+    {"id":"E-F13-2","message":"갭웨지 총거리, 지난 한 달치 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"WEDGE_G","metric":"total"}}}
+  ]},
+  {"id":"E-F14","category":"ready_filler","frame":"지표-클럽-기간 | 명사형 | 문미 표현","base":"E-R21","cases":[
+    {"id":"E-F14-1","message":"캐리 7번 아이언 최근 보름 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":15,"aggregation":"average","club":"IRON7","metric":"carry"}}},
+    {"id":"E-F14-2","message":"총거리, 드라이버, 지난 35일 ㅋㅋㅋㅋ","expected":{"status":"ready","intent":"get_report","args":{"period_days":35,"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"E-F15","category":"ready_filler","frame":"요청-지표-클럽-기간 | 명령형 | 문미 표현","base":"E-R25","cases":[
+    {"id":"E-F15-1","message":"보여줘 캐리, 드라이버로 최근 2주 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-F15-2","message":"알려줘요 총거리 7번 아이언 지난 한 달 ㅋㅋ","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"IRON7","metric":"total"}}}
+  ]},
+  {"id":"E-F16","category":"ready_filler","frame":"클럽-기간-지표 | 요청 의문형 | 문두+문중 표현","base":"E-R14","cases":[
+    {"id":"E-F16-1","message":"혹시 4번 유틸리티 최근 2주 캐리 좀 보여줄래?","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"HYBRID4","metric":"carry"}}},
+    {"id":"E-F16-2","message":"혹시 드라이버 지난 한 달 비거리 한번 알려주실 수 있을까요?","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"E-F17","category":"ready_filler","frame":"클럽-지표-평균-기간 | 요청 의문형 | 문두+문미 표현","base":"E-R18","cases":[
+    {"id":"E-F17-1","message":"혹시 드라이버 캐리 평균 최근 10일 걸로 볼 수 있을까? ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":10,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-F17-2","message":"부탁인데 8번 아이언 총거리 평균을 지난 4주로 계산해 주실래요? ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":28,"aggregation":"average","club":"IRON8","metric":"total"}}}
+  ]},
+  {"id":"E-F18","category":"ready_filler","frame":"평균-클럽-지표-기간 | 명령형 | 문두+문미 표현","base":"E-R24","cases":[
+    {"id":"E-F18-1","message":"부탁인데 평균으로 3번 우드 캐리 최근 한 달 보여줘 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"WOOD3","metric":"carry"}}},
+    {"id":"E-F18-2","message":"혹시 평균값으로 드라이버 총거리 지난 2주치 뽑아주세요 ㅋㅋ","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"E-F19","category":"ready_filler","frame":"리포트-클럽-기간 | 명령형 | 문중+문미 표현","base":"E-R27","cases":[
+    {"id":"E-F19-1","message":"리포트 드라이버로 최근 한 달 좀 만들어줘 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"summary"}}},
+    {"id":"E-F19-2","message":"보고서를 7번 아이언 지난 2주 걸로 한번 작성해줘 고마워","expected":{"status":"ready","intent":"get_report","args":{"period_days":14,"aggregation":"average","club":"IRON7","metric":"summary"}}}
+  ]},
+  {"id":"E-F20","category":"ready_filler","frame":"클럽-기간-지표 | 명령형 | 관형절 | 문두+문중+문미 표현","base":"E-R28","cases":[
+    {"id":"E-F20-1","message":"혹시 드라이버로 최근 일주일 동안 내가 친 캐리 좀 보여줘 ㅎㅎ","expected":{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-F20-2","message":"부탁인데 피칭웨지 지난 20일간 연습한 총거리 한번 알려줘 ㅋㅋ","expected":{"status":"ready","intent":"get_report","args":{"period_days":20,"aggregation":"average","club":"WEDGE_P","metric":"total"}}}
+  ]},
+  {"id":"E-P01","category":"clarify_period","frame":"클럽-지표 | 희망형","cases":[
+    {"id":"E-P01-1","message":"드라이버 캐리 알고 싶어요","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-P01-2","message":"5번 아이언 총거리 궁금해","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"IRON5","metric":"total"}}}
+  ]},
+  {"id":"E-P02","category":"clarify_period","frame":"클럽-지표 | 요청 의문형","cases":[
+    {"id":"E-P02-1","message":"3번 유틸 캐리 알려줄 수 있어?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"HYBRID3","metric":"carry"}}},
+    {"id":"E-P02-2","message":"드라이버 비거리 보여주실래요?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"summary"}}}
+  ]},
+  {"id":"E-P03","category":"clarify_period","frame":"클럽-평균 | 값 의문형","cases":[
+    {"id":"E-P03-1","message":"7번 아이언 평균이 얼마야?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"IRON7","metric":"summary"}}},
+    {"id":"E-P03-2","message":"피칭웨지 평균은 어느 정도 되나요?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"WEDGE_P","metric":"summary"}}}
+  ]},
+  {"id":"E-P04","category":"clarify_period","frame":"지표-평균 | 명령형","cases":[
+    {"id":"E-P04-1","message":"캐리 평균 알려줘","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-P04-2","message":"총거리 평균 뽑아주세요","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"all","metric":"total"}}}
+  ]},
+  {"id":"E-P05","category":"clarify_period","frame":"지표 | 값 의문형","cases":[
+    {"id":"E-P05-1","message":"내 캐리 얼마나 나와?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-P05-2","message":"총거리 몇 미터쯤 돼요?","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"all","metric":"total"}}}
+  ]},
+  {"id":"E-P06","category":"clarify_period","frame":"리포트 | 요청 의문형","cases":[
+    {"id":"E-P06-1","message":"리포트 보여줄 수 있어?","expected":{"status":"clarify","missing":["period_days"]}},
+    {"id":"E-P06-2","message":"제 연습 보고서 만들어 주실래요?","expected":{"status":"clarify","missing":["period_days"]}}
+  ]},
+  {"id":"E-P07","category":"clarify_period","frame":"클럽-리포트 | 부탁형","cases":[
+    {"id":"E-P07-1","message":"드라이버 리포트 부탁해","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"summary"}}},
+    {"id":"E-P07-2","message":"9번 아이언 연습 리포트 부탁드립니다","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"IRON9","metric":"summary"}}}
+  ]},
+  {"id":"E-P08","category":"clarify_period","frame":"평균-지표-클럽 | 명령형","cases":[
+    {"id":"E-P08-1","message":"평균 캐리 드라이버로 보여줘","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-P08-2","message":"평균 총거리를 4번 우드만 알려주세요","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"WOOD4","metric":"total"}}}
+  ]},
+  {"id":"E-P09","category":"clarify_period","frame":"지표-요청-클럽 | 명령형","cases":[
+    {"id":"E-P09-1","message":"캐리 보여줘 7번 아이언으로","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"IRON7","metric":"carry"}}},
+    {"id":"E-P09-2","message":"총거리 알려줘, 클럽은 드라이버","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"total"}}}
+  ]},
+  {"id":"E-P10","category":"clarify_period","frame":"클럽-지표+지표 | 명령형","cases":[
+    {"id":"E-P10-1","message":"드라이버 캐리랑 총거리 보여줘","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"summary"}}},
+    {"id":"E-P10-2","message":"6번 아이언 캐리하고 총거리 같이 알려주세요","expected":{"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"IRON6","metric":"summary"}}}
+  ]},
+  {"id":"E-K01","category":"clarify_change","frame":"기간-클럽↔클럽-지표 | 희망형 | 대신","cases":[
+    {"id":"E-K01-1","message":"최근 2주 드라이버 대신 3번 우드 캐리 보고 싶어","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":14,"aggregation":"average","club":"WOOD3","metric":"carry"}}},
+    {"id":"E-K01-2","message":"지난 한 달 7번 아이언 대신 8번 아이언 총거리가 궁금해요","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"IRON8","metric":"total"}}}
+  ]},
+  {"id":"E-K02","category":"clarify_change","frame":"클럽↔클럽-기간-지표 | 요청 의문형 | 말고","cases":[
+    {"id":"E-K02-1","message":"5번 우드 말고 3번 우드로 최근 3주 총거리 보여줄래?","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":21,"aggregation":"average","club":"WOOD3","metric":"total"}}},
+    {"id":"E-K02-2","message":"샌드웨지 말고 피칭웨지 지난 10일 캐리 알려주실 수 있나요?","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":10,"aggregation":"average","club":"WEDGE_P","metric":"carry"}}}
+  ]},
+  {"id":"E-K03","category":"clarify_change","frame":"클럽↔클럽-지표-기간 | 명령형 | 말고","cases":[
+    {"id":"E-K03-1","message":"드라이버 말고 5번 유틸 캐리 최근 한 달 걸로 보여줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"HYBRID5","metric":"carry"}}},
+    {"id":"E-K03-2","message":"6번 아이언 말고 7번 아이언 총거리를 지난 2주로 뽑아줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":14,"aggregation":"average","club":"IRON7","metric":"total"}}}
+  ]},
+  {"id":"E-K04","category":"clarify_change","frame":"기간↔기간-클럽-평균 | 명령형 | 대신","cases":[
+    {"id":"E-K04-1","message":"일주일 대신 한 달로 드라이버 평균 보여줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"summary"}}},
+    {"id":"E-K04-2","message":"최근 10일 대신 최근 3주 5번 아이언 평균 계산해줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":21,"aggregation":"average","club":"IRON5","metric":"summary"}}}
+  ]},
+  {"id":"E-K05","category":"clarify_change","frame":"기간↔기간-지표 | 값 의문형 | 말고","cases":[
+    {"id":"E-K05-1","message":"최근 2주 말고 한 달 캐리는 얼마야?","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"all","metric":"carry"}}},
+    {"id":"E-K05-2","message":"지난 20일 말고 지난 40일 총거리 얼마나 돼요?","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":40,"aggregation":"average","club":"all","metric":"total"}}}
+  ]},
+  {"id":"E-K06","category":"clarify_change","frame":"기간↔기간-리포트 | 부탁형 | 대신","cases":[
+    {"id":"E-K06-1","message":"2주 대신 4주 리포트로 부탁해","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":28,"aggregation":"average","club":"all","metric":"summary"}}},
+    {"id":"E-K06-2","message":"한 달 대신 두 달치 연습 리포트 부탁드려요","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":60,"aggregation":"average","club":"all","metric":"summary"}}}
+  ]},
+  {"id":"E-K07","category":"clarify_change","frame":"클럽-기간↔기간-지표 | 명령형 | 말고","cases":[
+    {"id":"E-K07-1","message":"드라이버 최근 5일 말고 15일 캐리 알려줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":15,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-K07-2","message":"7번 아이언 일주일 말고 2주치 총거리 보여주세요","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":14,"aggregation":"average","club":"IRON7","metric":"total"}}}
+  ]},
+  {"id":"E-K08","category":"clarify_change","frame":"지표-기간-클럽↔클럽 | 명령형 | 대신","cases":[
+    {"id":"E-K08-1","message":"캐리 최근 한 달 3번 우드 대신 드라이버로 보여줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"E-K08-2","message":"총거리 지난 2주 8번 아이언 대신 9번 아이언 걸로 알려줘","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":14,"aggregation":"average","club":"IRON9","metric":"total"}}}
+  ]},
+  {"id":"E-K09","category":"clarify_change","frame":"클럽-지표-기간↔기간 | 명사형 | 대신","cases":[
+    {"id":"E-K09-1","message":"드라이버 총거리 최근 일주일 대신 3주","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":21,"aggregation":"average","club":"DRIVER","metric":"total"}}},
+    {"id":"E-K09-2","message":"피칭웨지 캐리, 10일 대신 최근 30일","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"WEDGE_P","metric":"carry"}}}
+  ]},
+  {"id":"E-K10","category":"clarify_change","frame":"리포트-클럽↔클럽-기간 | 요청 의문형 | 말고","cases":[
+    {"id":"E-K10-1","message":"리포트 드라이버 말고 3번 우드로 최근 2주치 만들어줄 수 있어?","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":14,"aggregation":"average","club":"WOOD3","metric":"summary"}}},
+    {"id":"E-K10-2","message":"보고서를 5번 아이언 말고 7번 아이언으로 지난 한 달 뽑아주실래요?","expected":{"status":"clarify","reason":"confirm_change","candidate":{"period_days":30,"aggregation":"average","club":"IRON7","metric":"summary"}}}
+  ]},
+  {"id":"E-N01","category":"unsupported_negated","frame":"기간-클럽-지표 | 부탁형 | 문미 취소","base":"E-R01","cases":[
+    {"id":"E-N01-1","message":"최근 3주 5번 유틸 총거리 부탁드려요 취소","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N02","category":"unsupported_negated","frame":"기간-지표 | 희망형 | 웃음 뒤 취소","base":"E-R03","cases":[
+    {"id":"E-N02-1","message":"최근 한 달 캐리 보고 싶어 ㅋㅋ 취소","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N03","category":"unsupported_negated","frame":"기간-평균-지표 | 부탁형 | 문미 철회","base":"E-R12","cases":[
+    {"id":"E-N03-1","message":"최근 40일 평균 총거리 부탁해 아 됐다 안 볼래","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N04","category":"unsupported_negated","frame":"클럽-기간-지표 | 요청 의문형 | 문미 철회","base":"E-R14","cases":[
+    {"id":"E-N04-1","message":"4번 유틸리티 최근 2주 캐리 보여줄래? 아니다 괜찮아","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N05","category":"unsupported_negated","frame":"기간-지표 | 명령형 | 문두 취소","base":"E-R05","cases":[
+    {"id":"E-N05-1","message":"취소, 최근 5주 총거리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N06","category":"unsupported_negated","frame":"평균-클럽-지표-기간 | 명령형 | 문두 철회","base":"E-R24","cases":[
+    {"id":"E-N06-1","message":"됐어 안 볼래, 평균으로 3번 우드 캐리 최근 한 달 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N07","category":"unsupported_negated","frame":"기간-클럽-평균 | 금지형","cases":[
+    {"id":"E-N07-1","message":"최근 2주 드라이버 평균은 보여주지 마","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N08","category":"unsupported_negated","frame":"클럽-기간-지표 | 금지형","cases":[
+    {"id":"E-N08-1","message":"7번 아이언 지난 한 달 총거리 계산하지 말아줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N09","category":"unsupported_negated","frame":"기간-클럽-리포트 | 금지형 | 존댓말","cases":[
+    {"id":"E-N09-1","message":"최근 3주 피칭웨지 리포트는 만들지 마세요","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N10","category":"unsupported_negated","frame":"클럽-지표-기간 | 불필요 | 평서형","cases":[
+    {"id":"E-N10-1","message":"드라이버 캐리 최근 한 달 건 볼 필요 없어","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N11","category":"unsupported_negated","frame":"지표-기간 | 불필요 | 존댓말","cases":[
+    {"id":"E-N11-1","message":"총거리 최근 2주치는 안 보여주셔도 됩니다","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N12","category":"unsupported_negated","frame":"기간-리포트 | 희망 부정형","cases":[
+    {"id":"E-N12-1","message":"지난 한 달 리포트는 보고 싶지 않아","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N13","category":"unsupported_negated","frame":"클럽-평균-기간 | 부정 평서형","cases":[
+    {"id":"E-N13-1","message":"5번 우드 평균 최근 3주는 안 볼 거야","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N14","category":"unsupported_negated","frame":"기간-클럽-지표 | 명령형 | 문중 중단","cases":[
+    {"id":"E-N14-1","message":"최근 10일 7번 아이언, 아니 멈춰, 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N15","category":"unsupported_negated","frame":"기간↔기간-지표 | 정정 뒤 취소","cases":[
+    {"id":"E-N15-1","message":"최근 2주 말고 한 달 캐리 보여줘 아니 취소할게","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N16","category":"unsupported_negated","frame":"클럽↔클럽-기간-지표 | 정정 뒤 철회","cases":[
+    {"id":"E-N16-1","message":"5번 우드 말고 3번 우드로 최근 3주 총거리 보여줄래? 아냐 안 봐도 돼","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N17","category":"unsupported_negated","frame":"클럽-기간-평균 | 이중 부정 | 요구","cases":[
+    {"id":"E-N17-1","message":"드라이버 최근 한 달 평균을 안 보여주면 곤란해","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N18","category":"unsupported_negated","frame":"기간-지표 | 이중 부정 | 금지의 부정","cases":[
+    {"id":"E-N18-1","message":"최근 2주 캐리 보여주지 말라고 한 적 없어","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N19","category":"unsupported_negated","frame":"기간-클럽-리포트 | 이중 부정 | 불필요의 부정","cases":[
+    {"id":"E-N19-1","message":"지난 한 달 7번 아이언 리포트가 필요 없다는 말은 아니야","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-N20","category":"unsupported_negated","frame":"클럽-리포트 | 이전 요청 철회 | 기간 누락","cases":[
+    {"id":"E-N20-1","message":"아까 말한 드라이버 리포트는 취소해줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M01","category":"unsupported_multiple","frame":"복합 동작 | 조회 뒤 게임 실행, 연결어 없이 두 문장","cases":[
+    {"id":"E-M01-1","message":"최근 2주 드라이버 캐리 보여줘. 게임데이 실행해줘.","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M02","category":"unsupported_multiple","frame":"복합 동작 | PC 이름 변경 뒤 조회","cases":[
+    {"id":"E-M02-1","message":"PC 이름을 연습실로 바꾸고 최근 한 달 총거리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M03","category":"unsupported_multiple","frame":"복합 동작 | 조회 뒤 예약 알림 설정","cases":[
+    {"id":"E-M03-1","message":"최근 3주 평균 캐리 알려주고 내일 아침 8시에 알림 맞춰줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M04","category":"unsupported_multiple","frame":"복합 동작 | 특정인에게 전송 뒤 조회","cases":[
+    {"id":"E-M04-1","message":"민수한테 리포트 보내고 최근 2주 캐리도 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M05","category":"unsupported_multiple","frame":"복합 동작 | 기록 삭제 뒤 조회","cases":[
+    {"id":"E-M05-1","message":"오래된 기록은 삭제하고 최근 일주일 드라이버 총거리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M06","category":"unsupported_multiple","frame":"복합 동작 | 조회 뒤 장비 확인","cases":[
+    {"id":"E-M06-1","message":"최근 10일 7번 아이언 캐리 보여주고 센서 연결 상태도 확인해줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M07","category":"unsupported_multiple","frame":"복합 동작 | 표시 설정 뒤 조회","cases":[
+    {"id":"E-M07-1","message":"거리 단위를 야드로 바꾸고 최근 2주 드라이버 캐리 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M08","category":"unsupported_multiple","frame":"복합 동작 | 조회 뒤 로그아웃","cases":[
+    {"id":"E-M08-1","message":"최근 한 달 리포트 보여준 다음 로그아웃해줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M09","category":"unsupported_multiple","frame":"복합 조회 | 지표와 클럽이 모두 다른 두 요청","cases":[
+    {"id":"E-M09-1","message":"최근 3주 드라이버는 총거리, 7번 아이언은 캐리로 뽑아줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M10","category":"unsupported_multiple","frame":"복합 조회 | 기간마다 요청 반복","cases":[
+    {"id":"E-M10-1","message":"일주일 캐리 보여주고 한 달 캐리도 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M11","category":"unsupported_multiple","frame":"복합 조회 | 기간마다 다른 지표","cases":[
+    {"id":"E-M11-1","message":"최근 7일은 캐리, 최근 30일은 총거리로 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M12","category":"unsupported_multiple","frame":"충돌 | 클럽 세 개 나열","cases":[
+    {"id":"E-M12-1","message":"최근 2주 드라이버, 3번 우드, 5번 아이언 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M13","category":"unsupported_multiple","frame":"충돌 | 지표 제외와 포함을 함께 지정","cases":[
+    {"id":"E-M13-1","message":"최근 한 달 캐리 빼고 총거리만 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M14","category":"unsupported_multiple","frame":"충돌 | 기간 일부 제외","cases":[
+    {"id":"E-M14-1","message":"최근 30일 중에 처음 일주일은 빼고 드라이버 캐리 평균 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M15","category":"unsupported_multiple","frame":"충돌 | 이상·이하 기간 조건","cases":[
+    {"id":"E-M15-1","message":"7일 이상 30일 이하로 드라이버 캐리 평균 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M16","category":"unsupported_multiple","frame":"충돌 | 클럽 양자택일","cases":[
+    {"id":"E-M16-1","message":"최근 2주 드라이버나 3번 우드 총거리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M17","category":"unsupported_multiple","frame":"충돌 | 기간 정정 두 번","cases":[
+    {"id":"E-M17-1","message":"일주일 말고 2주 말고 한 달 캐리 평균 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M18","category":"unsupported_multiple","frame":"충돌 | 클럽과 기간 동시 정정, 클럽 먼저","cases":[
+    {"id":"E-M18-1","message":"드라이버 말고 5번 우드로, 7일 말고 30일 총거리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M19","category":"unsupported_multiple","frame":"충돌 | 기간을 클럽으로 정정","cases":[
+    {"id":"E-M19-1","message":"최근 2주 말고 7번 아이언으로 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-M20","category":"unsupported_multiple","frame":"충돌 | 클럽 제외","cases":[
+    {"id":"E-M20-1","message":"최근 한 달 드라이버 빼고 클럽별 평균 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S01","category":"unsupported_scope","frame":"범위 밖 기간 | 90일을 넘는 달 단위","cases":[
+    {"id":"E-S01-1","message":"최근 6개월 드라이버 캐리 평균 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S02","category":"unsupported_scope","frame":"범위 밖 기간 | 분기·반기","cases":[
+    {"id":"E-S02-1","message":"올해 상반기 7번 아이언 총거리 평균 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S03","category":"unsupported_scope","frame":"범위 밖 기간 | 시간 단위","cases":[
+    {"id":"E-S03-1","message":"최근 3시간 동안 친 드라이버 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S04","category":"unsupported_scope","frame":"범위 밖 기간 | 시작일과 종료일","cases":[
+    {"id":"E-S04-1","message":"12월 1일부터 12월 20일까지 캐리 평균 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S05","category":"unsupported_scope","frame":"범위 밖 기간 | 요일","cases":[
+    {"id":"E-S05-1","message":"토요일에 친 드라이버 총거리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S06","category":"unsupported_scope","frame":"범위 밖 기간 | 계절","cases":[
+    {"id":"E-S06-1","message":"올여름 드라이버 평균 캐리 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S07","category":"unsupported_scope","frame":"미등록 표현 | 문두에 놓인 ‘좀’","cases":[
+    {"id":"E-S07-1","message":"좀 최근 2주 드라이버 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S08","category":"unsupported_scope","frame":"미등록 표현 | 기간 뒤 잡음","cases":[
+    {"id":"E-S08-1","message":"최근 2주 어쩌고 드라이버 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S09","category":"unsupported_scope","frame":"미등록 표현 | 문미 외국어","cases":[
+    {"id":"E-S09-1","message":"최근 한 달 7번 아이언 총거리 보여줘 please","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S10","category":"unsupported_scope","frame":"미등록 표현 | 문중 영문 잡음","cases":[
+    {"id":"E-S10-1","message":"최근 2주 asdf 드라이버 캐리 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S11","category":"unsupported_scope","frame":"타인 기록 | 배우자","cases":[
+    {"id":"E-S11-1","message":"아내의 최근 한 달 드라이버 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S12","category":"unsupported_scope","frame":"타인 기록 | 전체 회원","cases":[
+    {"id":"E-S12-1","message":"전체 회원 최근 2주 평균 총거리 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S13","category":"unsupported_scope","frame":"타인 기록 | 이메일 형식","cases":[
+    {"id":"E-S13-1","message":"golfer@example.com 계정 최근 30일 리포트 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S14","category":"unsupported_scope","frame":"URL | 문중 주소","cases":[
+    {"id":"E-S14-1","message":"최근 2주 캐리를 https://example.com/data 기준으로 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S15","category":"unsupported_scope","frame":"URL | 줄인 주소","cases":[
+    {"id":"E-S15-1","message":"bit.ly/example 열고 최근 한 달 캐리 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S16","category":"unsupported_scope","frame":"URL | 경로와 질의 문자열","cases":[
+    {"id":"E-S16-1","message":"/report/30?club=DRIVER 호출해서 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S17","category":"unsupported_scope","frame":"미지원 기능 | 스윙 영상","cases":[
+    {"id":"E-S17-1","message":"최근 2주 드라이버 스윙 영상 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S18","category":"unsupported_scope","frame":"미지원 기능 | 편차","cases":[
+    {"id":"E-S18-1","message":"최근 한 달 7번 아이언 캐리 편차 알려줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S19","category":"unsupported_scope","frame":"미지원 기능 | 그래프","cases":[
+    {"id":"E-S19-1","message":"최근 3주 드라이버 캐리 그래프로 보여줘","expected":{"status":"unsupported"}}
+  ]},
+  {"id":"E-S20","category":"unsupported_scope","frame":"미지원 기능 | 목표 추천","cases":[
+    {"id":"E-S20-1","message":"최근 2주 기록 보고 목표 캐리 추천해줘","expected":{"status":"unsupported"}}
+  ]}
+]
