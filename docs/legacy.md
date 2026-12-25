@@ -1,6 +1,6 @@
 # 이전 시험 환경과 운영 기록
 
-**현재 개발은 [016 개발 안내](../README.md)와 [015 실계정 서버](work/015-real-launcher.md)를 따른다.** 아래 내용은 당시 환경 재현과 복구를 위한 기록이다. 시험 계정, USB, 로컬 서버, `/pilot`의 주소·빌드·자격을 현재 개발 환경과 섞지 않는다. 명령의 기준 폴더는 저장소 루트다. 현재 서버·PC의 재설치나 데이터 초기화 절차로 사용하지 않는다.
+현재 설정은 [개발 안내](../README.md)와 [인계 현황](handoff.md)에서 확인한다. 아래 내용은 당시 환경을 재현하거나 복구할 때만 사용한다. 명령은 저장소 루트 기준이다. 과거 시험 계정·USB·로컬 서버·`/pilot`의 자격을 현재 등록과 섞지 않는다.
 
 [014 서울 시험](#서울-외부망-pc-공유-시험) · [USB 등록](#android-개발-앱과-격리-wpf-등록) · [이전 런처](#서울-시험-서버와-windows-런처) · [로컬 검증](#로컬에서-전체-흐름-실행)
 
@@ -8,7 +8,7 @@
 
 **014 시험 로그인은 현재 중단됐다.** 아래 절차와 [외부망 시험 안내](integration/shared-trial.md)는 014로 복구했을 때만 적용한다. 015와 같은 서울 `/shared` 경로를 쓰며 한 번에 한 인증 설정만 동작한다. 두 설정의 DB는 분리한다. `target/shared-014/Uneekor-Link-Shared.zip`에는 서버 주소, TypeScript SDK와 연결 예제, Windows Agent, 설치 스크립트와 가이드가 들어 있다. Android에서는 `target/shared-014/Link-Trial.apk`로 시험한다. 시험 자격은 별도로 전달한다. 014에는 실계정 인증과 회사 API 키를 사용하지 않는다.
 
-이 PC에서는 `node scripts/shared-trial/phone.mjs`로 격리한 런처 설정과 Agent를 함께 열 수 있다. 현재 사용자 전용 시험 계정 QR과 PC 등록 QR은 서로 다르다. 일반 Debug와 동시에 사용하지 않는다. [배포·검증·원복](work/014-shared-trial.md)에 재현 절차와 제한을 기록한다.
+이 PC에서는 `node scripts/shared-trial/phone.mjs`로 격리한 런처 설정과 Agent를 함께 열 수 있다. 현재 사용자 전용 시험 계정 QR과 PC 등록 QR은 서로 다르다. 일반 Debug와 동시에 사용하지 않는다. [배포·검증·원복](work/012-shared-pc.md#014-서울-외부망-pc-공유-시험)에 재현 절차와 제한을 기록한다.
 
 ## PC 공유와 Windows Agent
 
@@ -48,6 +48,7 @@ node scripts/smoke-account.mjs --shared-agent
 
 ```powershell
 $artifacts = 'target/start-019-3'
+python scripts/wpf-pilot/check_shared.py
 dotnet build windows/Agent/UneekorLinkAgent.csproj --artifacts-path $artifacts
 dotnet build windows/Verify/VerifyShared.csproj --artifacts-path $artifacts
 $env:LINK_TEST_ARTIFACTS = (Resolve-Path $artifacts).Path
@@ -59,15 +60,18 @@ dotnet build ../uneekor-launcher/tests/GameAvailability/GameAvailability.Tests.c
 dotnet "$artifacts/checks/bin/GameAvailability.Tests/debug/GameAvailability.Tests.dll"
 dotnet publish windows/Agent/UneekorLinkAgent.csproj -c Release -p:DefineConstants=VERIFY_WPF --artifacts-path $artifacts -o "$artifacts/publish"
 dotnet build windows/VerifyWpf/VerifyWpf.csproj --artifacts-path $artifacts
+& "$artifacts/bin/VerifyWpf/debug/VerifyWpf.exe" --focus
 node scripts/smoke-account.mjs --shared-wpf
 node scripts/smoke-account.mjs --shared-wpf --auto-setup
 ```
 
 Agent 시험은 구버전 런처, 잠금 응답, 파이프 단절, 트레이 응답, 수락 후 비정상 종료와 v4 재접속을 검사한다. WPF 시험은 임시 프로필과 시험용 창에서 Owner 종료, 게임·타석·업데이트 거절, 지연 종료와 중복 전송, 종료 코드, 동일 PC 온라인 유지, Show 재실행과 설정·파일 유실을 검사한다. [019 2차](work/019-launcher-software.md#2차-구현과-격리-검증)는 네 제품의 모의 판정, 계정 일치·불일치와 로그아웃, 단건 조회와 실행 기록의 분리를 추가로 확인한다. [019 3차](work/019-launcher-software.md#3차-구현과-격리-검증)는 `--shared-pc`, `--shared-agent`, `--shared-wpf`에 각각 `--game-start`를 추가한다. `--auto-setup`과 함께 사용할 수 있다. 이 옵션은 임시 서버에서 v7을 켠다. Agent의 모의 런처로 네 제품의 단독 실행 요청을 확인하고, 격리 WPF에서는 다른 계정의 실행 거절을 확인한다. 실사용 라이선스 인증과 실제 게임 실행은 포함하지 않는다.
 
+[공통 코드 대조](../scripts/wpf-pilot/check_shared.py)는 형제 런처와 통신 코드·명령 순서를 비교한다. [포커스 검사](../windows/VerifyWpf/FocusCheck.cs)는 다른 시험 창을 활성화하고 런처를 열어 최소화·최대화·트레이 복원과 직접 활성화를 비교한다. 검사 도중 다른 창을 선택하면 전경 창 비교가 실패할 수 있다.
+
 **기존 시험 환경**은 `LINK_TEST_ARTIFACTS`를 지정하지 않은 새 PowerShell 창에서 아래 절차를 사용한다.
 
-위의 서버 빌드와 TLS 도구, WebView2 런타임, [런처 빌드 환경](work/006-wpf-integration.md#새-대화에서-시작할-곳)과 의존성이 설치된 형제 폴더 `uneekor-launcher-web`이 필요하다. 로그인 전후의 점유 검사와 Agent가 같은 [WindowsSession](../../uneekor-launcher/UneekorLauncher/Link/WindowsSession.cs)을 사용하므로 두 프로젝트를 함께 빌드한다. 다른 런처나 게임이 실행 중이지 않은 잠금 해제된 Windows 세션에서 아래 명령을 실행한다. 시험 창이 잠시 열리고 최대화된다.
+위의 서버 빌드와 TLS 도구, WebView2 런타임, [런처 빌드 환경](work/006-wpf-integration.md#새-대화에서-시작할-곳)과 의존성이 설치된 형제 폴더 `uneekor-launcher-web`이 필요하다. 로그인 전후의 점유 검사와 Agent의 [WindowsSession](../windows/Shared/WindowsSession.cs) 기준을 대조한 뒤 두 프로젝트를 각각 빌드한다. 다른 런처나 게임이 실행 중이지 않은 잠금 해제된 Windows 세션에서 아래 명령을 실행한다. 시험 창이 잠시 열리고 최대화된다.
 
 ```powershell
 $build = .\scripts\wpf-pilot\Build.ps1 -Configuration Debug
@@ -173,7 +177,7 @@ node scripts/console/test-pc.mjs launcher --personal --once
 
 [임시 PC 도구](../scripts/console/test-pc.mjs)는 등록 요청과 교환을 맡고, 발급받은 기기 자격으로 예제를 실행한다. `--once`는 첫 명령 저장 확인 45초 후 등록을 해제한다. 여러 번 시험할 때는 생략한다. Ctrl+C 또는 등록 후 10분 경과 시에도 해당 기기만 해제한다. 강제 종료 시 해제가 누락될 수 있으므로 터미널의 해제 확인 메시지와 PC 목록을 확인한다.
 
-2026-12-15 [AWS 브라우저 검증](work/005-html-console.md)에서 모의 PC는 `succeeded / simulated_window_visible`과 관찰 시각을, C# 예제는 `failed / occupancy_unknown`과 빈 관찰 시각을 반환했다. [격리 WPF 검증](work/006-wpf-integration.md#검증-기록)에서는 실제 메인 창의 `window_visible`과 관찰 시각을 확인했다.
+2026-12-15 [AWS 브라우저 검증](work/004-launcher-direct.md#005-html-테스트-페이지)에서 모의 PC는 `succeeded / simulated_window_visible`과 관찰 시각을, C# 예제는 `failed / occupancy_unknown`과 빈 관찰 시각을 반환했다. [격리 WPF 검증](work/006-wpf-integration.md#검증-기록)에서는 실제 메인 창의 `window_visible`과 관찰 시각을 확인했다.
 
 ### 첫 PC와 휴대폰 등록 시험
 
@@ -395,7 +399,7 @@ AWS의 리전은 서버를 둘 지역이고, 인스턴스는 그 지역에서 �
 
 ### 배포 준비와 검증
 
-아래는 초기 설치 절차다. 2026-12-17부터 서울 호스트의 기존 서비스는 프록시에서 관리망을 검사한다. 현재 배포를 변경하거나 되돌릴 때는 [014의 접근 제어와 복구 순서](work/014-shared-trial.md)를 따른다. 공개된 443에서 기존 프록시 설정을 그대로 복원하면 접근 제한이 사라진다.
+아래는 초기 설치 절차다. 2026-12-17부터 서울 호스트의 기존 서비스는 프록시에서 관리망을 검사한다. 현재 배포를 변경하거나 되돌릴 때는 [014의 접근 제어와 복구 순서](work/012-shared-pc.md#014-서울-외부망-pc-공유-시험)를 따른다. 공개된 443에서 기존 프록시 설정을 그대로 복원하면 접근 제한이 사라진다.
 
 1. 개인 프로필로 계정을 확인하고 **비용 승인 후에만** 전용 Lightsail Ubuntu 24.04 x86_64 인스턴스 한 대를 만든다. 예시 이름은 `uneekor-link-test`다. 전용 SSH 키를 사용하고 TCP 22(SSH)와 443(HTTPS/WSS)은 관리망의 공인 IPv4 한 개(`/32`)로 제한한다. TCP 80은 HTTP-01 인증서 발급·갱신을 위해 모든 IPv4에 허용한다. UDP 443과 IPv6에는 공개 규칙을 추가하지 않는다. 8787과 9443은 외부에 열지 않는다.
 2. Rust Linux musl 타깃과 cargo-zigbuild, Zig를 준비한다. Linux 호스트의 SSH 키 지문을 Lightsail에서 제공하는 호스트 키와 대조하고 전용 설정의 호스트 키 목록에 등록한다. 아래 Windows 예시에서는 전용 설정 파일을 `-F`로 지정한다. `link-personal`은 이 호스트의 ubuntu 사용자와 전용 키를 가리킨다.
@@ -838,3 +842,34 @@ async function refreshMonitor(requestKey: string) {
 - `online`은 PC 연결이다. 현재 장비 표시는 매번 `monitor`로 교체한다. 명령 내역은 과거 결과이며, 수동 조회가 성공해도 결과가 `device_disconnected`일 수 있다.
 - `401`이면 로그인을, `403 controller_required`이면 계정별 등록 자격을 확인한다. `409`이면 오류 코드와 최신 PC 상태를 확인하고, `429`이면 `LinkHttpError.retryAfterSeconds` 동안 기다린다. 응답이 유실된 명령은 같은 키로 조회한다.
 - 연결이 끊기면 클라이언트가 다시 인증하고 초기 목록을 받는다. 화면 이탈·백그라운드·로그아웃·계정 전환 시 `unsubscribe()`로 해제하고 이전 표시와 대기 중인 계정별 요청을 지운다. 복귀 시 새 구독을 연다.
+
+
+## 이전 앱과 016 설치 자격
+
+자체 HTTP 클라이언트를 쓰는 019·020 PC 탭에서는 이 절차를 생략한다. 이전 Dev 화면 작업본은 [TypeScript 클라이언트 0.5.0](../packages/mobile-client/package.json)을 로컬 파일 의존성으로 사용한다. `vendor/uneekor-link-client-0.5.0.tgz`와 잠금 파일이 있으면 앱 저장소에서 `npm ci`로 설치한다. 패키지를 다시 만들 때만 Link 루트에서 다음을 실행한다.
+
+```powershell
+npm pack ./packages/mobile-client --ignore-scripts --pack-destination ../uneekor-mobileapp/vendor
+Set-Location ../uneekor-mobileapp
+npm install ./vendor/uneekor-link-client-0.5.0.tgz
+npm ls @uneekor/link-client
+```
+
+네이티브 개발 빌드에 `EXPO_PUBLIC_LINK_ORIGIN=https://54.180.163.150`를 설정한다. `createSharedAccountClient`는 경로 없는 HTTPS 원점을 받아 `/shared`를 붙인다. 회사 로그인 후 **설정 → Uneekor Link (Dev) → 서버 연결**을 연다.
+
+### 런처와 PC 설치 자격
+
+Debug 런처는 WebView2와 `http://localhost:3004/settings/link/`를 사용한다. 런처 웹은 `advanced / linkSettings` 브리지로 `ownerUid`, `viewId`, `operation`을 전달한다. 별도 개발 프로필에서는 런처와 Agent의 `UNEEKOR_LINK_AGENT_CONFIG`가 같아야 한다.
+
+017부터 신규 설치는 Windows 사용자별 키를 만들고 런처가 첫 Owner를 승인할 때 서버에 등록한다. [첫 등록과 재설치](integration/launcher.md)를 따른다. 기존 인증이 있는 PC에 새 키를 발급하지 않는다.
+
+아래는 서울 015 서버와 구버전 016을 사용하는 경우에만 필요한 내부 절차다. 서울 서버 관리자는 관리망에서 해당 호스트에 접속해 새 PC당 한 번만 내부 발급 API를 호출한다. 201 응답의 `agent_token`을 보안 채널로 해당 PC 담당자에게 전달한다. 실제 응답과 자격은 로그·공용 파일에 남기지 않는다.
+
+```http
+POST /v1/pc/enroll HTTP/1.1
+Host: 127.0.0.1:8789
+X-Forwarded-For: 127.0.0.1
+Content-Type: application/json
+
+{}
+```

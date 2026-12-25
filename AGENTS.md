@@ -9,8 +9,10 @@
 | 작업 | 먼저 읽을 지침 |
 | --- | --- |
 | “계속 다음 작업 이어가”, “다음 단계 진행해” 등 작업명을 생략한 진행 요청 | 새 대화에서도 [인계 현황의 다음 단계](docs/handoff.md#다음-단계)를 먼저 읽고 연결된 작업 문서와 현재 작업본을 대조한다. 작업명을 다시 묻지 말고 지금 진행 가능한 첫 미완료 항목을 구현·검증한다. 사용자가 작업을 지정하면 해당 요청을 우선한다. |
+| “다운로드쪽 작업 이어서 해” 등 게임 다운로드·무인 업데이트 재개 | 띄어쓰기와 관계없이 [025 게임 다운로드 인계](docs/handoff.md#025-게임-다운로드)와 [다음 작업](docs/work/025-game-download.md#다음-작업)을 읽고 해당 단계부터 이어간다. 019~024의 진행 순서는 유지한다. Link Agent 자체 다운로드·교체를 지정한 경우에는 [023](docs/work/023-auto-update.md)을 따른다. |
 | 진행 중인 작업 재개·인계 | [인계 현황](docs/handoff.md)에서 현재 단계와 다음 행동을 확인한다. 단계나 결정이 바뀌면 [개발과 인계](docs/workflow.md)에 따라 해당 작업 문서와 현황을 갱신한다. |
 | 프로젝트 구조 설명·팀 공유용 도식 갱신 | [구조도 스킬](.agents/skills/link-architecture/SKILL.md)에서 배포 기록과 작업본을 대조하는 방법과 [구조도](docs/architecture.html)의 편집 기준을 확인한다. |
+| 관리자 웹·배포·실기 검수 | [서울 개발 서버 설정](docs/work/023-admin-web.md#현재-설정과-진단-경로), [격리 시험 범위](docs/work/023-link-admin.md#다음-작업-시작점), [Agent 배포 시험](docs/work/023-agent-deployments.md), [현장 검수본](docs/work/019-qa-prep.md#검수본과-확인-결과)을 구분한다. |
 | Rust·C#·TypeScript 구현, 리팩터링, 코드 리뷰 | [Link 개발 규약](.agents/skills/link-conventions/SKILL.md)에서 변경할 모듈과 함께 점검할 계약을 찾는다. |
 | 테스트 선택, 버그 재현, 변경 검증 | [검증 가이드](.agents/skills/link-conventions/references/testing.md)에서 변경 범위에 맞는 명령과 확인 항목을 고른다. |
 | 커밋 메시지 작성, 커밋 요청 처리 | [커밋 스킬](.agents/skills/commit-message/SKILL.md)에 따라 변경 범위를 확인하고 Link 커밋의 제목과 본문을 한국어로 작성한다. |

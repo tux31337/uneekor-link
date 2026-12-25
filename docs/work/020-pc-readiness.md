@@ -4,7 +4,7 @@
 
 휴대폰의 **PC 탭**에서 선택한 타석으로 지금 연습을 시작할 수 있는지 확인한다. 시작할 수 없으면 이유와 해결 방법을 보고, 앱을 다시 열어도 마지막 조작의 결과를 확인할 수 있어야 한다. 모바일 담당자는 화면과 명령 복구를, Link 담당자는 서버·Agent·WPF의 판정 근거와 호환성을 확인한다.
 
-**첫 검수** · [소프트웨어 새로고침의 런치모니터 오판](019-launcher-software.md#소프트웨어-새로고침과-런치모니터)을 먼저 해결한다. 같은 시점의 제품별 사유와 PC 직접 시작 조건을 비교한다. 휴대폰의 장비 상태 표시만 보고 제품을 실행 가능으로 바꾸지 않는다.
+**다음 검수** · [12월 21일 검수표](019-qa-prep.md#12월-21일-현장-기록)에서 [장비 판정 수정](019-launcher-software.md#장비-상태-판정-수정)을 PC 새로고침 전후로 대조한다. Pixel의 앱 재시작·Wi-Fi 재연결로 확인한 범위는 **Show** 결과 복구다. 게임 진행 중 복귀와 모바일망 전환은 미검증이다.
 
 ## 앱 재시작 후 명령 복구
 
@@ -79,10 +79,10 @@ PC 탭에 원래 시각과 함께 **Last action · Show** 성공이 표시됐다
 
 **다음 검수** · [장비 판정과 실행 조건 대조](019-launcher-software.md#수정-순서와-통과-기준)를 마치고 [019 R3·R5·R6](019-launcher-software.md#검수와-배포)와 함께 진행 중인 명령의 복구를 실제 창과 대조한다. 모바일망이 연결되는 단말에서 Wi-Fi와 모바일망 사이의 전환을 확인한다. 서울 서비스와 019 전달본은 변경하지 않았다.
 
-모바일 저장소에서 실행한 회귀 검사다.
+**12월 18일 출근 전 준비** · 모바일 작업본에서 장비 설정과 자동 제품 조회를 포함한 아래 회귀 검사 72건과 TypeScript 검사를 통과했다. 휴대폰에 설치하거나 기존 등록을 변경하지 않았다. [12월 21일 검수표](019-qa-prep.md#12월-21일-현장-기록)에서 기존 v7 앱과 수정 앱의 결과를 구분한다.
 
 ```powershell
-node --test tests/link-requests.cjs tests/link-socket.cjs tests/link-updates.cjs tests/pc-manage.cjs tests/pc-view.cjs tests/link-recovery.cjs
+node --test tests/link-requests.cjs tests/link-socket.cjs tests/link-updates.cjs tests/pc-manage.cjs tests/pc-view.cjs tests/link-recovery.cjs tests/pc-software.cjs tests/device-settings-link.cjs
 ```
 
 변경 범위에 따라 [Link 검증 가이드](../../.agents/skills/link-conventions/references/testing.md)와 [공동 검수표](../integration/README.md#공동-검수표)를 적용한다. 다음 인계에서는 위 표에 모의·실기 결과와 빌드 근거를 구분해 기록하고 [인계 현황](../handoff.md)에 다음 행동을 남긴다.

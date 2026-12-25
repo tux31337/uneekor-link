@@ -1,6 +1,6 @@
 # ⑦ 계정별 선택 PC
 
-2026-12-23 · 서버·모바일 클라이언트 · 빌드와 로컬 검증 완료, 미배포
+2026-12-24 · [서울 DEV 배포 완료](command-history.md#서울-dev-배포와-복구) · 모바일 실기 두 대의 동기화 검수 대기
 
 [모바일 연동](../integration/mobile.md#계정별-선택-pc)에서 여러 휴대폰이 같은 계정의 마지막 선택을 공유하도록 한다. ⑥ 명령 이력과 023 업데이트·다운로드는 별도 작업이다. Windows Agent와 명령 대상 결정 방식은 유지한다.
 
@@ -28,4 +28,8 @@ Windows 로컬, `6767b35` 기반 작업본, Node 24.14.1. 아래 검사를 통�
 - `tsc --project packages/mobile-client/tsconfig.json`, `node scripts/smoke.mjs`, `node scripts/smoke-account.mjs --selection`
 - `npm test --prefix scripts/api-docs` 23건
 
-운영·서울 DEV에는 배포하지 않았다. RN 화면 연결과 실기 두 대의 동기화, 실제 프록시 경유 시험은 남아 있다.
+12월 23일 검증 당시에는 서울 DEV 배포와 RN 화면 연결, 실기 두 대의 동기화 및 실제 프록시 경유 시험 전이었다.
+
+## Agent에서 PC 선택
+
+2026-12-24 · [모바일 Agent 작업본](command-history.md#agent-화면-연동)의 홈·대화·PC 상세에서 [공통 선택 처리](../../../uneekor-mobileapp/src/features/agent/chosen-pc-store.ts)를 사용한다. 첫 목록과 구독에 선택 필드가 있으면 서버 값을 적용한다. 명시적인 미선택과 권한 상실 시 PC를 다시 고르게 한다. 필드가 없는 서버에서만 기존 로컬 선택을 쓴다. [회귀 검사](../../../uneekor-mobileapp/tests/link-agent.cjs)에서 다른 단말의 최신 선택, 로그아웃 뒤에 도착한 저장 응답, 이전 서버에서의 동작을 확인했다. 서울 프록시에서 미인증 요청 차단을 확인했고 실기 두 대의 로그인 후 동기화 검수가 남았다.

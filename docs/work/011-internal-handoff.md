@@ -149,7 +149,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 
 ### 런처 빌드와 모바일 연동 전 인계
 
-1. **launcher-web** · 2026-12-16 결정에 따라 같은 시험 PC에서 [개발 서버](../../../uneekor-launcher-web/README.md#commands)를 `pnpm dev`로 실행한다. 3004번 포트가 준비된 뒤 Debug 런처를 열고 [브리지](../../../uneekor-launcher-web/src/queries/settings/native/link-settings.ts)로 설정 QR을 발급한다. 웹 정적 빌드와 WPF 동봉은 생략한다.
+1. **launcher-web** · 2026-12-16 결정에 따라 같은 시험 PC에서 [개발 서버](../../../uneekor-launcher-web/README.md#commands)를 `pnpm dev`로 실행한다. 3004번 포트가 준비된 뒤 Debug 런처를 열고 브리지(런처 웹 `0cdab8cd5`의 `src/queries/settings/native/link-settings.ts`)로 설정 QR을 발급한다. 웹 정적 빌드와 WPF 동봉은 생략한다.
 2. **launcher-native** · [LinkSession.cs](../../../uneekor-launcher/UneekorLauncher/Link/LinkSession.cs)의 `FirstOrigin`과 `RunAsync`에서 로컬 Debug 전용 CA와 외부 시험용 시스템 인증서 검증을 분리한다. 외부 빌드에는 지정한 HTTPS 원점만 허용한다. 임의 주소·인증서 교체나 코드 승인 서버로의 자동 전환을 허용하지 않는다. [LinkClient.cs](../../../uneekor-launcher/UneekorLauncher/Link/LinkClient.cs)의 확장 제어는 로컬 Debug 전용이다. 초기 v1 검증 후 서울 서버에 v4를 적용했다. v2·v3는 로컬 시험에만 사용한다.
 3. **시험 클라이언트** · [로컬 도구](../../scripts/wpf-first-pc/controller.mjs)는 웹 설정 QR과 트레이 등록 창을 지원한다. 서울 시험에는 고정 HTTPS 원점과 별도 시험 자격을 사용한다. 앱 역할의 별도 세션으로 미리보기·명시적 확정·온라인 대기·창 복원·결과 조회를 확인한다.
 

@@ -4,13 +4,13 @@
 
 담당 범위는 Windows 런처·Agent, Link 서버, 회사 인증과 모바일 앱이다.
 
-[제품 기준](../remote-control.md#기기-등록과-제어-권한) · [일반 Debug 실기 이력](012-shared-pc.md#일반-debug와-android-한-대-실기) · [서울 배포 기록](014-shared-trial.md) · [인계 현황](../handoff.md)
+[제품 기준](../remote-control.md#기기-등록과-제어-권한) · [일반 Debug 실기 이력](012-shared-pc.md#일반-debug와-android-한-대-실기) · [서울 배포 기록](012-shared-pc.md#014-서울-외부망-pc-공유-시험) · [인계 현황](../handoff.md)
 
 ## 완료 범위
 
 서울 공개 서버의 회사 계정 인증과 SDK 접속·재구독을 확인했다. 같은 배포 바이너리와 별도 메모리 DB에서 일반 Debug의 Owner 등록, 두 실계정의 Member 승인·거절·회수, 명령 5종과 재접속을 검증했다. 공개 PC는 실제 휴대폰의 첫 등록을 위해 미등록 상태로 보존했다.
 
-개발자용 파일과 문서는 [016 배포 기록](016-developer-release.md)을 따른다. 이 문서에서 기존 Agent 경로와 프로필을 사용하는 실행 방법은 015 검증 이력이다. 신규 PC는 [단일 EXE의 최초 설정](../integration/launcher.md#최초-설정과-실행)을 따른다. 실제 앱의 첫 등록·두 단말·망 전환, 종료 처리 중 재요청과 센서 실기는 아래 검수표에 남겼다.
+개발자용 파일과 문서는 [016 배포 기록](017-developer-tools.md#016-개발자-배포와-문서)을 따른다. 이 문서에서 기존 Agent 경로와 프로필을 사용하는 실행 방법은 015 검증 이력이다. 신규 PC는 [단일 EXE의 최초 설정](../integration/launcher.md#최초-설정과-실행)을 따른다. 실제 앱의 첫 등록·두 단말·망 전환, 종료 처리 중 재요청과 센서 실기는 아래 검수표에 남겼다.
 
 ## 서울 배포 결과
 
@@ -177,7 +177,7 @@ $sdk.Id
 
 1. 회사 API는 로그인 상태와 계정을 확인한다. Link 서버는 응답의 `result`, 요청한 `client_id`와 일치 여부, 비어 있지 않은 `account_uid`를 검사한다. 신청자 표시는 런처와 같은 `login_id`를 마스킹한다. 기존 `email` 응답도 지원하고 이메일 형식이 아니면 축약한 식별값을 쓴다.
 2. 제어 권한은 기존 PC 등록·승인과 제어 단말 자격으로 결정한다. 런처 계정과 앱 계정이 달라도 된다. 앱의 자기 확인 결과나 PC의 로그인만으로 권한을 부여하지 않는다.
-3. 개인 개발 검증은 서울 AWS를 사용한다. 회사 관리 서버를 요구하거나 회사 API와 같은 원점으로 제한하지 않는다. [앱 작업본](../../../uneekor-mobileapp/src/data/uneekor-link.ts)은 회사 API 응답의 계정과 단말을 먼저 대조한다. [SDK 0.2.0](../../packages/mobile-client/src/index.ts)의 `createSharedAccountClient`는 `/shared`에서 HTTPS 요청과 WSS 구독에 현재 앱의 액세스 토큰과 단말 ID를 사용한다. 갱신은 앱이 회사 API에 직접 요청한다.
+3. 개인 개발 검증은 서울 AWS를 사용한다. 회사 관리 서버를 요구하거나 회사 API와 같은 원점으로 제한하지 않는다. 당시 앱 작업본의 `src/data/uneekor-link.ts`는 회사 API 응답의 계정과 단말을 먼저 대조한다. 당시 SDK 0.2.0의 `createSharedAccountClient`는 `/shared`에서 HTTPS 요청과 WSS 구독에 현재 앱의 액세스 토큰과 단말 ID를 사용한다. 갱신은 앱이 회사 API에 직접 요청한다.
 4. 서울 Link는 런처 API 키를 포함해 기존 회사 API에 사용자 확인을 요청한다. HTTPS는 전송 구간을 보호한다. Link 프로세스에서는 사용자 액세스 토큰과 API 키를 읽을 수 있다. 원문을 DB·접속 로그·명령행에 남기지 않는다. [OWASP 로그 제외 항목](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)을 참고한다.
 
 ## 3. 실계정 등록과 완료 기준

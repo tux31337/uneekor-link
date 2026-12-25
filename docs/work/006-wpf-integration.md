@@ -96,7 +96,7 @@
 - [MainWebViewModel.cs](../../../uneekor-launcher/UneekorLauncher/ViewModels/MainWebViewModel.cs)에서 토큰을 갱신하기 전에 계정 전환을 감지한다. 로그인 성공과 `StartInterfaceServer()` 완료 후 [LinkSession.cs](../../../uneekor-launcher/UneekorLauncher/Link/LinkSession.cs)가 백그라운드 작업 하나를 시작한다. [MainViewModel.cs](../../../uneekor-launcher/UneekorLauncher/ViewModels/MainViewModel.cs)의 세션 정리·재시작·종료와 WebView 로그아웃은 첫 비동기 처리 전에 취소한다. 늦게 완료된 로그인은 이전 세션 번호로 다시 연결할 수 없다. 트레이로 숨기는 `Close()`는 연결을 유지한다.
 - [Registration.cs](../../../uneekor-launcher/UneekorLauncher/Link/Registration.cs)가 HTTPS로 무작위 PC 이름과 `launcher` 모드를 보내고 제한 시간 내 승인을 기다린다. 계정 UID는 저장 위치를 구분하는 해시에만 사용한다. 실제 로그인 토큰이나 머신 이름을 Link로 보내지 않는다. 기기 자격은 현재 Windows 사용자 DPAPI로 보호한다. 401이면 해당 자격만 삭제한다.
 - [LinkClient.cs](../../../uneekor-launcher/UneekorLauncher/Link/LinkClient.cs)와 [Journal.cs](../../../uneekor-launcher/UneekorLauncher/Link/Journal.cs)는 [004](004-launcher-direct.md)의 제안·허가, 절대·상대 기한, 하트비트, 재접속, 실행 전 기록과 미확인 결과 재보고를 적용한다. 서버와 앱의 프로토콜은 그대로다.
-- [MainWindow.Link.cs](../../../uneekor-launcher/UneekorLauncher/Views/MainWindow.Link.cs)에서 계정·[Windows 잠금](../../../uneekor-launcher/UneekorLauncher/Link/WindowsSession.cs)을 확인하고 이미 보이면 즉시 관찰한다. 복원이 필요하면 [기존 앱 서버](../../../uneekor-launcher/UneekorLauncher/Interface/AppServer/WebSocket.cs)의 클라이언트 및 리스너 상태를 읽는다. 샷 구독 전에도 보호하도록 **사용 가능한 로컬 앱 연결 전체**와 시뮬레이터 실행 상태를 점유로 간주한다. 확인 불가 시 조작하지 않는다. 새 로컬 소켓 연결이나 구독을 만들지 않는다.
+- [MainWindow.Controls.cs](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Controls.cs)에서 계정·[Windows 잠금](../../../uneekor-launcher/UneekorLauncher/Link/WindowsSession.cs)을 확인하고 이미 보이면 즉시 관찰한다. 복원이 필요하면 [기존 앱 서버](../../../uneekor-launcher/UneekorLauncher/Interface/AppServer/WebSocket.cs)의 클라이언트 및 리스너 상태를 읽는다. 샷 구독 전에도 보호하도록 **사용 가능한 로컬 앱 연결 전체**와 시뮬레이터 실행 상태를 점유로 간주한다. 확인 불가 시 조작하지 않는다. 새 로컬 소켓 연결이나 구독을 만들지 않는다.
 - UI에서 취소와 기한을 재확인한다. 최대화 상태와 `ShowActivated=false`를 동시에 지정하면 WPF에서 예외가 발생해 트레이에서 `Show()`를 호출하기 전에 `WindowState.Normal`을 지정한다. 복원 중 위치 변경에 따른 `Focus()`를 건너뛰고 표시 직후에도 최소화된 창은 `SW_SHOWNOACTIVATE`로 복원한다. WPF와 Win32에서 표시·최소화 해제를 확인하고 창이 실제로 노출됐을 때 PC 관찰 시각을 보낸다.
 - 원복은 시험 프로세스의 `UNEEKOR_LINK_TEST_ORIGIN`을 제거하고 런처를 재시작한다. 등록은 별도로 소유자 API에서 해당 기기 ID만 해제한다. 서버 배포와 DB 변경은 필요 없다.
 
@@ -132,7 +132,7 @@
 
 ### 일반 실행의 트레이 복원
 
-기존 빌드의 트레이 첫 요청에서 창이 최소화 상태로 남았다. [MainWindow.Link.cs](../../../uneekor-launcher/UneekorLauncher/Views/MainWindow.Link.cs)에서 `Show()` 직후에도 최소화 여부를 검사하고 필요하면 `SW_SHOWNOACTIVATE`로 복원했다. 1차 수정 후에는 두 번 모두 WebView가 보였지만 이미 실패로 기록된 뒤였다. 2차 수정은 UI 처리 후 표시·노출 조건이 충족되지 않으면 50ms 간격으로 최대 10회 더 관찰한다. 추가 창 조작 없이 매번 취소·오너·잠금을 확인한다.
+기존 빌드의 트레이 첫 요청에서 창이 최소화 상태로 남았다. [MainWindow.Controls.cs](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Controls.cs)에서 `Show()` 직후에도 최소화 여부를 검사하고 필요하면 `SW_SHOWNOACTIVATE`로 복원했다. 1차 수정 후에는 두 번 모두 WebView가 보였지만 이미 실패로 기록된 뒤였다. 2차 수정은 UI 처리 후 표시·노출 조건이 충족되지 않으면 50ms 간격으로 최대 10회 더 관찰한다. 추가 창 조작 없이 매번 취소·오너·잠금을 확인한다.
 
 두 수정본은 원본 빌드 이벤트를 제외한 복사본에서 `UneekorLauncher.App`으로 빌드했다. .NET 8 Windows x64 Debug 빌드마다 오류 0개, 경고 9,187개였다. 2차 DLL SHA-256은 `d4f29dbed3c26440f991f517168ce6afc059711723c9d8e629b6832cdd80da29`다. 기존 Debug 출력과 배포본은 교체하지 않았다.
 

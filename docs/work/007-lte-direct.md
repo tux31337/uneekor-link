@@ -11,7 +11,7 @@ Android Chrome (LTE/5G) ── HTTPS 443 ──▶ 개인 AWS Link ◀── WSS
 
 ## 다음 확인
 
-1. [최소화 후 가림](#최소화-후-가림)을 수정한 격리 빌드로 [USB 없는 LTE 시험](../legacy.md#usb-없는-lte-시험)을 마쳤다. 이후 [일반 런처 로그인과 Windows 실기](../handoff.md#이후-wpf-실기)에서 같은 흐름을 대조한다.
+1. [최소화 후 가림](#최소화-후-가림)을 수정한 격리 빌드로 [USB 없는 LTE 시험](../legacy.md#usb-없는-lte-시험)을 마쳤다. 이후 [일반 런처 로그인과 Windows 실기](006-wpf-integration.md#새-대화에서-시작할-곳)에서 같은 흐름을 대조한다.
 2. [자동 접속 검사](../../scripts/phone/lte.mjs)는 204·401 직후 예외를 회수한다. 수동 시험은 [별도 도구](../../scripts/phone/wireless.mjs)를 사용한다. 개발 중 상시 허용하거나 이전 주소를 재사용하지 않는다.
 
 ## 최초 계획
@@ -79,7 +79,7 @@ Android Chrome (LTE/5G) ── HTTPS 443 ──▶ 개인 AWS Link ◀── WSS
 
 첫 회차 종료 시 AWS 임시 프로세스와 프록시 경로 제거, 방화벽 원본 일치, 관리망 SSH·204·401, 80번 수신 없음, 시험 경로 404, 런처 종료 후 409와 등록 해제를 확인했다.
 
-[실제 런처 소스](../../../uneekor-launcher/UneekorLauncher/Views/MainWindow.Link.cs)와 격리 빌드에 가림 확인을 추가했다. 일반적인 창 순서 변경만으로는 가림이 남아 임시로 맨 앞으로 옮긴 뒤 즉시 일반 창으로 되돌렸다. 포커스 유지와 25개 지점 노출을 확인했다. 표시 판정은 창 내부 3×3 지점의 최상위 창을 대조한다. 일부만 노출되거나 투명한 창이 겹치면 실제 화면과 차이가 날 수 있다.
+[실제 런처 소스](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Controls.cs)와 격리 빌드에 가림 확인을 추가했다. 일반적인 창 순서 변경만으로는 가림이 남아 임시로 맨 앞으로 옮긴 뒤 즉시 일반 창으로 되돌렸다. 포커스 유지와 25개 지점 노출을 확인했다. 표시 판정은 창 내부 3×3 지점의 최상위 창을 대조한다. 일부만 노출되거나 투명한 창이 겹치면 실제 화면과 차이가 날 수 있다.
 
 수정본 `target/lte007/raise/UneekorLauncher.dll` SHA-256은 `ea7bf8e69cdd151655abff044c0f969dd624102cfe96a20e7a757809a1debdae`이다. 같은 위치의 덮개 창으로 완전히 가린 뒤 복원 1회와 반복 최소화 후 복원 2회에서 모두 전경 창이 유지됐다. 항상 위인 덮개 창을 유지하면 `window_not_visible`을 반환했다. 점유·기한 만료 거절과 트레이 복원도 재확인했다. 일반 런처 실행본과 실제 Live Range는 별도다.
 

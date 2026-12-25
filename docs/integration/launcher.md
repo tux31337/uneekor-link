@@ -9,7 +9,25 @@ Windows x64용 **UneekorLinkAgent.exe 0.19.2**에는 .NET 8 데스크톱 런타�
 | 조회 지원 WPF와 v6 이상 | 제품별 사용권과 실행 조건을 확인한다. |
 | 원격 실행 지원 WPF와 Agent 0.19.2 · v7 | 등록된 Owner 단말에서 [게임 실행 4종](mobile.md#게임-실행-v7-api)을 요청한다. 이전 WPF를 쓰는 PC는 런처도 갱신한다. |
 
+## 025 제품별 다운로드
+
+**서울 DEV · 검수본** · 앱과 Agent가 [새 제품 목록](../api/websocket.md#제품별-다운로드-채널)을 함께 지원하면 기존 네 제품에 AIMY가 추가된다. 최초 설정을 마친 PC에서 제품별 사용권과 승인된 배포를 확인한다. 현재 신규 설치 대상은 GameDay, VIEW, Refine 통합판이고 Refine+는 2.4.2에서 2.4.3으로 업데이트할 수 있다. AIMY는 파일만 받는다.
+
+**한 PC에서 한 번에 한 작업만 처리한다.** 일시정지한 작업도 유지된다. 다른 제품을 시작할 때 `409 update_in_progress`를 받으면 현재 작업을 조회한다. 대기열에 자동으로 들어가지 않으므로 작업이 끝나거나 취소된 뒤 원하는 제품을 다시 선택한다.
+
+`start`는 다운로드와 파일 검증까지 진행한다. 설치 파일이 두 개면 실행 파일을 먼저 받고 이어서 `.nsisbin`을 받는다. `setup`과 `update`는 검증을 마친 파일을 재사용할 수 있고, 설치 직전에 현재 작업의 일회 허가를 확인한다.
+
+## 025 원격 관리 승인
+
+**서울 DEV** · 기존 PC의 QR 등록과 Owner를 유지한다. 새 PC는 등록을 먼저 마친다. [관리 채널](../api/websocket.md#원격-관리-채널)이 연결되고 로그인 계정이 다른 PC는 **Settings → Uneekor Link**에 마스킹된 Owner와 대상 권한을 표시한다. 동일 계정에는 추가 승인이 없다.
+
+1. WPF가 현재 로그인 세대를 설정 파이프에 넣는다. Agent는 PC Bearer로 `GET /v1/pc`에 `Link-Management-Login`을 보낸다. 응답의 `management`가 `required`이면 승인, `approved`이면 회수, `inactive`이면 정책상 비활성인 기존 승인 회수만 표시한다.
+2. 사용자가 선택하면 웹은 같은 `viewId`로 `approveManagement` 또는 `revokeManagement`를 전달한다. 새 QR 처리 중에는 승인하지 않는다. Agent가 직전 화면·PC·로그인을 대조하고 `Link-Management: 1`과 `device_id`, `login`, `approve`를 `POST /v1/pc/management`로 보낸다. 변경 뒤 상태를 다시 읽는다.
+3. 다른 로그인으로 바뀌면 이전 화면의 승인을 거절한다. [관리 정책과 제품 판정](../api/game-download.md#원격-관리-권한)은 별도로 확인한다. 기존 Agent와 WPF는 다른 계정의 다운로드를 허용하지 않는다.
+
 ## 런처 정상 종료
+
+025 검수본은 기본적으로 런처와 함께 동반 Agent가 끝난다. 런처가 완전히 종료돼도 다시 열려면 등록된 사용자의 로그인 세션에서 **상주 Agent**를 사용한다. 이전 Agent와 같은 등록과 실행 잠금을 사용하며 원격 기동을 따로 허용한 경로만 실행한다. 기존 설치용 시작프로그램을 추가로 만들 필요가 없다. 종료 후에는 `online=true`, `launcher.state=stopped`, 실행 허용·설치 여부와 지원 목록의 `launcher.open`을 확인한다. 로그아웃 후에는 PC에서 로그인부터 다시 한다.
 
 [Owner가 종료를 확인](mobile.md#런처-종료와-다시-열기)하면 Agent 0.19.0부터 같은 Windows 세션과 설정 경로의 런처만 대상으로 삼는다. WPF는 게임 준비·실행, Live Range 연결, 설치·업데이트, Windows 잠금이나 점유 확인 실패 시 종료를 거절한다. 트레이 숨김은 실행 중이다. 실제 종료를 확인해도 Agent와 PC 등록은 유지된다.
 

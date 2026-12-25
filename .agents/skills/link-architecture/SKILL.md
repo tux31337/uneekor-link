@@ -14,6 +14,8 @@ description: Uneekor Link의 구조·기술 선택을 설명하거나 팀 공유
 ## 배포 경계를 나눈다
 
 - 서울 개발 서버의 앱·Agent `/shared`와 허용망의 [관리자 웹](../../../docs/work/023-admin-web.md#서울-개발용-로그인-정책-배포) `/admin/`을 별도 화살표로 표시한다. 진단 조회, 관리자 계정 관리와 PC 제어 권한을 구분한다. 이전 SSH 전용 조회자 절차와 [격리 초기화·가상 PC](../../../docs/work/023-link-admin.md#다음-작업-시작점)를 실제 관리 메뉴로 그리지 않는다.
+- 실제 앱 PC 탭은 자체 HTTP·WSS 클라이언트다. SDK는 별도로 표시한다. 사용자별 Agent ↔ WPF는 [Named Pipe](../../../windows/Shared/AgentPipe.cs), WPF ↔ 런처 웹은 [WebView2 브리지](../../../docs/integration/launcher.md#설정-화면과-네이티브-연동)를 사용한다. [현장 검수본](../../../docs/work/019-qa-prep.md)과 작업본의 차이를 확인한다.
+- [Agent 배포·복구](../../../docs/work/023-agent-deployments.md#격리-배포-api)는 Windows 업데이트 도구와 서버 정책을 연결한다. [게임 업데이트](../../../docs/work/025-game-download.md#다음-작업)는 모바일·런처 모의 화면과 시험 서비스, [WPF 설계](../../../docs/work/025-wpf-game-update.md)를 나눈다. [설치 서비스](../../../windows/InstallTrial/Guest.cs)는 별도의 격리 VM 검수가 필요하다. 두 기능을 v7 명령에 포함하지 않는다.
 - 배포, 로컬·격리 검증, 기획 상태를 색과 글자로 함께 표시한다. 실험용 API는 [내부 계약](../../../docs/api/README.md#공개-명세와-내부-경로)을 확인하고, 서울 적용 여부는 배포 기록으로 확인한다.
 
 ## 필요한 그림의 근거를 추적한다

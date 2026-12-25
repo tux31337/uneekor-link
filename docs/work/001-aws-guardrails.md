@@ -8,6 +8,15 @@
 
 개발자가 승인한 환경에서만 모의 PC를 제어하고, 예상 밖의 사용량을 조기에 감지한다. 월 기본료 5 USD인 테스트 서버 한 대를 유지하며 계정 월 비용 10 USD 초과 위험을 낮추는 것이 목표다. [예산 정보 반영 지연](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)과 [중지 중 과금](https://aws.amazon.com/lightsail/faq/) 때문에 절대 상한을 보장할 수 없다. 실제 런처 제어와 RN 화면 연결은 별도 작업이다.
 
+## 2026-12-19 서울 배포용 SSH 주소 추가
+
+- **10022 전환 완료** · [Lightsail 방화벽](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-editing-firewall-rules.html)에 TCP 80·443·10022만 남았다. SSH는 사무실과 현재 배포 PC의 공인 IPv4 두 개만 각각 `/32`로 허용한다. 22는 서버 수신과 외부 규칙을 모두 닫았다. 전환 전 현재 회선에서 발생한 22 연결 시간 초과의 원인은 미확인이다.
+- **전환과 검증** · 22에 `lightsail-connect`를 잠시 허용해 브라우저 SSH에 접속한 뒤 예외를 회수했다. 임시 10022에서 기존 호스트 키·개인키와 접속 원본을 검증했다. 자동 원복을 예약하고 [Ubuntu SSH 설정](https://ubuntu.com/server/docs/how-to/security/openssh-server/)의 `/etc/ssh/sshd_config.d/60-link-port.conf`에 `Port 10022`를 지정했다. 소켓 생성 결과와 설정 문법을 확인하고 임시 서비스를 종료한 뒤 `ssh.socket`과 `ssh.service`를 재시작했다. 새 접속과 22 수신 중단을 확인한 뒤 원복 타이머를 해제했다. 소켓의 자동 시작은 활성화되어 있다. 서버 전체 재부팅은 하지 않았다.
+- **접속** · 배포 PC의 전용 SSH 설정을 백업하고 `link-personal`에 `Port 10022`와 기존 호스트 키의 `HostKeyAlias`를 지정했다. 22 규칙 삭제 전후에 새 접속을 확인했다. 별도 관리 PC도 10022를 사용하고 기존 호스트 키와 대조한다. [Lightsail 브라우저 SSH는 22가 필요하다](https://docs.aws.amazon.com/lightsail/latest/userguide/getstarted-awscli.html). 현재는 콘솔에서 새 SSH 연결을 열 수 없다.
+- **복구** · 10022 세션을 유지한 채 필요 시 서버 설정에 22와 10022를 함께 지정한다. `sshd -t`를 통과하면 자동 원복을 예약하고 `systemctl daemon-reload` 후 소켓과 서비스를 재시작한다. 22는 필요한 관리망에만 허용하고 브라우저 접속 시에만 AWS 콘솔 예외를 잠시 추가한다. 새 세션을 먼저 검증한 뒤 전용 설정과 방화벽을 정리한다. [HTTPS 전환 도구](../../deploy/shared/Access.ps1)는 전용 프로필의 포트와 실제 연결을 대조한다. 단일 포트와 두 포트 병행, 규칙 순서 변경 및 출발지 불일치 등 36개 모의 시험을 통과했다.
+- TCP 80의 HTTP-01 갱신, TCP 443의 [공유 API](012-shared-pc.md#014-서울-외부망-pc-공유-시험)와 기존 경로의 사무실 제한, CloudFront 문서 WAF는 유지한다. IPv6·UDP·별도 관리자 포트는 열지 않는다. [HTTPS 접근 변경 도구](../../deploy/shared/Access.ps1)는 원래 관리망에서 실행한다. 서버의 `SHARED_LEGACY_NET`으로 사무실을 확인하고 HTTPS 전환 시 두 SSH 주소를 보존한다. 기존 한 주소와 두 주소, 순서 변경, 추가 주소에서 실행 거절과 과도한 범위 거절을 모의 검증했다.
+- **추가 주소 회수** · 전용 프로필에서 현재 대상과 두 주소를 확인하고 사무실의 새 SSH 연결을 먼저 검증한다. Lightsail 네트워킹에서 사용 중인 모든 SSH 포트의 추가 주소 한 개만 제거한다. SSH는 원래 사무실 한 곳, 80·443은 변경 전과 같은지 조회하고 사무실의 새 접속과 회수한 망의 차단을 확인한다. 공인 IP가 바뀌면 기존 예외를 재검토한다. SSH 복구를 위해 전체 주소를 허용하지 않는다.
+
 ## 적용 전 기준
 
 - 개인 프로필 `uneekor-link-personal`, 계정 끝자리 `4606`, 서울 `ap-northeast-2`, 인스턴스 `uneekor-link-test`. 기본 프로필은 사용하지 않는다. 작업 때마다 주소와 대상 계정을 재확인한다.

@@ -12,7 +12,7 @@
 
 로컬 Debug 런처에서 `UNEEKOR_LINK_CONTROLS=1`이고 [장비 관찰 모듈](../../../uneekor-launcher/UneekorLauncher/Link/MonitorSource.cs)이 연결되면 `{"type":"hello","version":3,"mode":"launcher"}`로 접속한다. [서버](../../crates/server/src/sockets.rs)는 버전 1의 `launcher.open`과 버전 2의 기존 명령을 계속 받는다. 버전 3은 같은 명령과 장비 상태 프레임을 지원한다. 버전 2·3의 모의 실행기와 미지원 버전은 거절한다. 서버를 먼저 갱신한다. 이전 서버는 버전 3 연결을 종료한다.
 
-| 동작 | [런처 관찰](../../../uneekor-launcher/UneekorLauncher/Views/MainWindow.Link.cs)과 [결과](../../crates/protocol/src/lib.rs) |
+| 동작 | [런처 관찰](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Controls.cs)과 [결과](../../crates/protocol/src/lib.rs) |
 | --- | --- |
 | `launcher.open` | 기존 `window_visible`을 유지한다. |
 | `launcher.minimize`, `launcher.maximize` | WPF와 Windows의 최소화·최대화 상태를 함께 확인한다. `window_minimized`, `window_maximized` 또는 `window_state_unconfirmed`를 반환한다. |
@@ -34,7 +34,7 @@ HTTP 202의 `id`를 [앱 구독](../../packages/mobile-client/src/index.ts)의 `
 
 `devices[].online`은 PC의 Link 연결이고 `devices[].monitor`는 해당 런처에서 선택한 장비 한 대의 최신 관찰이다. [앱 호출 예시와 표시 기준](../legacy.md#앱에서-장비-상태-받기)에 조회·구독·수동 새로고침과 오류 처리를 정리했다.
 
-[런처](../../../uneekor-launcher/UneekorLauncher/Views/MainWindow.Link.cs)는 [장비 선택](../../../uneekor-launcher/UneekorLauncher/ViewModels/MainWebViewModel.cs)에 쓰는 설정에서 모델과 일련번호를 읽는다. 선택이 없으면 `not_configured`, 소유자·잠금·식별자·관찰 근거를 확인할 수 없으면 `unknown`이다. 조회를 위해 센서를 열거나 설정을 변경하지 않는다. [기존 GameDay 실행 전 검사](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Devices.cs)는 유지한다.
+[런처](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Monitor.cs)는 [장비 선택](../../../uneekor-launcher/UneekorLauncher/ViewModels/MainWebViewModel.cs)에 쓰는 설정에서 모델과 일련번호를 읽는다. 선택이 없으면 `not_configured`, 소유자·잠금·식별자·관찰 근거를 확인할 수 없으면 `unknown`이다. 조회를 위해 센서를 열거나 설정을 변경하지 않는다. [기존 GameDay 실행 전 검사](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Devices.cs)는 유지한다.
 
 | 모델 | 연결·해제 판정 | 연결 근거가 없을 때 |
 | --- | --- | --- |

@@ -20,6 +20,7 @@ description: Uneekor Link의 공유 프로토콜, Rust 서버·관리자 웹, C#
 | 모바일과 SDK | 실제 앱 PC 탭은 [자체 클라이언트와 명령 이력](../../../docs/work/020-pc-readiness.md#앱-재시작-후-명령-복구)을 쓴다. SDK의 회사 계정 연결은 `createSharedAccountClient`가 HTTPS 원점에 `/shared`를 붙인다. `createLinkClient`는 초기 개발 경로다. |
 | 관리자 웹 | [기동과 기록](../../../crates/server/src/admin.rs), [조회](../../../crates/server/src/admin/read.rs), [서울 웹](../../../crates/server/src/admin/seoul/web.rs), [프록시](../../../deploy/shared/admin-web.caddy)를 대조한다. 서울 진단·관리자 권한과 시험 초기화·가상 PC를 분리한다. |
 | Agent 업데이트 | [HTTP 타입](../../../crates/protocol/src/updates.rs), [배포 정책](../../../crates/server/src/deployments.rs), [교체 예약](../../../crates/server/src/shared_pc/update_trial.rs), [Windows 도구](../../../windows/Updater/Program.cs)를 함께 본다. [격리 배포](../../../docs/work/023-agent-deployments.md)는 서울 웹과 별도다. |
+| 게임 업데이트 | [브라우저 모의 상태](../../../scripts/game-install/simulation.mjs), [C# 모의 작업](../../../windows/GameUpdateTrial/GameUpdateCoordinator.cs), [시험 서비스](../../../windows/InstallTrial/Engine.cs), [WPF 이관 설계](../../../docs/work/025-wpf-game-update.md)를 구분한다. 025는 019~024 순서와 독립이다. |
 | 초기 Rust 실행기 | [main.rs](../../../crates/windows-agent/src/main.rs), [journal.rs](../../../crates/windows-agent/src/journal.rs), [launcher.rs](../../../crates/windows-agent/src/launcher.rs)와 [installation.rs](../../../crates/windows-agent/src/installation.rs)는 로컬 모의·이전 실행 경로다. |
 
 ## 통신 계약을 변경할 때

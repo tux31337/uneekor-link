@@ -11,7 +11,7 @@
 
 ## 모바일 앱 구독
 
-⑦ 지원 서버는 모든 앱 버전의 첫 스냅샷과 변경 알림에 `selected_device_id`를 보낸다. 동일 계정의 다른 단말에서 선택·교체·초기화하면 해당 계정의 전체 스냅샷이 갱신된다. 오프라인은 선택을 유지한다. 선택한 PC의 등록이나 접근 권한을 잃으면 `null`로 교체한다. 구버전 서버는 이 필드를 생략한다.
+**[계정별 선택 PC](../integration/mobile.md#계정별-선택-pc)** · 서울 DEV는 v4~v7의 첫 스냅샷과 변경 알림에 `selected_device_id`를 보낸다. 다른 단말에서 선택을 바꾸거나 해제하면 같은 계정의 전체 스냅샷이 갱신된다. PC가 오프라인이어도 선택은 유지된다. 등록이나 접근 권한을 잃으면 `null`로 바뀐다. 구버전 서버는 이 필드를 생략한다.
 
 **v7 · 게임 실행**은 첫 PC 목록의 응답에 `Link-Protocol: 7`이 있을 때 사용한다. 목록을 7로 다시 읽고 `/shared/v1/app/events?version=7`로 구독한다. [게임 실행 v7 프레임](#게임-실행-v7-프레임)과 PC별 지원 목록을 확인한다. v7에서도 v5·v6 기능을 사용할 수 있다.
 
@@ -94,6 +94,26 @@ Agent 0.19.0이 종료를 허용한 019 공유 서버에 연결하면 업그레�
 Agent 0.19.1은 매 연결의 업그레이드 요청에 `Link-Protocol: 6`을 보낸다. 지원 서버가 같은 값으로 응답하면 `hello`의 버전은 6이다. 응답이 5이면 v5로, 헤더가 없으면 v4로 연결한다. v6의 창 관찰에는 지원 WPF가 만든 임시 UUID `control.software_revision`을 추가한다. WPF 인스턴스가 없을 때는 생략한다. 계정·장비·점유·설치 조건이 바뀌면 교체한다. 앱에는 런처 식별자 `instance`를 전달하지 않는다.
 
 Agent는 20초마다 `{"type":"heartbeat"}`를 보내고 `{"type":"heartbeat_ack"}`를 받는다. 소켓이 종료되거나 유효한 활동 없이 60초가 지나면 PC가 오프라인이 된다. 상태 관찰만으로는 연결을 유지할 수 없다. Agent는 일반 단절 시 1초부터 최대 20초까지 간격을 늘려 재접속한다.
+
+## 제품별 다운로드 채널
+
+**2026-12-25 · 서울 DEV와 AppTeam PC 검수본** · v6·v7 Agent는 다운로드를 켜면 `Link-Game-Download: 1`과 `Link-Product-Catalog: 1`을 전송한다. [목록 조회·제어](game-download.md#제품별-다운로드) 단말도 새 목록을 지원하면 서버가 `game_download`에 `product_catalog: true`를 추가한다. Agent는 그대로 전달한다. WPF는 이 필드가 없으면 기존 네 제품만 반환한다. 기존 제품별 설치 세션과 최종 1회 허가는 그대로 적용한다.
+
+격리 호스트의 `Link-Product-Trial: 1`은 로컬 Debug 시험 설정과 새 목록 협상이 모두 있을 때만 `trial_session`으로 이어진다. 일반 Agent는 이 헤더를 보내지 않는다. 일반 설치 클라이언트는 시험 세션을 거절한다.
+
+## 원격 관리 채널
+
+**025 서울 DEV** · `shared-pc`의 v6·v7 Agent가 업그레이드 요청에 `Link-Management: 1`을 포함하고 서버가 같은 값으로 응답할 때만 사용한다. 앱은 이 채널에 접근하지 않는다. 관리 이력이 없는 구형 구성에 한해 기존 창 제어와 다운로드의 `requester_tag` 검사를 유지한다. 잘못된 버전, 중복 헤더, v4·v5에서의 관리 협상과 관리 이력이 있는 PC의 구버전 복귀는 창 열기·종료와 다운로드를 차단한다.
+
+| 메시지 | PC 전용 필드와 처리 |
+| --- | --- |
+| Agent → 서버 `management_context` | `context`에 WPF `instance`, 로그인마다 바뀌는 `login`, PC별 `account_tag`를 보낸다. 태그는 소문자 16진수 SHA-256으로 입력은 UTF-8 PC UUID, LF, `account:`와 런처 UID 순이다. 로그인하지 않았으면 태그는 null, 창 연결을 잃으면 context는 null이다. 전송 감시 중에는 `job` UUID도 보낸다. |
+| 서버 → Agent `game_download`, 열기·종료 `offer` | 선택 필드 `management`에 `version=1`, `device_id`, `instance`, `login`, `account_tag`, `delegated`를 담는다. 종료된 런처를 다시 열 때만 마지막 계정으로 검사한 뒤 instance와 login을 null로 보낸다. WPF가 대상과 로그인 세대를 다시 검사한다. |
+| 서버 → Agent `management_renewal` | `instance`, `job`, `approved`, `expires_at_ms`를 보낸다. 회수하면 현재 감시 중인 전송에 즉시 `approved=false`를 보낸다. 통신이 끊겨도 허가는 최대 15초다. 최종 `game_install_check` 승인은 별개이며 한 번만 허용한다. |
+
+연결이 사라져 `context=null`이 되어도 마지막 로그인은 유지한다. 명시적 로그아웃은 `context.account_tag=null`로 보고해 재실행 근거를 지운다. 종료 상태에서 `launcher.open`은 마지막 계정의 현재 권한, `allow_launch`와 `installed`를 확인한다. 새 프로세스는 복원한 계정까지 일치해야 성공을 보고한다.
+
+앱의 등록 Owner에게만 `Device.management`로 `state`와 불투명한 `revision`을 제공한다. 로그인 범위 또는 승인·회수가 바뀌면 `revision`을 갱신한다. [승인과 오류 처리](game-download.md#원격-관리-권한)를 참고한다. PC 전용 필드는 창 상태, 앱 소켓, 명령 결과 및 저널에 복사하지 않는다.
 
 ## 창과 장비 상태 전달
 

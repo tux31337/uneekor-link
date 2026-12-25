@@ -59,7 +59,12 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
         return 'get ' + path.slice(prefix.length);
     });
     assert.equal(sockets.length, 2);
-    assert.equal(requests.length, 22);
+    assert.equal(requests.length, 23);
+    const management = api.paths['/v1/pc/management'].post;
+    assert.deepEqual(management.security, [{ Agent: [] }]);
+    const body = management.requestBody.content['application/json'].schema;
+    assert.equal(body.additionalProperties, false);
+    assert.deepEqual(Object.keys(body.properties).sort(), ['approve', 'device_id', 'login']);
     assert.deepEqual([...requests.map(r => r.method + ' ' + r.path), ...sockets].sort(), routes.sort());
     assert.equal(new Set(requests.map(r => r.op.operationId)).size, requests.length);
     for (const path of ['/v1/commands', '/v1/access/{id}', '/v1/devices/{id}/unlink/preview', '/v1/devices/{id}/unlink']) {

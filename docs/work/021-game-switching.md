@@ -1,8 +1,8 @@
 # 021 게임 정상 종료와 전환
 
-**2026-12-18 · 1단계 실행 상태 관찰 · 실제 게임 검수 전** · [원격 제어 기획](../remote-control.md#게임-정상-종료와-전환) · [019 실기 검수](019-launcher-software.md#검수와-배포) · [020 결과 복구](020-pc-readiness.md#앱-재시작-후-명령-복구) · [인계 현황](../handoff.md)
+**2026-12-18 · 읽기 전용 관찰 도구 완료 · 실제 관찰 대기 · 원격 종료·전환 보류** · [원격 제어 기획](../remote-control.md#게임-정상-종료와-전환) · [019 실기 검수](019-launcher-software.md#검수와-배포) · [020 결과 복구](020-pc-readiness.md#앱-재시작-후-명령-복구) · [인계 현황](../handoff.md)
 
-**선행 작업** · [휴대폰 소프트웨어 새로고침과 PC 직접 시작의 장비 판정](019-launcher-software.md#소프트웨어-새로고침과-런치모니터)을 먼저 맞춘다. 그때까지 GameDay 업데이트와 게임 전환 실기는 보류한다.
+**선행 작업** · [런처와 Link 연동 분리](019-launcher-refactor.md) 후 [휴대폰 소프트웨어 새로고침과 PC 직접 시작의 장비 판정](019-launcher-software.md#소프트웨어-새로고침과-런치모니터)을 실기에서 대조한다. 그때까지 게임 전환 실기는 보류한다. GameDay 업데이트는 별도 승인 후 진행한다.
 
 **원격 종료 보류** · [019 전달본과 일반 Debug의 격리 시험](#종료-응답-대조)에서 WPF가 수락과 거부에 같은 값을 반환했다. [읽기 전용 검수 도구](#읽기-전용-실기-검수)를 추가했다. v7과 PC 탭, 배포본은 그대로다.
 
@@ -64,7 +64,7 @@ PC에서 GSPro 라운드를 저장하고 게임 안에서 종료해 주세요.
 
 2026-12-18에 Link, WPF `f5c35d2` 기반 작업본과 런처 웹 `0cdab8cd5` 기반 작업본을 대조했다. 아래는 코드와 공개 문서에서 확인한 범위다.
 
-- [Link 프로토콜](../../crates/protocol/src/lib.rs)의 제품 조회는 네 항목으로 고정돼 있다. [WPF의 StartSoftware](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Software.cs)는 Link 요청에 동반 제품을 허용하지 않는다. [현재 실행 판정](../../../uneekor-launcher/UneekorLauncher/Software/Availability/LocalChecks.cs)은 VIEW와 SubVIEW를 함께 보며 [단독 VIEW 시작 확인](../../../uneekor-launcher/UneekorLauncher/Software/Availability/LinkGameWindow.cs)은 SubVIEW를 제외한다. 기존 실행 중 표시만으로 조합과 종료 대상을 정할 수 없다.
+- [Link 프로토콜](../../crates/protocol/src/lib.rs)의 제품 조회는 네 항목으로 고정돼 있다. [WPF의 StartSoftware](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Software.cs)는 Link 요청에 동반 제품을 허용하지 않는다. [현재 실행 판정](../../../uneekor-launcher/UneekorLauncher/Software/Availability/LocalChecks.cs)은 VIEW와 SubVIEW를 함께 보며 [단독 VIEW 시작 확인](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/LinkGameWindow.cs)은 SubVIEW를 제외한다. 기존 실행 중 표시만으로 조합과 종료 대상을 정할 수 없다.
 - [런처의 닫기 처리](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Software.cs)의 `CloseSoftwareProcesses`는 `Kill`을 호출한다. [Terminate](../../../uneekor-launcher/UneekorLauncher/Software/Util.cs)는 `app_exit`을 요청하지만 기본값이면 이후 강제 종료한다. [SendRequest](../../../uneekor-launcher/UneekorLauncher/Interface/AppServer/WebSocket.cs)의 요청 객체를 받는 함수는 응답 ID가 맞으면 실패 응답에도 참을 반환한다. 제품별 저장 보장과 거부 응답을 판별하는 별도 경로가 필요하다.
 - [Uneekor의 GSPro 안내](https://uneekor.com/en-us/help-center/software/how-do-i-connect-to-view-with-gspro-or-just-run-gspro-without-view)와 [타사 프로그램 설정](https://uneekor.com/en-us/help-center/compatibility/how-do-i-install-and-play-third-party-golf-software-on-my-simulator)은 VIEW 동반 실행, 자동 실행·종료, GSPro 시작 프로그램을 설명한다. [런처 웹](../../../uneekor-launcher-web/src/features/software/actions/start-software.ts)은 `additionalSoftware`를 전달한다. WPF의 `StartThirdPartySoftwareFlow`는 자동 실행을 꺼도 연결과 VIEW 준비를 진행할 수 있고 이미 열린 VIEW도 감지한다. 요청 성공만으로 GSPro 실행을 확정할 수 없다.
 - [GSPro Open Connect v1](https://gsprogolf.com/GSProConnectV1.html)에서 라운드 저장 완료나 게임 정상 종료를 확인하는 계약을 찾지 못했다. [GSPro 커넥터](../../../uneekor-launcher/UneekorLauncher/Interface/ThirdPartyConnector/AppConnectors/AppConnectorGSPro.cs)의 `SendQuit`은 장비 연결 해제를 알린다. [장비 닫기](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Shot.cs)에서 [DisconnectThirdParty(true)](../../../uneekor-launcher/UneekorLauncher/Interface/ThirdPartyConnector/CreatorThirdPartyConnectorAsync.cs)를 거치면 자동 종료 설정에 따라 외부 게임을 강제 종료할 수 있다. 이 경로는 Link의 정리 작업에도 사용하지 않는다.
@@ -95,11 +95,14 @@ Windows x64에서 런처와 같은 Windows 사용자로 실행한다. [VerifyGam
 
 ```powershell
 dotnet run --project windows/VerifyGames -- --self-test
+dotnet run --project windows/VerifyGames -- --build
 dotnet run --project windows/VerifyGames -- --watch 180
 dotnet run --project windows/VerifyGames -- --logs 20261217
 ```
 
+- **실행본 대조** · [`--build`](../../windows/VerifyGames/LauncherBuild.cs)는 Agent 설정과 같은 세션의 런처 경로 일치 여부, 각 위치의 DLL 해시와 시작 후 변경 여부를 표시한다. 메모리에 올라간 DLL을 읽지는 않는다. [월요일 검수표](019-qa-prep.md#12월-21일-현장-기록)와 함께 사용한다.
 - **시작 전** · 인자 없이 실행하면 한 번 조회한다. `--watch`는 1~3600초 동안 약 1초 간격으로 확인하고 첫 상태·변경·마지막 상태를 출력한다. 검수 시작 전 켜져 있던 프로세스는 `existing=true`다. 같은 관찰 중 Windows 세션·PID·생성 시각이 달라지면 새 `instance`로 구분한다. 다른 세션은 `session=other`로만 표시한다. 새 번호가 생겨도 실행 출처나 소유권은 미확인이다.
+- **019 검수 지원** · AIMY의 일반·개발 창, Refine과 Refine+의 실행 파일·창·소켓을 구분한다. 허용하는 제목·창 클래스가 다르면 `other`로 남긴다. 기존 13건에 경로·해시와 새 제품 구분을 추가한 [모의 검사](../../windows/VerifyGames/Checks.cs) 20건을 통과했다.
 - **실기 대조** · 사용하지 않는 시험 PC에서 [019 실행 검수](019-launcher-software.md#검수와-배포)와 함께 진행한다. 등록된 Owner 휴대폰에서 GameDay를 한 번만 요청한다. 실행 전, 대기, 시험 라운드, 저장 중, PC에서 직접 저장·종료한 시각을 적고 [020 복구](020-pc-readiness.md#검증-기록과-인계) 전후에 같은 실행 건인지 확인한다. 확인할 수 없는 상태는 미확인으로 둔다. 종료 거부 시험은 게임 담당과 해당 버전의 저장 보호 동작을 합의한 뒤에 진행한다.
 - **기록 대조** · `--logs`에는 런처 로그 파일이 **생성된 UTC 날짜**를 넣는다. 예를 들어 12월 18일 08시 KST에 시작한 런처라면 위 날짜를 사용한다. 파일별 `log`와 연결별 `Connection`은 이 출력 안에서만 비교한다. 다른 클라이언트는 `other`로 접속·단절만 표시한다. 창과 연결을 시각만으로 한 실행 건에 귀속하지 않는다. Debug 전용 로그 누락이나 짧은 상태 변화, 대표 창이 아닌 팝업은 놓칠 수 있다.
 
@@ -137,6 +140,8 @@ dotnet target/check-021/bin/VerifyWpf/debug/VerifyWpf.dll --game-replies
 **다음 결정** · GameDay 담당과 대기·라운드·저장 중 상태, 종료 직전 재검사, 거부·PC 확인 필요·수락 응답과 저장 후 정상 종료 완료를 같은 실행 건에서 확인할 방법을 정한다. 검증 전에는 PC 직접 종료 안내를 유지한다.
 
 ## 검수 기록
+
+**최신 검수본** · [12월 21일 Windows ZIP](019-qa-prep.md#검수본과-확인-결과)의 `tools/VerifyGames.exe`는 AIMY·Refine+ 구분을 포함한 모의 검사 20건을 통과했다. `--build`로 실행본을 먼저 확인한다. 아래 13건은 초기 검증 기록이다.
 
 12월 18일 Windows x64에서 두 검수 도구의 빌드와 [관찰 모의 검사](../../windows/VerifyGames/Checks.cs) 13건, 기존 WPF 제품 판정·시작 검사 189건을 통과했다. 실제 게임을 실행하거나 종료하지 않았다. 설치·등록과 서울 서비스 변경은 없다.
 

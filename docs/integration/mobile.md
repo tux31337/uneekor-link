@@ -6,7 +6,7 @@
 
 ## Power-U 리포트 중계
 
-로컬 계정 모드의 [별도 OpenAPI](../api/report-relay.yaml)를 사용한다. 서울에는 미배포다. PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다.
+로컬 계정 모드의 [별도 OpenAPI](../api/report-relay.yaml)를 사용한다. 서울 DEV에서는 중계 기능이 꺼져 있다. PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다.
 
 1. 사용자가 승인한 [샷 데이터](../work/report-mapping.md)를 확정한다. `POST /v1/report-jobs`에 `request_key`(UUID), `name`, 날짜·볼·샷 배열을 포함한 `sessions`를 보낸다. [실행 예시](../../scripts/smoke-report.mjs)를 참조한다. 정상 접수는 HTTP 202와 `{"job_id":"…","state":"queued","phase":"report","sent":0,"total":3}`이다. 같은 요청이 이미 있으면 그 작업의 최신 상태가 온다.
 2. 응답을 잃으면 `GET /v1/report-jobs/by-key/{key}`로 찾는다. 재전송은 같은 키와 내용으로만 한다. 409는 내용 충돌 또는 별도 진행 작업, 413은 본문 초과다. 422의 `field`는 첫 오류 위치다. 예를 들어 `sessions[0].shots[2].clubSpeed`는 첫 세션 세 번째 샷의 클럽 속도다. 404는 비활성 또는 본인 작업 없음이다.
@@ -43,9 +43,19 @@ Link-Protocol: 6
 
 매 요청과 재접속 전에 최신 로그인 값을 읽는다. 401이면 세션을 확인하고 갱신에 실패하면 다시 로그인한다. 계정이 바뀌면 이전 요청의 응답과 화면 선택을 버린다. 갱신 토큰과 PC 설치 자격은 앱의 Link 요청에 넣지 않는다.
 
+## 025 원격 관리 상태
+
+**서울 DEV** · 앱은 별도 정책이나 런처 계정 정보를 보내지 않는다. 등록된 Owner가 수신한 `Device.management.state`가 `approval_required`이면 PC의 **Settings → Uneekor Link → 원격 관리 승인**으로 안내한다. `approved`이면 `game_download`와 제품별 목록을 보고 전송·설치 동작을 표시한다. `account_mismatch`는 로그아웃·계정 복원 중에도 올 수 있다. 명령 처리 중에는 결과를 기다리고 지속되면 PC의 로그인 계정을 확인한다. 필드가 없으면 기존 지원 목록을 따른다.
+
+PC·단말·상태·`management.revision`이 바뀌면 이전 목록과 설치 후 실행 예약, 종료 확인을 버린다. 다른 계정의 실행 조건이나 자동 실행은 요청하지 않는다. 승인·회수는 PC 전용이다. [다운로드 권한과 오류](../api/game-download.md#원격-관리-권한)를 참고한다.
+
+승인된 B에서 미승인 C로 바뀌면 B의 제품별 판정과 제어 버튼을 갱신한다. B로 돌아오면 서버가 유효한 승인을 확인한 뒤 제품 목록을 새로 조회한다. 종료 확인 중 PC에서 승인을 회수하면 확인창을 닫고 `launcher.exit`를 보내지 않는다. 런처가 계속 실행 중이어도 열기·종료와 제품 관리는 차단된다.
+
+창 열기와 종료는 `supported_actions`를 확인한다. `stopped`에서 **Show**는 `launcher.open`, `control.allow_launch`, `control.installed`가 모두 있어야 한다. `409 launcher_unavailable`이면 새로 조회하고 PC에서 시작 설정을 확인한다. `window_visible`을 확인하기 전에 자동 재요청하지 않는다. 종료된 런처나 다른 계정의 관리 화면에 게임 실행 제안을 표시하지 않는다.
+
 ## 계정별 선택 PC
 
-⑦은 로컬 검증 단계다. 서울 배포 전에는 아래 경로를 사용할 수 없다. 로그인과 앱 재실행 시 `GET /shared/v1/devices`에서 목록과 `selected_device_id`를 함께 읽고 이후 구독의 전체 스냅샷으로 교체한다. 로그아웃 시 구독을 해제하고 화면 상태를 지운다. 서버 선택은 유지한다. 필드가 없는 구버전 서버에서는 선택 API를 호출하지 않는다.
+서울 DEV는 2026년 12월 24일부터 계정별 선택 PC를 지원한다. 로그인과 앱 재실행 시 `GET /shared/v1/devices`에서 목록과 `selected_device_id`를 함께 읽고 이후 구독의 전체 스냅샷으로 교체한다. 로그아웃 시 구독을 해제하고 화면 상태를 지운다. 서버 선택은 유지한다. 필드가 없는 구버전 서버에서는 선택 API를 호출하지 않는다.
 
 Owner와 승인된 Member는 목록에 있는 오프라인 PC도 선택할 수 있다. 사용자가 직접 선택할 때만 `selectDevice(deviceId)`를 호출한다. 기존 로컬 값은 서버에 자동으로 쓰지 않는다. `selectedDevice()`는 단건 조회, `clearSelectedDevice()`는 선택 해제다. 세 메서드는 모두 200과 `{"selected_device_id":"00000000-0000-4000-8000-000000000002"}` 또는 `{"selected_device_id":null}`을 반환한다. 명령에는 계속 화면에서 확인한 대상의 `device_id`를 보낸다.
 
@@ -293,7 +303,9 @@ Authorization: Bearer <access_token>
 Client-Id: <client_id>
 ```
 
-**내 명령 이력** · 실시간 구독의 최근 20건보다 오래된 기록은 다음 요청으로 조회한다. 현재 접근 가능한 모든 PC에서 본인이 요청했고 서버가 접수한 명령을 최신순으로 받는다. 같은 명령 ID에 연결된 재시도는 한 번만 표시한다. 앱 버전에서 지원하는 명령만 포함하므로 게임 실행 이력은 `Link-Protocol: 7`로 조회한다.
+### 내 명령 이력
+
+실시간 구독의 최근 20건보다 오래된 기록은 다음 요청으로 조회한다. 현재 접근 가능한 모든 PC에서 본인이 요청했고 서버가 접수한 명령을 최신순으로 받는다. 같은 명령 ID에 연결된 재시도는 한 번만 표시한다. 앱 버전에서 지원하는 명령만 포함하므로 게임 실행 이력은 `Link-Protocol: 7`로 조회한다.
 
 ```http
 GET /shared/v1/commands HTTP/1.1
@@ -318,11 +330,11 @@ Link-Protocol: 6
 
 **019 1차 · v5 이상** · v5 앱은 목록 조회와 명령 제출·단건 조회에 `Link-Protocol: 5`를 추가하고 구독은 `/shared/v1/app/events?version=5`로 연다. [구독 첫 메시지](#실시간-구독)는 유지한다.
 
-1. 온라인인 PC의 `role=owner`, 보관한 제어 단말 자격, `supported_actions`의 `launcher.exit`와 최신 `launcher.control`을 모두 확인한다. 미지원·오프라인·이미 종료 상태에서는 종료 버튼을 숨긴다.
-2. **Turn off Launcher**에서 PC 이름을 보여 주고 확인받는다. `allow_launch=false`면 “종료 후에는 PC에서 직접 런처를 열어야 합니다”를 표시한다. `installed=false`면 설치 경로를 안내한다. 취소하면 요청하지 않는다. 확인 전에 PC나 설정이 바뀌면 다시 확인한다.
+1. 온라인인 PC의 `role=owner`, 보관한 제어 단말 자격, `supported_actions`의 `launcher.exit`와 최신 `launcher.control`을 모두 확인한다. 미지원·오프라인·이미 종료 상태에서는 종료 버튼을 비활성화한다.
+2. **Turn off Launcher**에서 PC 이름을 보여 주고 확인받는다. `allow_launch=false`이거나 `launcher.open`이 없으면 “종료 후에는 PC에서 직접 런처를 열어야 합니다”를 표시한다. `installed=false`면 설치 경로를 안내한다. 취소하면 요청하지 않는다. 확인 전에 PC나 권한이 바뀌면 다시 확인한다.
 3. 위 명령 제출과 같은 인증에 버전 헤더를 추가하고 `{"device_id":"00000000-0000-4000-8000-000000000002","action":"launcher.exit","args":{},"request_key":"00000000-0000-4000-8000-000000000009"}`를 보낸다. 403 `owner_required`면 역할을 확인한다. 409 `unsupported_action`이면 지원 목록을 갱신한다. 진행 중에는 같은 PC의 추가 조작을 막는다.
 4. `launcher_exited`는 프로세스 정상 종료, `launcher_already_stopped`는 요청 시 이미 종료된 경우다. `unknown`이면 같은 ID를 조회한다. 트레이·파이프 단절만으로 성공을 표시하지 않는다. 현재 상태는 새 관찰의 `launcher.state=stopped`와 `monitor=null`로 갱신하고 **PC Online**은 `online`을 따른다.
-5. 사용자가 **Show**를 누를 때만 `launcher.open`을 요청한다. 실행 중에는 기존 창을 복원한다. 종료 상태에서 `allow_launch`와 `installed`가 모두 참이면 실행 직전 안전 검사를 거쳐 시작한다.
+5. 사용자가 **Show**를 누를 때만 지원 목록에 있는 `launcher.open`을 요청한다. 실행 중에는 기존 창을 복원한다. 종료 상태에서 `allow_launch`와 `installed`가 모두 참이면 [현재 관리 권한](#025-원격-관리-상태)과 실행 직전 안전 검사를 거쳐 시작한다.
 
 | 결과 | 사용자 안내 |
 | --- | --- |
@@ -339,7 +351,7 @@ Link-Protocol: 6
 1. 진입·복귀와 대상 선택, 수동 새로고침 때 선택한 PC의 `online`, `supported_actions`의 `software.status`, `launcher.control.software_revision`을 확인한다. 종료 상태라면 사용자가 먼저 런처를 열어야 한다. 여러 PC를 한꺼번에 조회하지 않는다.
 2. [명령 제출](#명령-제출과-결과-확인)처럼 로그인·Client-Id·제어 단말 자격을 사용한다. 본문은 `{"device_id":"<선택한 PC ID>","action":"software.status","args":{},"request_key":"<새 UUID>"}`다. 응답을 잃으면 같은 키로 재전송한다. 409이면 PC 상태와 진행 중인 명령을 확인한다.
 3. 접수 응답과 구독에서 같은 ID의 `succeeded / software_checked`를 확인한다. **조회 완료**를 뜻한다. 제품별 결과는 그 명령의 `GET /shared/v1/commands/{id}`에 **같은 Link-Controller-Token과 버전 헤더**를 보내 확인한다. 일반 명령의 단건 조회에는 제어 단말 헤더가 필요 없다. 403이면 현재 단말 등록을 확인하고 404이면 목록과 권한을 다시 확인한다.
-4. 상세의 `software`가 아래와 같다면 GameDay만 실행 조건을 충족했다. `ready`는 관찰값이다. 실행 버튼은 아직 지원하지 않는다. `observed_at_ms`로 확인 시각을 표시한다.
+4. 상세의 `software`가 아래와 같다면 GameDay만 실행 조건을 충족했다. `ready`는 조회 시점의 상태다. `observed_at_ms`로 확인 시각을 표시한다. v6에서는 실행 버튼을 숨기고 v7에서는 [게임 실행 조건](#게임-실행-v7-api)을 추가로 확인한다.
 
 ```json
 {
@@ -528,6 +540,14 @@ Client-Id: <client_id>
 ### 요청과 접수 예시
 
 사용자가 선택한 온라인 PC의 `supported_actions`와 [제품 조회](#이-pc의-소프트웨어) 결과를 함께 확인한다. 같은 단말·PC에서 만료 전이며 `revision`이 일치하고 선택 제품이 `license=valid` 및 `state=ready`일 때만 명시적으로 시작을 요청한다. 런처가 꺼져 있으면 Show 후 다시 조회한다. 로그인·연결 복구·목록 갱신만으로 실행하지 않는다.
+
+**사내 검수용 앱 작업본** · [제품별 제안](../api/game-download.md#제품별-다운로드)에 따라 파일만 받거나 승인된 설치·업데이트를 요청한다. 제품의 배포 ID와 v7 실행 권한이 일치하면 **설치 후 실행**도 선택할 수 있다. 대상은 GameDay·VIEW·Refine+·AIMY이며 AIMY 자동 적용은 현재 격리 시험에서만 지원한다. Refine 권한만으로 Plus를 시작할 수 없다. 다른 계정의 원격 관리 승인은 실행 권한을 주지 않는다.
+
+확인한 화면에서 새로 접수한 제품·작업 ID·배포 ID를 메모리에 보관한다. 해당 작업의 설치 완료와 목록의 최신 버전이 일치하면 새로 조회한 실행 조건으로 한 번만 요청한다. 화면 이탈, 계정·PC 전환, 연결 유실, 일시정지·중단을 확인하면 자동 실행 의사를 지운다. 복귀 후에는 상태만 조회한다. 설치를 마쳐도 장비·사용권 조건이 맞지 않으면 실행하지 않는다.
+
+이전 화면의 버튼으로 새 작업을 제어하지 않는다. 화면에 보인 작업 ID나 단계가 바뀌었으면 요청을 보내지 않는다. 같은 단계의 일시정지·재개에는 화면에 보인 순번을 유지한다. [서버가 상태 변경을 알리면](../api/game-download.md#전송-제어와-재접속) 현재 상태를 다시 조회한다. 구독 복구 후에는 끊기기 전의 늦은 응답을 무시하고, 설치가 계속 진행 중이면 자동 실행이 취소됐다는 안내만 유지한다.
+
+설치 완료 직후 첫 조회가 중단되거나 제품 결과가 비어 있고 10초 안에 새 `software_revision`이 도착하면 해당 조건으로 한 번 더 조회할 수 있다. 이미 차단 사유를 받았거나 시작을 요청했다면 새 조회로 게임을 자동 실행하지 않는다.
 
 ```http
 POST /shared/v1/commands HTTP/1.1
