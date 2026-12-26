@@ -11,7 +11,9 @@
 
 ## 모바일 앱 구독
 
-**[계정별 선택 PC](../integration/mobile.md#계정별-선택-pc)** · 서울 DEV는 v4~v7의 첫 스냅샷과 변경 알림에 `selected_device_id`를 보낸다. 다른 단말에서 선택을 바꾸거나 해제하면 같은 계정의 전체 스냅샷이 갱신된다. PC가 오프라인이어도 선택은 유지된다. 등록이나 접근 권한을 잃으면 `null`로 바뀐다. 구버전 서버는 이 필드를 생략한다.
+**서울 DEV · v8** · [사용 상태와 게임 종료](../integration/mobile.md#사용-상태와-게임-종료-v8)는 첫 목록에 `Link-Protocol: 6`과 `Link-Game-Stop: 8`을 보내고 응답이 8일 때만 사용한다. 이때 목록을 8로 다시 조회하고 `/shared/v1/app/events?version=8`에 같은 `subscribe`를 보낸다. 권한이 있는 Owner와 승인된 Member가 받는 `supported_actions`와 본인의 명령 이력에 게임 종료가 추가된다. 플레이어 이름과 사용 상태는 구독하지 않는다.
+
+**[계정별 선택 PC](../integration/mobile.md#계정별-선택-pc)** · 서울 DEV는 v4~v8의 첫 스냅샷과 변경 알림에 `selected_device_id`를 보낸다. 다른 단말에서 선택을 바꾸거나 해제하면 같은 계정의 전체 스냅샷이 갱신된다. PC가 오프라인이어도 선택은 유지된다. 등록이나 접근 권한을 잃으면 `null`로 바뀐다. 구버전 서버는 이 필드를 생략한다.
 
 **v7 · 게임 실행**은 첫 PC 목록의 응답에 `Link-Protocol: 7`이 있을 때 사용한다. 목록을 7로 다시 읽고 `/shared/v1/app/events?version=7`로 구독한다. [게임 실행 v7 프레임](#게임-실행-v7-프레임)과 PC별 지원 목록을 확인한다. v7에서도 v5·v6 기능을 사용할 수 있다.
 
@@ -87,7 +89,7 @@ Agent 0.18.0은 연결과 재접속 전에 `GET /shared/v1/pc`를 확인하고 �
 {"type":"hello","version":4,"mode":"launcher"}
 ```
 
-PC당 활성 연결은 한 개다. 위 예시는 기본 v4다. 019 공유 서버는 `mode: launcher`에 v4~v7을 지원한다. 별도 성공 메시지는 없다. 중복 접속, 잘못된 버전·모드·프레임은 거절된다.
+PC당 활성 연결은 한 개다. 위 예시는 기본 v4다. 서울 DEV는 `mode: launcher`에서 v4~v8을 지원한다. 별도 성공 메시지는 없다. 중복 접속, 잘못된 버전·모드·프레임은 거절된다.
 
 Agent 0.19.0이 종료를 허용한 019 공유 서버에 연결하면 업그레이드 **응답**에 `Link-Protocol: 5`가 있다. 이 경우에만 `{"type":"hello","version":5,"mode":"launcher"}`로 시작한다. 해당 헤더가 없으면 v4로 연결하며 기존 Agent도 v4를 유지한다. v5에서는 아래 창 관찰에 `control`을 추가한다. 구버전 WPF는 실행 중에도 `instance`가 없어 종료 명령을 제공하지 않는다.
 
@@ -103,7 +105,7 @@ Agent는 20초마다 `{"type":"heartbeat"}`를 보내고 `{"type":"heartbeat_ack
 
 ## 원격 관리 채널
 
-**025 서울 DEV** · `shared-pc`의 v6·v7 Agent가 업그레이드 요청에 `Link-Management: 1`을 포함하고 서버가 같은 값으로 응답할 때만 사용한다. 앱은 이 채널에 접근하지 않는다. 관리 이력이 없는 구형 구성에 한해 기존 창 제어와 다운로드의 `requester_tag` 검사를 유지한다. 잘못된 버전, 중복 헤더, v4·v5에서의 관리 협상과 관리 이력이 있는 PC의 구버전 복귀는 창 열기·종료와 다운로드를 차단한다.
+**025 서울 DEV** · `shared-pc`의 v6~v8 Agent가 업그레이드 요청에 `Link-Management: 1`을 포함하고 서버가 같은 값으로 응답할 때만 사용한다. 앱은 이 채널에 접근하지 않는다. 관리 이력이 없는 구형 구성에 한해 기존 창 제어와 다운로드의 `requester_tag` 검사를 유지한다. 잘못된 버전, 중복 헤더, v4·v5에서의 관리 협상과 관리 이력이 있는 PC의 구버전 복귀는 창 열기·종료와 다운로드를 차단한다.
 
 | 메시지 | PC 전용 필드와 처리 |
 | --- | --- |
@@ -113,7 +115,7 @@ Agent는 20초마다 `{"type":"heartbeat"}`를 보내고 `{"type":"heartbeat_ack
 
 연결이 사라져 `context=null`이 되어도 마지막 로그인은 유지한다. 명시적 로그아웃은 `context.account_tag=null`로 보고해 재실행 근거를 지운다. 종료 상태에서 `launcher.open`은 마지막 계정의 현재 권한, `allow_launch`와 `installed`를 확인한다. 새 프로세스는 복원한 계정까지 일치해야 성공을 보고한다.
 
-앱의 등록 Owner에게만 `Device.management`로 `state`와 불투명한 `revision`을 제공한다. 로그인 범위 또는 승인·회수가 바뀌면 `revision`을 갱신한다. [승인과 오류 처리](game-download.md#원격-관리-권한)를 참고한다. PC 전용 필드는 창 상태, 앱 소켓, 명령 결과 및 저널에 복사하지 않는다.
+`Device.management`는 등록 Owner에게 `state`와 불투명한 `revision`을 제공한다. v8은 별도 승인된 Member가 관리 기능을 사용할 때도 관리 상태를 제공한다. 로그인 범위 또는 승인·회수가 바뀌면 `revision`을 갱신한다. [승인과 오류 처리](game-download.md#원격-관리-권한)를 참고한다. PC 전용 필드는 창 상태, 앱 소켓, 명령 결과 및 저널에 복사하지 않는다.
 
 ## 창과 장비 상태 전달
 
@@ -158,7 +160,7 @@ v5 관찰 예시는 `{"type":"launcher_status","state":"tray","observed_at_ms":1
 
 허가 전 나가기·회수 후에 다시 승인되더라도 이전 신청 ID의 `offer`에는 `start`를 보내지 않는다. 이미 허가된 명령의 결과는 계속 기록한다.
 
-v5에서 실행 중인 런처를 종료할 때만 `offer`에 `"action":"launcher.exit","exit_instance":"00000000-0000-4000-8000-000000000011"`이 포함된다. 시작 허가 전 Owner와 단말 자격을 다시 검증하고 대상이 바뀌면 허가하지 않는다. 이미 꺼진 PC에 대한 종료 요청은 `exit_instance` 없이 부재만 확인한다. WPF 수락은 성공 결과가 아니다. Agent는 같은 세션·실행 경로의 파이프 상대 프로세스가 정상 종료한 뒤 관찰 시각을 보낸다.
+v5 이상에서 실행 중인 런처를 종료할 때만 `offer`에 `"action":"launcher.exit","exit_instance":"00000000-0000-4000-8000-000000000011"`이 포함된다. 시작 허가 전 PC별 권한과 단말 자격을 다시 검증하고 대상이 바뀌면 허가하지 않는다. 이미 꺼진 PC에 대한 종료 요청은 `exit_instance` 없이 부재만 확인한다. WPF 수락은 성공 결과가 아니다. Agent는 같은 세션·실행 경로의 파이프 상대 프로세스가 정상 종료한 뒤 관찰 시각을 보낸다.
 
 시작 기한은 접수 후 30초다. 허가 전 단절은 `failed / disconnected_before_start`, 기한 경과는 `expired / start_deadline_elapsed`다. 허가 후 단절되거나 90초간 결과가 없으면 `unknown / interrupted`가 된다. 동일 등록으로 재접속하면 `hello` 이후 미확인 결과를 같은 ID로 재전송한다. 실행하지 않았다는 보장이 없으므로 같은 ID를 다시 실행하지 않는다. PC 등록 해제로 끊긴 명령은 새 등록에서 재전송하거나 조회할 수 없다.
 
@@ -166,9 +168,27 @@ v5에서 실행 중인 런처를 종료할 때만 `offer`에 `"action":"launcher
 
 수정 WPF는 제품 조회 유효기간이 끝난 뒤에도 게임 창과 런처 점유 해제를 관찰한다. 변경은 기존 `launcher_status`의 `control.software_revision`을 통해 앱 목록에 전달한다. 값은 여러 조건이 공유하는 임시 식별자다. 앱은 이 값으로 게임 이름이나 종료 여부를 추측하지 않고 [선택 PC를 다시 조회](../integration/mobile.md#이-pc의-소프트웨어)한다. 구독에 별도 종료 프레임이나 제품 상세를 추가하지 않는다.
 
-v6 이상의 `software.status`와 v7의 게임 실행 제안에는 `software` 객체를 넣는다. `revision`은 창 관찰의 `software_revision`이다. `requester_tag`는 명령 UUID의 소문자 표기, 줄바꿈 한 글자(LF), 서버가 인증한 `account:` 접두사와 계정 UID를 순서대로 이어 UTF-8로 인코딩한 SHA-256의 소문자 16진수 값이다. 원본 계정이나 토큰을 앱에서 인자로 받지 않는다. 허가 전에 단말·멤버 권한·판정 조건을 재확인한다. WPF에서도 허가받은 명령과 로컬 런처 오너로 계산한 값이 일치해야 라이선스를 조회한다.
+v6 이상의 `software.status`와 v7 이상의 게임 실행 제안에는 `software` 객체를 넣는다. `revision`은 창 관찰의 `software_revision`이다. `requester_tag`는 명령 UUID의 소문자 표기, 줄바꿈 한 글자(LF), 서버가 인증한 `account:` 접두사와 계정 UID를 순서대로 이어 UTF-8로 인코딩한 SHA-256의 소문자 16진수 값이다. 원본 계정이나 토큰을 앱에서 인자로 받지 않는다. 허가 전에 단말·멤버 권한·판정 조건을 재확인한다. 직접 조회에서는 WPF가 요청자 태그를 로컬 런처 오너와 대조한다. v8 공유 제어에서는 아래 별도 허가를 확인한다.
 
 Agent의 `finished.result`는 `kind: "software_checked"`, `observed_at_ms`와 [제품 4행](../integration/mobile.md#이-pc의-소프트웨어)의 `products`를 보낸다. 제품은 GameDay, VIEW, Refine+, AIMY 순서다. 상세는 현재 연결의 메모리에서 접수 후 최대 30초만 유지한다. 계정·장비 등 조건 변경이나 연결 단절 시 폐기한다. 저널과 서버 DB에는 완료와 시각만 남긴다. 재접속 시 같은 ID로 완료를 복구할 때는 `products`를 보내지 않는다. 앱은 명령 단건 조회에서 상세가 빠지면 이전 결과를 지운다.
+
+### 026 권한 동기화
+
+등록 단말의 v8 전체 스냅샷에 승인된 `access[].permissions`와 온라인 PC의 `permission_revision`, `install_allowed`가 추가된다. 정책 저장 후 모든 구독자에게, 개별 편집 후 해당 Owner·Member에게 새 목록을 보낸다. PC 승인 변경은 해당 PC의 구독자에게 전파한다. 권한 버전이 달라지면 확인 중인 동작을 취소하고 새로 조회한다. 시작 허가 전 무효화된 명령은 `failed / conditions_changed`다. 기존 v4~v7의 상한과 구독 순서는 유지한다. 앱에 PC 계정 태그와 승인 ID를 보내지 않는다.
+
+### 사용 상태와 게임 종료 v8 프레임
+
+v8 Agent는 [v7 협상](#게임-실행-v7-프레임) 헤더에 `Link-Game-Stop: 8`을 추가한다. 응답 버전으로 `hello`를 보낸다. v8에서 WPF가 지원하면 `launcher_status.control`에 `game_stop: true`를 추가한다. `game_start: true`, 유효한 `instance`와 `software_revision`이 필요하다. 내부 지원 플래그와 인스턴스는 앱에 보내지 않는다.
+
+제품 조회의 `finished`에서 `result.kind=software_checked`와 네 제품을 보낼 때만 **result와 같은 깊이**에 선택 필드 `occupancy`를 넣는다. 예를 들어 `{"state":"busy","product":"view","players":["선택한 이름"],"stoppable":true}`다. 계정·이메일·토큰은 보내지 않는다. 선택 이름은 최대 8개, 각 48자다. 이름이 없으면 빈 배열이다. 단독 게임을 확인하지 못하면 제품은 `null`, 종료 가능 여부는 `false`다. 비어 있거나 알 수 없으면 `{"state":"free"}` 또는 `{"state":"unknown"}`만 보낸다. 재연결 시 저널은 제품과 사용 상태를 재전송하지 않는다.
+
+**공유 게임 제어 확장** · v8 Agent와 서버가 각각 `Link-Management: 1`과 `Link-Game-Control: 1`을 협상한다. WPF가 실제 지원할 때만 Agent가 `management_context.context.game_control=true`를 보낸다. 로그인, 현재 WPF 인스턴스와 판정 버전이 유효해야 한다. 미지원 조합에는 새 필드와 계정 간 권한을 주지 않는다.
+
+- PC 설정 조회에서 `Link-Management-Login`으로 현재 로그인 세대를 확인한다. 등록 PC의 `POST /v1/pc/management`는 기존 `Link-Management: 1` 헤더와 `scope`로 승인 근거를 구분한다. 생략은 기존 관리이고 `game_control`은 별도 저장한다. 026에서는 Member 수신·설치·완전 종료를 `member_download`, `member_install`, `member_exit`로 구분한다. 이전 `member_management`로 새 범위를 승인할 수 없다.
+- 공유 조회·실행·종료의 `offer.software.game_control`에는 `version=1`, `device_id`, `instance`, `login`, `account_tag`, `grant_id`, `action`이 들어간다. 이 값은 서버와 해당 PC 사이에서만 사용한다. 기존 창·설치 관리의 `management`를 게임 허가로 사용하지 않는다. `received` 뒤 서버가 등록 단말·구성원·동일 승인을 다시 확인하고 WPF도 현재 로그인과 동작을 대조한다.
+- 공유 단말의 `software_revision`은 PC의 판정 버전과 로그인·인스턴스·승인·구성원 세대를 묶어 만든 불투명 값이다. PC에는 원래 판정 버전을 보낸다. 연결된 각 사용자는 변경된 PC 목록만 받고 단건 조회는 직접 요청한다.
+
+게임 종료의 `offer`는 제품별 `.stop`과 v7 실행과 같은 `software`의 세 필드를 사용한다. 단말이 확인한 판정이 일치할 때만 전송한다. `received → start → started → finished → result_ack` 순서와 중복 방지는 실행과 같다. 종료 성공은 `{"kind":"game_stopped","observed_at_ms":1800000001500}`이다. v7 이하에서는 게임 종료 목록과 결과를 숨기고 Agent의 미확인 종료 결과는 v8 재접속까지 보존한다.
 
 ## 결과 코드
 
@@ -180,9 +200,10 @@ Agent의 `finished.result`는 `kind: "software_checked"`, `observed_at_ms`와 [�
 | `launcher.minimize` | `window_minimized` | `unknown / window_state_unconfirmed` |
 | `launcher.maximize` | `window_maximized` | `unknown / window_state_unconfirmed` |
 | `launcher.status` | `window_normal`, `window_minimized`, `window_maximized`, `window_tray`, v5의 `launcher_stopped` | `unknown / window_state_unconfirmed` |
-| `launcher.exit` · v5 Owner | `launcher_exited`, `launcher_already_stopped` | `failed`와 `session_locked`, `simulator_busy`, `update_in_progress`, `occupancy_unknown` 또는 `unknown / launcher_exit_unconfirmed` |
+| `launcher.exit` · v5 이상 Owner 및 v8에서 허용된 Member | `launcher_exited`, `launcher_already_stopped` | `failed`와 `session_locked`, `simulator_busy`, `update_in_progress`, `occupancy_unknown` 또는 `unknown / launcher_exit_unconfirmed` |
 | `software.status` · v6 | `software_checked` · 본인 단말로 제품별 결과 조회 | 조회 중 조건 변경·단절 시 `unknown / interrupted` 또는 상세 없음 |
-| [게임 실행 4종](../integration/mobile.md#게임-실행-v7-api) · v7 Owner | 제품별 `_running` 또는 `_already_running` | [거절 사유와 미확인 처리](../integration/mobile.md#진행-상태와-결과-복구) |
+| [게임 실행 4종](../integration/mobile.md#게임-실행-v7-api) · v7 Owner 및 v8 공유 | 제품별 `_running` 또는 `_already_running` | [거절 사유와 미확인 처리](../integration/mobile.md#진행-상태와-결과-복구) |
+| [게임 종료 4종](../integration/mobile.md#사용-상태와-게임-종료-v8) · v8 Owner 및 허용된 Member | `game_stopped` | `conditions_changed`, `stop_failed`, `stop_unconfirmed` 또는 공통 차단·단절 사유 |
 | `device.status` | `device_connected`, `device_disconnected`, `device_reachable`, `device_unreachable`, `device_not_configured` | `failed / device_status_unknown` |
 
 장비 미선택이나 무응답을 확인한 경우에도 조회 자체는 성공한다. `device_reachable`만으로 실제 센서 연결을 표시하지 않는다. `session_locked`는 잠금 해제 후, `simulator_busy`는 기존 사용이 끝난 뒤 다시 시도한다. v5의 [종료와 다시 열기](../integration/mobile.md#런처-종료와-다시-열기)는 점유 확인 실패와 원격 실행 설정, 설치 파일 문제를 구별한다.

@@ -1,5 +1,9 @@
 # 정식판 원격 다운로드
 
+[앱 버튼별 사용법](../work/README.md#다운로드와-설치) · [제품별 원격 설치 범위](../remote-control.md#제품별-지원-범위) · [버튼과 요청 대조](../work/025-game-download.md#앱에서-선택한-동작)
+
+**서울 DEV** · 아래 v7·v8은 [통신 규격](../remote-control.md#버전별-원격-명령)이다. 기존 검수 기기에서는 Owner만 파일 전송과 설치를 제어할 수 있다. v8에서는 [권한 정책](../work/026-permissions.md)과 PC Owner의 부여 범위, 기존 관리 조건 및 현재 런처 계정의 기능별 동의가 모두 유효할 때만 승인된 Member의 등록 단말도 이용한다. 협상한 `Link-Protocol: 8`을 GET·POST 모두에 보낸다. `game_download`를 확인한다. 게임 제어 승인만으로는 수신할 수 없다. 수신 갱신과 최종 설치 시 원래 요청자·구성원·동의를 대조한다. `gameday-install` 격리 경로는 그대로 둔다.
+
 **025 · 2026-12-25 · 서울 DEV** · [검수 PC와 최초 설정](../work/025-game-download.md#최초-승인-한-번과-view-무인-설치) · [설치 시험](../work/025-wpf-game-update.md#서명-시험과-최종-허가) · [HTTP 처리](../../crates/server/src/shared_pc/game_download.rs) · [메시지](../../crates/protocol/src/game_download.rs)
 
 [서울 DEV](../work/025-game-download.md#서울-dev와-pixel-실기)는 `/shared/v1/devices/{UUID}/gameday-update`의 GET·POST만 전달한다. `gameday-install`은 404다. 기존 정식판 수신 계약과 서명된 소형 패키지 설치 시험을 구분한다. [모의 API](game-update-trial.md)의 `/dev` 경로는 별도로 유지한다.
@@ -14,9 +18,11 @@
 
 ## 원격 관리 권한
 
-**2026-12-25 · 서울 DEV** · `gameday-update`의 조회·수신·신규 설치·업데이트·일시정지·재개·취소에 동일한 Owner 판정을 적용한다. PC별 런처 열기와 종료도 이 판정을 거친다. 서울 DEV는 `LINK_MANAGEMENT_POLICY=ApprovedOwner`로 계정이 다른 등록 Owner도 [PC에서 명시적으로 승인](../work/025-game-download.md#link-owner와-런처-계정-분리)한 후 사용할 수 있다. 계정 일치가 기본값이다. 기존 격리 전용 `gameday-install`에는 타 계정 권한을 주지 않는다.
+**서울 DEV · 통신 규격 v8** · 회사와 Owner가 허용하고 현재 PC에서 승인된 Member는 파일 수신과 설치를 구분한다. 설치·업데이트는 다운로드 승인도 필요하다. 기기 목록의 `permission_revision`을 `Link-Permission-Revision` 헤더로 보내고 변경 시 확인을 취소한다. 허가 전 회수된 작업은 이후 재승인해도 재개하거나 설치할 수 없다.
 
-- 앱 요청 본문과 제어 단말 헤더는 그대로다. 승인 전 `403 management_approval_required`이면 PC의 설정 화면으로 안내한다. `409 account_mismatch`이면 현재 정책 또는 로그인으로 진행할 수 없다. 다른 계정의 `software.status`와 게임 실행은 승인 후에도 제한한다.
+**관리 정책** · `gameday-update`의 조회·수신·신규 설치·업데이트·일시정지·재개·취소에는 같은 관리 조건이 적용된다. 서울 DEV는 [최초 이관](../work/026-permissions.md#판정과-이관) 당시 `LINK_MANAGEMENT_POLICY=ApprovedOwner`를 적용했다. 이후에는 DB의 정책을 따른다. `ApprovedOwner`에서 로그인 계정이 다른 등록 Owner는 [PC에서 명시적으로 승인](../work/025-game-download.md#link-owner와-런처-계정-분리)한 후 관리할 수 있다. `StrictAccountMatch`에서는 계정이 같아야 한다. 기존 격리 전용 `gameday-install`에는 타 계정 권한을 주지 않는다.
+
+- 앱 요청 본문과 제어 단말 헤더는 그대로다. 승인 전 `403 management_approval_required`이면 PC의 설정 화면으로 안내한다. `409 account_mismatch`이면 현재 정책 또는 로그인으로 진행할 수 없다. 다른 계정에서 `software.status`를 조회하거나 게임을 제어하려면 [v8 게임 공유 동의](websocket.md#사용-상태와-게임-종료-v8-프레임)가 별도로 필요하다.
 - PC의 실제 로그인과 현재 PC에 활성화된 유효한 제품 사용권을 WPF에서 확인한다. 앱은 `catalog.products`로 설치 가능 상태를 표시한다. 다른 사용자의 UID·인증 정보·구매 목록을 받지 않는다.
 - [Agent 관리 채널](websocket.md#원격-관리-채널)에서 작업을 시작한 승인과 등록 단말을 다시 확인한다. 취소·회수·로그인 변경 후 이전 설치 허가를 재발급하지 않는다. 이미 최종 허가가 기록된 설치는 결과를 확인한다.
 - 계정 전환 시 전송과 설치 대기 작업을 중단하고 보관 파일과 이력을 유지한다. 이전 계정으로 돌아와도 자동 재개하지 않는다.
@@ -34,7 +40,7 @@ PC가 최초 설정을 마치고 GameDay 미설치와 사용권을 확인하면 
 ```
 
 - 기존 `start`는 파일 수신으로 끝난다. 새 `setup`은 별도 작업 ID와 최종 Owner 허가를 받는다. 같은 PC에서 현재 배포에 맞는 완료 파일 두 개를 재사용한다. EXE 70,664바이트와 NSISBIN 7,681,818,749바이트를 검증하고 [설치 결과](../work/025-game-download.md#gameday-설치와-실행)가 모두 일치해야 `phase="completed"`, `starts=1`, `version="2026.11.9"`가 된다. 결과가 불명확하면 `repair_required`로 남긴다.
-- 동일 요청을 재전송할 때는 UUID를 유지한다. 응답을 잃으면 먼저 GET으로 복구한다. Member는 403, 지원하지 않는 설치 요청이나 다른 배포 ID는 409, 요청에 추가한 경로·인자는 422다. 이전 클라이언트에 설치 전용 단계를 보내지 않는다. 기존 GameDay 업데이트와 `gameday-install` 시험 경로는 그대로 둔다.
+- 동일 요청을 재전송할 때는 UUID를 유지한다. 응답을 잃으면 먼저 GET으로 복구한다. v7 이하에서 Member는 403, 지원하지 않는 설치 요청이나 다른 배포 ID는 409, 요청에 추가한 경로·인자는 422다. 이전 클라이언트에 설치 전용 단계를 보내지 않는다. 기존 GameDay 업데이트와 `gameday-install` 시험 경로는 그대로 둔다.
 - [상태 조회](../../crates/server/src/shared_pc/game_download.rs) 중 Agent가 작업 없이 `unavailable`을 반환하면 서버가 같은 작업을 한 번 더 조회할 수 있다. GameDay `setup`을 요청한 Owner 단말의 GET이고 같은 Agent 세션과 런처 인스턴스에서 `verifying` 중일 때만 적용한다. 허가·취소·거절 또는 연결 변경 기록이 있으면 재조회하지 않는다. 다른 작업이 돌아오면 409 `state_changed`다. POST를 자동 재전송하지 않는다.
 - **지금 설치**와 **설치 후 실행**은 같은 설치 요청을 보낸다. 후자는 [모바일에서 별도로 확인](../integration/mobile.md#게임-실행-v7-api)한 뒤 해당 화면에서 새로 접수된 작업의 완료와 최신 버전을 확인하고 `software.status`를 새로 요청한다. 유효한 `ready` 결과와 시작 권한이 있을 때만 별도 `gameday.start`를 한 번 요청한다. GET 복구나 재전송으로 자동 실행을 예약하지 않는다.
 - 조회 오류나 구독 단절로 자동 실행이 취소되면 같은 작업이 진행 중일 때 앱에 취소 안내를 표시한다. 다시 연결돼도 실행 의사를 복원하지 않는다. 완료 작업의 버전과 최신 목록의 버전이 일치하면 [GameDay 설치 완료와 실행 조건](../work/025-game-download.md#gameday-자동-설치-실기-결과)을 함께 표시할 수 있다.
@@ -89,7 +95,7 @@ Owner가 `install_supported=true`, `setup_release="view-release-setup-2026.7.30"
 {"action":"update","request_key":"11111111-1111-4111-8111-111111111111","release_id":"refine_plus-release-update-2.4.3"}
 ```
 
-- `start`는 계속 다운로드만 한다. 이전 `downloaded` 결과에서 자동으로 설치를 시작하지 않는다. 새 `update` 요청은 캐시가 있어도 고유 작업 ID와 최종 허가를 받아야 한다. 지원되지 않는 동작·다른 배포는 409, Member는 403, 경로나 인자 등 정의되지 않은 요청 필드는 422다.
+- `start`는 계속 다운로드만 한다. 이전 `downloaded` 결과에서 자동으로 설치를 시작하지 않는다. 새 `update` 요청은 캐시가 있어도 고유 작업 ID와 최종 허가를 받아야 한다. 지원되지 않는 동작·다른 배포는 409, v7 이하에서 Member는 403, 경로나 인자 등 정의되지 않은 요청 필드는 422다.
 - 서버는 협상된 요청의 `game_download`에 `update_session`을 넣는다. WPF는 파일 검증과 사용권 재확인 뒤 `game_install_check`와 `game_install_decision`을 통해 등록 단말·Owner·세션·런처·작업·요청에 묶인 일회 허가를 받는다. 별도 `gameday-install` 시험 경로는 열지 않는다.
 - 허가를 기다릴 때는 `verifying`이다. 실제 실행 응답 이후 `starts=1`과 `installing`, 종료 후 `checking`을 표시한다. 설치 중에는 취소할 수 없다. 정상 종료와 등록 정보·파일·런처 재판정이 모두 맞아야 `completed`, `version="2.4.3"`이다. 허가 후 결과가 불확실하거나 버전이 다르면 `repair_required`로 남긴다. 실행 이력이 있는 응답은 `install_supported=true`여도 새 `update_release`가 없으면 다음 설치를 요청하지 않는다.
 
@@ -116,6 +122,7 @@ Owner가 `install_supported=true`, `setup_release="view-release-setup-2026.7.30"
 
 **2026-12-25 · 서울 DEV와 AppTeam PC 검수본** · `?catalog=true`의 GET·POST와 [Agent 연결](websocket.md#제품별-다운로드-채널) 양쪽에서 `Link-Product-Catalog: 1`을 보내면 새 WPF는 `gameday`, `view`, `refine`, `refine_plus`, `aimy`를 한 번씩 반환한다. 구형 WPF·서버의 네 제품 응답도 허용한다. 이전 단말에는 AIMY와 그 작업을 숨기고 AIMY 제어를 거절한다. 제품 목록 지원과 설치 허가는 별도로 확인한다.
 
+- **버튼 문구와 요청** · 제품 상태가 `update`여도 원격 적용이 허용되지 않으면 앱은 PC 설치 안내를 표시하고 `start`만 보낸다. [서버](../../crates/server/src/shared_pc/game_download.rs)는 수신만 허용되면 목록의 다운로드용 `release_id`와 별개로 원격 적용용 `setup_release`·`gameday_setup_release`·`refine_setup_release`·`update_release`를 응답에서 뺀다. `install_supported`만으로 판단하지 말고 해당 제품·배포 ID와 동작별 필드를 대조한다.
 - **파일만 다운로드**는 설치 제안이 있어도 `start`만 보낸다. 같은 배포 ID의 `downloaded` 작업은 **다운로드 완료 · 설치 안 함**으로 표시한다. 설치 제안이 남아 있으면 파일만 받기 버튼을 숨기고 **지금 설치** 또는 **업데이트**를 유지한다. 보관 파일을 적용할 때는 새 키로 요청하고 사용권과 파일을 다시 확인한다. 다른 제품의 완료 이력으로는 이 표시나 설치 권한을 부여하지 않는다.
 - Refine 단독판에서 2.4 이상 통합판으로 전환하면 `refine`의 표시 상태가 `update`여도 배포 ID는 `*-release-setup-*`이다. 기존 단독판을 남겨 두고 통합판을 새로 설치한다. 서버와 앱 모두 2.4 미만의 설치 파일을 이런 전환으로 제안하면 거절한다. 통합판이 이미 있으면 해당 버전의 업데이트를 선택한다. 두 권한 모두 있고 같은 파일이면 Plus의 ID 하나를 공유한다. Refine 권한만 있으면 `refine` ID를 쓰고 Plus 실행을 예약하지 않는다.
 - [격리 시험](../work/025-game-download.md#제품별-모바일-제어)에서만 `simulated=true`와 `trial_releases` 배열이 함께 온다. 배열에는 해당 목록에서 선택 가능한 시험 배포 ID만 중복 없이 넣는다. 일반 제품 응답은 `simulated=false`이고 이 배열이 없다. 자동 적용은 `setup_release`(VIEW), `gameday_setup_release`(GameDay), `update_release`(Refine+ 업데이트), [`refine_setup_release`(통합판 신규 설치)](#refine-통합판-신규-설치) 중 해당 배포와 일치하는 값이 있어야 허용한다. 별도 `gameday-install` 시험은 이 배열을 사용하지 않는다.
@@ -169,9 +176,9 @@ Owner가 `install_supported=true`, `setup_release="view-release-setup-2026.7.30"
 
 ## 요청
 
-등록된 Owner의 기기 목록에 `game_download: true`가 있으면 앱은 PC 탭에서 **다운로드**를 표시한다. 서버는 다운로드 경로가 활성화되고 Agent가 다운로드를 지원하며 런처 인스턴스가 확인된 경우에만 이 필드를 보낸다. PC 수신 설정과 제품 자격은 WPF 요청 시 별도로 확인한다. 격리 설치 시험의 `game_install`과 동시에 표시하지 않는다. SDK의 `gameDownload(deviceId, controllerToken, control?)`은 control 생략 시 조회한다.
+등록 단말의 기기 목록에 `game_download: true`가 있으면 앱은 PC 화면에서 **다운로드**를 표시한다. 서버는 다운로드 경로가 활성화되고 Agent가 다운로드를 지원하며 런처 인스턴스가 확인된 경우에만 이 필드를 보낸다. PC 수신 설정과 제품 자격은 WPF 요청 시 별도로 확인한다. 격리 설치 시험의 `game_install`과 동시에 표시하지 않는다. SDK의 `gameDownload(deviceId, controllerToken, control?)`은 control 생략 시 조회한다.
 
-등록된 Owner 단말에서 선택한 PC의 `id`를 쓴다. GET과 POST 모두 같은 로그인의 `Authorization: Bearer <access_token>`, `Client-Id: <client_id>`, QR로 받은 `Link-Controller-Token: <controller_token>`이 필요하다. 기본 정책은 PC 로그인과 Owner의 일치를 요구한다. 025 작업본의 `ApprovedOwner`에서는 [PC별 승인](#원격-관리-권한)으로 다른 계정도 관리할 수 있다.
+Owner 또는 [v8에서 허용된 Member](#원격-관리-권한)의 등록 단말에서 선택한 PC의 `id`를 쓴다. GET과 POST 모두 같은 로그인의 `Authorization: Bearer <access_token>`, `Client-Id: <client_id>`, QR로 받은 `Link-Controller-Token: <controller_token>`이 필요하다. v8에서 `permission_revision`을 받으면 `Link-Permission-Revision`에도 같은 값을 보낸다. PC 로그인과 Owner의 일치 여부는 현재 관리 정책으로 판단한다.
 
 | 동작 | 메서드와 경로 | 본문 |
 | --- | --- | --- |
@@ -241,7 +248,7 @@ WPF가 판정을 지원하면 `job`과 같은 수준에 선택 문자열 `instal
 
 ## PC와 서버
 
-창 제어 전용 모드를 끈 shared-pc 서버에서 `LINK_GAME_DOWNLOAD=1`, WPF 프로세스에서 `UNEEKOR_LINK_GAMEDAY_DOWNLOAD=1`로 각각 켠다. 기본값은 꺼짐이다. Windows Agent는 v6 이상 연결에서 `Link-Game-Download: 1`을 알린다. `game_download`와 `game_download_reply`는 4초 유효한 개별 호출이다. 서버는 최대 5초 기다리고 응답 시 Owner·단말·PC 세션·창 인스턴스를 재확인한다. 기존 v7 명령 목록, 앱 소켓, 90초 명령 이력에는 추가하지 않는다. 파일은 WPF가 순차 수신한다.
+창 제어 전용 모드를 끈 shared-pc 서버에서 `LINK_GAME_DOWNLOAD=1`, WPF 프로세스에서 `UNEEKOR_LINK_GAMEDAY_DOWNLOAD=1`로 각각 켠다. 기본값은 꺼짐이다. Windows Agent는 v6 이상 연결에서 `Link-Game-Download: 1`을 알린다. `game_download`와 `game_download_reply`는 4초 유효한 개별 호출이다. 서버는 최대 5초 기다리고 응답 시 요청자의 권한·단말·PC 세션·창 인스턴스를 재확인한다. 기존 v7 명령 목록, 앱 소켓, 90초 명령 이력에는 추가하지 않는다. 파일은 WPF가 순차 수신한다.
 
 기본 [런처 내 처리](../work/025-wpf-game-update.md#런처-내-업데이트-구현)에는 설치 서비스가 필요 없다. WPF에서 `UNEEKOR_LINK_GAMEDAY_REVIEW=1`도 켠 경우에만 [이전 서비스 판정](../work/025-wpf-game-update.md#제품-서비스-판정과-재시작)을 연결한다. 두 경우 모두 서버가 `review_supported=true`를 알린 호출에서 WPF는 첫 접수에만 `new_job=true`를 회신한다. 서버는 최초 요청 키와 작업, 단말·연결·창을 결합해 저장하고 같은 키로 다시 시작할 때 `replay_job_id`를 전달한다. WPF에 해당 기록이 없으면 재실행하지 않는다. 이 세 필드는 서버와 PC 내부 전용이다.
 

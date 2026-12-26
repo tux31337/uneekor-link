@@ -27,6 +27,12 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
     const proxy = await read('deploy/shared/routes.caddy');
     const prefix = proxy.match(/handle_path (\/shared)\/\*/)[1];
     const publicPaths = proxy.match(/@shared path ([^\r\n]+)/)[1].trim().split(/\s+/);
+    const [, assistantMethod, assistantPath] = proxy.match(/@assistant \{\s*method (\w+)\s*path (\S+)\s*\}/);
+    assert.equal(assistantMethod, 'POST');
+    assert.equal(assistantPath, '/v1/assistant');
+    assert.match(proxy, /handle @assistant \{\s*reverse_proxy 127\.0\.0\.1:8789\s*\}/);
+    assert.ok(!publicPaths.includes(assistantPath));
+    assert.doesNotMatch(proxy, /report-jobs/);
     const unlink = new RegExp(proxy.match(/@unlink \{\s*method POST\s*path_regexp (\S+)/)[1]);
     const devicePath = '/v1/devices/00000000-0000-4000-8000-000000000002';
     assert.ok(!publicPaths.some(p => p.startsWith('/v1/devices/')));
@@ -49,6 +55,7 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
         + await read('crates/server/src/controllers.rs');
     const routes = [...rust.matchAll(/\.route\(\s*"([^"]+)",\s*(?:limits.route\(Group::\w+,\s*)?(get|post|put|delete)\(/g)]
         .filter(([, path, method]) => publicPaths.some(p => p.endsWith('*') ? path.startsWith(p.slice(0, -1)) : p === path)
+            || (method === assistantMethod.toLowerCase() && path === assistantPath)
             || (method === 'post' && unlink.test(path.replace('/v1/devices/{id}', devicePath)))
             || exposed(method, path.replace('{id}', uuid)))
         .map(([, path, method]) => method + ' ' + path);
@@ -59,17 +66,20 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
         return 'get ' + path.slice(prefix.length);
     });
     assert.equal(sockets.length, 2);
-    assert.equal(requests.length, 23);
+    assert.equal(requests.length, 25);
     const management = api.paths['/v1/pc/management'].post;
     assert.deepEqual(management.security, [{ Agent: [] }]);
     const body = management.requestBody.content['application/json'].schema;
     assert.equal(body.additionalProperties, false);
-    assert.deepEqual(Object.keys(body.properties).sort(), ['approve', 'device_id', 'login']);
+    assert.deepEqual(Object.keys(body.properties).sort(), ['approve', 'device_id', 'login', 'scope']);
+    assert.deepEqual(body.properties.scope.enum, ['management', 'game_control', 'member_management', 'member_download', 'member_install', 'member_exit']);
+    assert.equal(body.properties.scope.default, 'management');
     assert.deepEqual([...requests.map(r => r.method + ' ' + r.path), ...sockets].sort(), routes.sort());
     assert.equal(new Set(requests.map(r => r.op.operationId)).size, requests.length);
     for (const path of ['/v1/commands', '/v1/access/{id}', '/v1/devices/{id}/unlink/preview', '/v1/devices/{id}/unlink']) {
         assert.deepEqual(api.paths[path].post.security, [{ Login: [], ClientId: [], ControllerToken: [] }]);
     }
+    assert.deepEqual(api.paths['/v1/access/{id}/permissions'].put.security,[{Login:[],ClientId:[],ControllerToken:[]}]);
     assert.deepEqual(api.security, [{ Login: [], ClientId: [] }]);
     assert.ok(!api.paths['/v1/pc/enroll']);
     assert.equal(api.components.securitySchemes.Setup.scheme, 'LinkSetup');
@@ -98,7 +108,7 @@ test('published instructions are independent of the app repository and internal 
     }
 });
 
-test('the v7 API includes all v4-v6 commands and exactly four product starts', async () => {
+test('v8 adds four stops to the four v7 starts without changing earlier actions', async () => {
     const ts = await read('packages/mobile-client/src/index.ts');
     const protocol = await read('crates/protocol/src/lib.rs');
     const supported = version => protocol.split('(' + version + ', AgentMode::Launcher) => Some(&[')[1].split('])')[0];
@@ -108,7 +118,8 @@ test('the v7 API includes all v4-v6 commands and exactly four product starts', a
     assert.equal(v4.length, 5);
     assert.deepEqual(actions('LAUNCHER_EXIT_VERSION'), [...v4, 'launcher.exit']);
     assert.deepEqual(actions('SOFTWARE_VERSION'), [...v4, 'launcher.exit', 'software.status']);
-    assert.deepEqual(api.components.schemas.Action.enum, actions('GAME_START_VERSION'));
+    assert.deepEqual(api.components.schemas.Action.enum, actions('GAME_STOP_VERSION'));
+    assert.deepEqual(actions('GAME_STOP_VERSION'), [...actions('GAME_START_VERSION'), 'gameday.stop', 'view.stop', 'refine_plus.stop', 'aimy.stop']);
     const games = api.paths['/v1/commands'].post['x-game-start'];
     assert.deepEqual(actions('GAME_START_VERSION'), [...actions('SOFTWARE_VERSION'), ...Object.keys(games.actions)]);
     assert.deepEqual(games.submission.properties.action.enum, Object.keys(games.actions));
@@ -116,7 +127,7 @@ test('the v7 API includes all v4-v6 commands and exactly four product starts', a
     check(control, { allow_launch: true, installed: false });
     assert.equal(ajv.validate(control, { allow_launch: true, installed: true, instance: 'private' }), false);
     for (const { op } of requests.filter(({ op }) => op.tags.includes('Control'))) {
-        assert.deepEqual(op.parameters.find(p => p.name === 'Link-Protocol').schema.enum, ['5', '6', '7']);
+        assert.deepEqual(op.parameters.find(p => p.name === 'Link-Protocol').schema.enum, ['5', '6', '7', '8']);
     }
     const products = [...ts.match(/const products = \[([^\]]+)\]/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
     assert.deepEqual(products, api.components.schemas.SoftwareProduct.properties.product.enum);
@@ -128,6 +139,8 @@ test('the v7 API includes all v4-v6 commands and exactly four product starts', a
         if (name === 'Action') {
             assert.ok(type.includes('StartAction') && ts.includes('export type StartAction = `${Product}.start`'));
             values.push(...products.map(product => product + '.start'));
+            assert.ok(type.includes('StopAction') && ts.includes('export type StopAction = `${Product}.stop`'));
+            values.push(...products.map(product => product + '.stop'));
         }
         if (name === 'Outcome') {
             // Expand SDK template literals separately from legacy GameDay-only outcomes.
@@ -197,11 +210,11 @@ test('mobile HTTP examples cover every app route with the right headers, IDs and
     assert.equal(unlink.device_id, snapshot.devices[0].id);
     assert.deepEqual(phones, response('/v1/controllers', 'get', 200).example);
     assert.deepEqual(challenge, response('/v1/controllers/challenges', 'post', 200).example);
-    const ids = { decideAccess: ws.find(m => m.access).access[0].id, command: accepted.id,
+    const ids = { setMemberPermissions: ws.find(m => m.access).access[0].id, decideAccess: ws.find(m => m.access).access[0].id, command: accepted.id,
         previewUnlink: unlink.device_id, unlinkDevice: unlink.device_id,
         confirmControllerChallenge: challenge.challenge_id, controllerChallenge: challenge.challenge_id,
         cancelControllerChallenge: challenge.challenge_id };
-    const expected = requests.filter(({ op }) => op.tags.some(tag => ['Access', 'Control', 'Controllers'].includes(tag)));
+    const expected = requests.filter(({ op }) => op.tags.some(tag => ['Access', 'Control', 'Controllers', 'Assistant'].includes(tag)));
     const bodies = new Map();
     for (const example of blocks(mobile, 'http')) {
         const [head, body] = example.replaceAll('\r\n', '\n').split('\n\n');
@@ -231,12 +244,69 @@ test('mobile HTTP examples cover every app route with the right headers, IDs and
     assert.equal(bodies.get('sendCommand').action, accepted.action);
 });
 
+test('authenticated report interpretation matches the local contract and excludes shot transfer', async () => {
+    const local = await SwaggerParser.validate(join(root, 'docs/api/assistant.yaml'), { resolve: { external: false } });
+    const route = '/v1/assistant';
+    const op = api.paths[route].post;
+    const source = local.paths[route].post;
+    assert.deepEqual(op.security, [{ Login: [], ClientId: [] }]);
+    assert.deepEqual(op.requestBody, source.requestBody);
+    const media = op.responses[200].content['application/json'];
+    const localSchema = source.responses[200].content['application/json'].schema;
+    // The local branch adds variants. Keep every deployed variant byte-for-byte equivalent.
+    assert.deepEqual(localSchema.oneOf.slice(0, media.schema.oneOf.length), media.schema.oneOf);
+    const date = { month: 12, day: 20 };
+    const ready = (intent, args) => ({ status: 'ready', intent, args });
+    for (const response of [
+        { status: 'clarify', missing: ['report_kind'], args: { date } },
+        ready('create_report', { date, club: 'IRON7' }),
+        ready('get_report', { date, aggregation: 'average', club: 'all', metric: 'carry' }),
+        ready('pc_command', { action: 'view.stop' }),
+        ready('get_occupancy', {}),
+    ]) {
+        check(localSchema, response);
+        assert.equal(ajv.validate(media.schema, response), false);
+    }
+    for (const response of [
+        ready('create_report', { date, period_days: 1 }),
+        ready('create_report', { date: { ...date, month: 13 } }),
+        ready('pc_command', { action: 'view.stop', device_id: 'untrusted' }),
+        ready('pc_command', { action: 'software.status' }),
+        ready('get_occupancy', { players: [] }),
+    ]) assert.equal(ajv.validate(localSchema, response), false);
+    const mobile = (await read('docs/integration/mobile.md')).split('## 리포트 문장 해석')[1].split('## 게임 실행')[0];
+    assert.deepEqual(JSON.parse(blocks(mobile, 'json')[0]), media.examples.average.value);
+    assert.match(await file('mobile.html'), /href="http\.html\?op=interpret"/);
+    assert.equal(ajv.validate(op.requestBody.content['application/json'].schema,
+        { message: '평균', time_zone: 'Asia/Seoul', shots: [] }), false);
+    assert.equal(ajv.validate(media.schema, { status: 'ready', intent: 'create_report', args: { period_days: 91 } }), false);
+    assert.equal(ajv.validate(media.schema, { status: 'unsupported', args: {} }), false);
+    assert.doesNotMatch(JSON.stringify(spec), /report-jobs|LINK_REPORT_/);
+});
+
+test('only game actions accept a revision, v8 stops require it and occupancy contains display names only', () => {
+    const { Submission, SoftwareReport } = api.components.schemas;
+    const stop = api.paths['/v1/commands'].post.requestBody.content['application/json'].examples.stopGame.value;
+    check(Submission, stop);
+    check(Submission, { ...stop, action: 'view.start', args: {} });
+    check(Submission, { ...stop, action: 'view.start' });
+    for (const invalid of [{ action: 'launcher.exit' }, { action: 'software.status' }, { args: {} }, { args: { ...stop.args, force: true } }])
+        assert.equal(ajv.validate(Submission, { ...stop, ...invalid }), false);
+    const occupancy = SoftwareReport.properties.occupancy;
+    const busy = { state: 'busy', product: 'view', players: ['Player'], stoppable: true };
+    for (const sample of [{ state: 'free' }, { state: 'unknown' }, busy, { ...busy, product: null, players: [], stoppable: false }])
+        check(occupancy, sample);
+    for (const invalid of [{ state: 'free' }, { email: 'not allowed' }, { players: ['player@example.com'] },
+        { players: ['    '] }, { product: null, players: [] }, { product: null, stoppable: false }])
+        assert.equal(ajv.validate(occupancy, { ...busy, ...invalid }), false);
+});
+
 test('Seoul advertises v7 for Owner starts, exposes valid examples and keeps OTP changes disabled', async () => {
     const post = api.paths['/v1/commands'].post;
     const plan = post['x-game-start'];
     const mobile = (await read('docs/integration/mobile.md')).split('## 게임 실행 v7 API')[1];
     const negotiation = api.paths['/v1/devices'].get.responses[200].headers['Link-Protocol'];
-    assert.deepEqual(negotiation.schema.enum, ['7']);
+    assert.deepEqual(negotiation.schema.enum, ['7', '8']);
     assert.equal(plan['x-seoul-enabled'], true);
     assert.equal(plan.enabledByDefault, false);
     assert.equal(plan.protocol, 7);

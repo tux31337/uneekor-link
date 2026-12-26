@@ -14,7 +14,7 @@ const swagger = join(here, 'node_modules/swagger-ui-dist');
 const read = async file => (await readFile(join(root, file), 'utf8')).replaceAll('\r\n', '\n');
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const groups = { SharedPC: 'PC 설치와 등록', Access: '권한 신청과 관리', Controllers: '휴대폰과 이메일 인증',
-    Control: 'PC와 명령', Health: '서버 상태' };
+    Control: 'PC와 명령', Assistant: '리포트 문장 해석', Health: '서버 상태' };
 const guides = {
     index: '시작하기', flows: '시스템 구조', mobile: '모바일 연동', launcher: 'Windows 연동',
     http: 'Swagger', websocket: 'WebSocket',
@@ -75,6 +75,7 @@ const destinations = {
     'README.md': 'index.html', 'mobile.md': 'mobile.html', 'launcher.md': 'launcher.html',
     '../integration/mobile.md': 'mobile.html', '../api/websocket.md': 'websocket.html',
     'openapi.yaml': 'http.html', '../api/openapi.yaml': 'http.html',
+        '../api/openapi.yaml?op=interpret': 'http.html?op=interpret',
 };
 
 function article(markdown) {

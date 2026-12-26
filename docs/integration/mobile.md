@@ -4,15 +4,6 @@
 
 **서울 지원 범위**는 [시작하기](README.md#개발-환경-준비)에서 확인한다. [신청 취소와 나가기](#본인-신청-취소와-나가기), [PC 등록 해제](#owner의-pc-등록-해제), [휴대폰 목록](#휴대폰-관리와-이메일-otp)은 018부터 지원한다. 종료·제품 조회·[게임 실행](#게임-실행-v7-api)은 버전과 PC별 `supported_actions`를 함께 확인한다.
 
-## Power-U 리포트 중계
-
-로컬 계정 모드의 [별도 OpenAPI](../api/report-relay.yaml)를 사용한다. 서울 DEV에서는 중계 기능이 꺼져 있다. PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다.
-
-1. 사용자가 승인한 [샷 데이터](../work/report-mapping.md)를 확정한다. `POST /v1/report-jobs`에 `request_key`(UUID), `name`, 날짜·볼·샷 배열을 포함한 `sessions`를 보낸다. [실행 예시](../../scripts/smoke-report.mjs)를 참조한다. 정상 접수는 HTTP 202와 `{"job_id":"…","state":"queued","phase":"report","sent":0,"total":3}`이다. 같은 요청이 이미 있으면 그 작업의 최신 상태가 온다.
-2. 응답을 잃으면 `GET /v1/report-jobs/by-key/{key}`로 찾는다. 재전송은 같은 키와 내용으로만 한다. 409는 내용 충돌 또는 별도 진행 작업, 413은 본문 초과다. 422의 `field`는 첫 오류 위치다. 예를 들어 `sessions[0].shots[2].clubSpeed`는 첫 세션 세 번째 샷의 클럽 속도다. 404는 비활성 또는 본인 작업 없음이다.
-3. `queued`, `sending`, `stopping` 동안만 `GET /v1/report-jobs/{id}`로 조회한다. 진행률은 `sent / total`이다. `POST /v1/report-jobs/{id}/stop`은 이미 보낸 요청 결과를 기록한 뒤 멈춘다. `paused`, `auth_required`에서는 유효한 로그인으로 `POST /v1/report-jobs/{id}/resume`을 호출한다. `profile_missing`은 프로필 생성이 필요하다. `failed`와 `unknown`에서는 외부 기록을 확인한다. 재개로 중복 전송하지 않는다.
-4. `done`에서만 result가 열린다. 완료 카드에는 job_id를 남기고 목록과 개수를 갱신한다. 열 때 본인 작업을 다시 읽어 뷰어에 report_id, url_key, name을 전달한다. 공유 창에는 result.url을 그대로 넘긴다. URL과 키를 로그나 채팅에 남기지 않는다.
-
 ## 로그인과 첫 요청
 
 기본 주소는 `https://54.180.163.150/shared`다. [Swagger](../api/openapi.yaml)의 경로 앞에 기본 주소를 붙인다. 아래 HTTP 예제에는 `/shared`가 이미 들어 있다. 꺾쇠 안의 값은 현재 로그인 세션에서 가져온다.
@@ -31,7 +22,7 @@ Link-Protocol: 6
 {"selected_device_id":null,"devices":[],"access":[],"recent_commands":[]}
 ```
 
-첫 목록은 요청한 v6 기준이다. **응답 헤더에 `Link-Protocol: 7`이 있으면** `Link-Protocol: 7`로 목록을 다시 읽고 구독은 `?version=7`로 연다. 헤더가 없으면 v6을 유지한다. 이후 PC 목록·명령 제출·명령 조회는 구독과 같은 버전 헤더를 보낸다. 아래에서 버전 헤더를 생략한 예시는 기본 5종을 사용하는 경우다.
+첫 목록은 요청한 v6 기준이다. [v8](#사용-상태와-게임-종료-v8)을 지원하면 첫 요청에 `Link-Game-Stop: 8`도 보낸다. 응답의 `Link-Protocol`이 7 또는 8이면 그 버전으로 목록을 다시 읽고 구독은 각각 `?version=7`, `?version=8`로 연다. 헤더가 없으면 v6을 유지한다. 이후 PC 목록·명령 제출·명령 조회는 구독과 같은 버전 헤더를 보낸다. 아래에서 버전 헤더를 생략한 예시는 기본 5종을 사용하는 경우다.
 
 | 앱에서 준비할 값 | 사용 방법 |
 | --- | --- |
@@ -47,9 +38,9 @@ Link-Protocol: 6
 
 **서울 DEV** · 앱은 별도 정책이나 런처 계정 정보를 보내지 않는다. 등록된 Owner가 수신한 `Device.management.state`가 `approval_required`이면 PC의 **Settings → Uneekor Link → 원격 관리 승인**으로 안내한다. `approved`이면 `game_download`와 제품별 목록을 보고 전송·설치 동작을 표시한다. `account_mismatch`는 로그아웃·계정 복원 중에도 올 수 있다. 명령 처리 중에는 결과를 기다리고 지속되면 PC의 로그인 계정을 확인한다. 필드가 없으면 기존 지원 목록을 따른다.
 
-PC·단말·상태·`management.revision`이 바뀌면 이전 목록과 설치 후 실행 예약, 종료 확인을 버린다. 다른 계정의 실행 조건이나 자동 실행은 요청하지 않는다. 승인·회수는 PC 전용이다. [다운로드 권한과 오류](../api/game-download.md#원격-관리-권한)를 참고한다.
+PC·단말·상태·`management.revision`이 바뀌면 이전 목록과 설치 후 실행 예약, 종료 확인을 버린다. 관리 승인만으로 다른 계정의 게임을 실행하지 않는다. [v8 게임 공유](#사용-상태와-게임-종료-v8) 권한은 따로 확인한다. 승인·회수는 PC 전용이다. [다운로드 권한과 오류](../api/game-download.md#원격-관리-권한)를 참고한다.
 
-승인된 B에서 미승인 C로 바뀌면 B의 제품별 판정과 제어 버튼을 갱신한다. B로 돌아오면 서버가 유효한 승인을 확인한 뒤 제품 목록을 새로 조회한다. 종료 확인 중 PC에서 승인을 회수하면 확인창을 닫고 `launcher.exit`를 보내지 않는다. 런처가 계속 실행 중이어도 열기·종료와 제품 관리는 차단된다.
+승인된 B에서 미승인 C로 바뀌면 B의 제품별 판정과 제어 버튼을 갱신한다. B로 돌아오면 서버가 유효한 승인을 확인한 뒤 제품 목록을 새로 조회한다. 종료 확인 중 PC에서 승인을 회수하면 확인창을 닫고 `launcher.exit`를 보내지 않는다. 종료와 제품 관리는 차단된다. 게임 공유가 별도로 유효할 수 있으므로 열기는 새 지원 목록을 따른다.
 
 창 열기와 종료는 `supported_actions`를 확인한다. `stopped`에서 **Show**는 `launcher.open`, `control.allow_launch`, `control.installed`가 모두 있어야 한다. `409 launcher_unavailable`이면 새로 조회하고 PC에서 시작 설정을 확인한다. `window_visible`을 확인하기 전에 자동 재요청하지 않는다. 종료된 런처나 다른 계정의 관리 화면에 게임 실행 제안을 표시하지 않는다.
 
@@ -160,6 +151,23 @@ Content-Type: application/json
 
 ## Member 권한 관리
 
+**서울 DEV · v8** · 등록 휴대폰의 목록·구독에서 승인된 행에 `permissions`가 있으면 PC 관리에서 Owner는 편집하고 본인은 조회한다. `allowed`는 부여한 범위이고 `blocked`는 회사가 차단한 범위다. 실제 조작은 PC별 `supported_actions`, `game_download`, `install_allowed`와 최신 제품 판정을 함께 확인한다. 편집 시 `setMemberPermissions(deviceId, id, current, allowed, controllerToken)`에 목록에서 받은 행의 permissions와 허용할 전체 목록을 전달한다.
+
+```http
+PUT /shared/v1/access/00000000-0000-4000-8000-000000000004/permissions HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Link-Controller-Token: <controller_token>
+Content-Type: application/json
+
+{ "device_id": "00000000-0000-4000-8000-000000000002", "policy_version": 2, "revision": "00000000-0000-4000-8000-000000000021", "allowed": ["status", "launcher_open", "window", "game_stop"] }
+```
+
+성공은 204다. 403은 역할·단말·회사 차단을 확인하고 404·409 또는 응답 유실 시 다시 읽는다. 화면에서 확인한 `permission_revision`을 명령·전송의 `Link-Permission-Revision` 헤더에 보낸다. 버전이 바뀌면 기존 확인창, 실행 대기와 설치 후 자동 실행을 취소한다. 이전 버전에서 권한 필드가 없으면 편집을 숨긴다. `status_hidden=true`이면 연결 상태·장비·창 상태를 표시하지 않는다. 이때 `online=false`를 오프라인으로 해석하지 않는다. `permission_revision`이 있고 서버가 명시한 창 명령만 별도로 활성화할 수 있다. 권한 부족으로 거절된 조작의 키는 권한을 얻은 뒤에도 재사용하지 않는다.
+
+### 공유 결정과 탈퇴
+
 Owner와 신청자가 같은 경로를 사용한다. 최신 전체 목록에서 **신청 ID**인 `access[].id`를 고른다. `device_id`는 PC를 찾는 값이다. 아래는 Owner가 승인하는 예시다. 다른 동작은 같은 헤더를 사용하고 표에서 해당하는 본문만 보낸다. 계정과 역할은 서버가 판정한다.
 
 ```http
@@ -258,7 +266,7 @@ Content-Type: application/json
 
 ## 명령 제출과 결과 확인
 
-승인된 PC의 `online`이 `true`이고 `supported_actions`에 원하는 동작이 있는지 확인한다. 아래 요청은 `devices[].id`에 해당하는 런처를 연다. 게임 실행을 포함한 모든 명령은 `args`에 빈 객체를 보낸다.
+승인된 PC의 `online`이 `true`이고 `supported_actions`에 원하는 동작이 있는지 확인한다. 아래 요청은 `devices[].id`에 해당하는 런처를 연다. 게임 종료에만 `args.revision`을 보내고 그 외 명령은 `args`에 빈 객체를 보낸다.
 
 ```http
 POST /shared/v1/commands HTTP/1.1
@@ -305,7 +313,7 @@ Client-Id: <client_id>
 
 ### 내 명령 이력
 
-실시간 구독의 최근 20건보다 오래된 기록은 다음 요청으로 조회한다. 현재 접근 가능한 모든 PC에서 본인이 요청했고 서버가 접수한 명령을 최신순으로 받는다. 같은 명령 ID에 연결된 재시도는 한 번만 표시한다. 앱 버전에서 지원하는 명령만 포함하므로 게임 실행 이력은 `Link-Protocol: 7`로 조회한다.
+실시간 구독의 최근 20건보다 오래된 기록은 다음 요청으로 조회한다. 현재 접근 가능한 모든 PC에서 본인이 요청했고 서버가 접수한 명령을 최신순으로 받는다. 같은 명령 ID에 연결된 재시도는 한 번만 표시한다. 목록과 협상한 버전을 그대로 사용한다. 게임 시작은 v7부터, 게임 종료는 v8에서 조회한다.
 
 ```http
 GET /shared/v1/commands HTTP/1.1
@@ -330,7 +338,7 @@ Link-Protocol: 6
 
 **019 1차 · v5 이상** · v5 앱은 목록 조회와 명령 제출·단건 조회에 `Link-Protocol: 5`를 추가하고 구독은 `/shared/v1/app/events?version=5`로 연다. [구독 첫 메시지](#실시간-구독)는 유지한다.
 
-1. 온라인인 PC의 `role=owner`, 보관한 제어 단말 자격, `supported_actions`의 `launcher.exit`와 최신 `launcher.control`을 모두 확인한다. 미지원·오프라인·이미 종료 상태에서는 종료 버튼을 비활성화한다.
+1. v5~v7은 Owner만, v8은 PC의 완전 종료 동의와 [권한](#member-권한-관리)을 받은 Member도 가능하다. 온라인 PC에서 제어 단말 자격, `supported_actions`의 `launcher.exit`와 최신 `launcher.control`을 모두 확인한다. 미지원·오프라인·이미 종료 상태에서는 종료 버튼을 비활성화한다.
 2. **Turn off Launcher**에서 PC 이름을 보여 주고 확인받는다. `allow_launch=false`이거나 `launcher.open`이 없으면 “종료 후에는 PC에서 직접 런처를 열어야 합니다”를 표시한다. `installed=false`면 설치 경로를 안내한다. 취소하면 요청하지 않는다. 확인 전에 PC나 권한이 바뀌면 다시 확인한다.
 3. 위 명령 제출과 같은 인증에 버전 헤더를 추가하고 `{"device_id":"00000000-0000-4000-8000-000000000002","action":"launcher.exit","args":{},"request_key":"00000000-0000-4000-8000-000000000009"}`를 보낸다. 403 `owner_required`면 역할을 확인한다. 409 `unsupported_action`이면 지원 목록을 갱신한다. 진행 중에는 같은 PC의 추가 조작을 막는다.
 4. `launcher_exited`는 프로세스 정상 종료, `launcher_already_stopped`는 요청 시 이미 종료된 경우다. `unknown`이면 같은 ID를 조회한다. 트레이·파이프 단절만으로 성공을 표시하지 않는다. 현재 상태는 새 관찰의 `launcher.state=stopped`와 `monitor=null`로 갱신하고 **PC Online**은 `online`을 따른다.
@@ -380,7 +388,7 @@ Link-Protocol: 6
 
 **게임 종료 후 자동 갱신** · 수정 WPF는 조회가 만료된 뒤에도 게임 창이 바뀌거나 마지막 창 종료 후 런처가 타석 점유를 해제하면 `launcher.control.software_revision`을 바꾼다. 다른 조건도 이 값을 바꿀 수 있으므로 신호만으로 종료나 실행 가능 여부를 확정하지 않는다.
 
-- 수정 앱은 PC 탭이 보이고 구독 연결과 제어 단말 자격이 유효할 때 선택한 PC만 다시 조회한다. 다른 명령이나 조회 진행 중에 값이 여러 번 바뀌면 끝난 뒤 최신 조건으로 한 번만 조회한다. 같은 값의 반복 수신과 30초 만료만으로는 요청하지 않는다.
+- 앱은 PC 화면이 보이고 구독 연결과 제어 단말 자격이 유효할 때 선택한 PC만 다시 조회한다. 다른 명령이나 조회 진행 중에 값이 여러 번 바뀌면 끝난 뒤 최신 조건으로 한 번만 조회한다. 같은 값의 반복 수신과 30초 만료만으로는 요청하지 않는다.
 - 화면에 복귀하거나 재연결하면 최신 목록에서 다시 시작한다. 이전 실행 성공과 `observed_at_ms`는 이력으로 유지하고, **Running**과 시작 버튼은 새 제품 판정으로만 표시한다. 게임을 자동으로 시작하거나 종료하지 않는다.
 - 기존 앱은 버전 변경 시 이전 판정을 숨긴다. 같은 화면에서 새 판정을 보려면 **Check software**를 누른다. 자동 갱신에는 PC와 앱 양쪽 수정이 필요하며 기존 서울 v7과 Agent 0.19.2를 사용한다.
 
@@ -526,9 +534,43 @@ Client-Id: <client_id>
 | 429 | `otp_resend_wait`는 발송 대기다. `otp_locked`이면 다섯 번째 실패부터 15분간 발급과 검증이 제한된다. `Retry-After` 초만큼 기다린 뒤 새로 발급받는다. |
 | 500 또는 503 | `otp_unavailable`이면 발송이 중단됐다. 확정 결과가 불명확하면 먼저 조회한다. 정상 확인 전까지 기존 자격을 덮어쓰지 않는다. |
 
+## 리포트 문장 해석
+
+**서울 DEV에서 로그인한 앱은 PC를 등록하지 않고도 한국어 문장을 해석할 수 있다.** [해석 API](../api/openapi.yaml?op=interpret)는 요청 조건만 반환한다. 제어 토큰과 PC 버전 협상은 필요 없다. 본문은 최대 4 KiB로, 사용자가 입력한 문장과 시간대만 보낸다. 샷, 계정 ID, PC 명령을 넣지 않는다.
+
+```http
+POST /shared/v1/assistant HTTP/1.1
+Host: 54.180.163.150
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+
+{"message":"최근 일주일 드라이버 평균 캐리 알려줘","time_zone":"Asia/Seoul"}
+```
+
+```json
+{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"carry"}}
+```
+
+| 문장 | 응답과 앱 처리 |
+| --- | --- |
+| 최근 일주일 드라이버 평균 캐리 알려줘 | `get_report`이면 현재 계정의 휴대폰 기록에서 오늘을 포함한 7일간 드라이버 캐리를 계산한다. |
+| 리포트 만들어줘 | `clarify`와 `missing: ["report_kind"]`가 오면 평균과 Power-U 중 종류를 묻는다. |
+| 드라이버 평균 캐리 알려줘 | `missing: ["period_days"]`면 기간을 선택받고 응답의 클럽과 지표를 유지한다. |
+| 드라이버 말고 7번 아이언으로 30일 평균 알려줘 | `reason: "confirm_change"`이면 `candidate`를 표시하고 확인 뒤 조회한다. |
+| 파워유리포트 생성해줘 | `create_report`와 빈 `args`가 온다. 선택한 세션은 없다. |
+| 최근 30일 7번 아이언 Power-U 만들어줘 | `create_report`와 `{"period_days":30,"club":"IRON7"}`이 온다. 서울 DEV에서는 세션 선택 안내까지만 제공하고 생성 버튼을 비활성화한다. |
+| 30일 리포트 만들지 마 | `unsupported`이면 조회·전송·PC 동작을 시작하지 않는다. |
+
+**평균**은 최근 1~90일, 풀스윙 클럽 한 종류 또는 전체(`all`)를 지원한다. `carry`는 캐리, `total`은 총거리, `summary`는 두 지표다. 앱은 이 휴대폰에 보관한 최대 100개 세션의 샷 시각으로 날짜를 구분한다. 클럽별로 유효한 캐리·총거리가 각각 1개 이상이면 해당 지표의 산술평균과 개수를 표시한다. 누락값은 제외한다.
+
+**Power-U**는 생성 요청의 조건만 해석한다. 서울 DEV에서 새 리포트 접수·중지·재개·결과 열기·공유는 지원하지 않는다. 기존에 만들어진 리포트를 앱에서 보는 기능은 별도다. 해석 응답은 PC 명령이나 샷 전송 권한을 부여하지 않는다.
+
+문장이 256자를 넘거나 취소·복합 요청이면 전체를 거절한다. 알 수 없는 응답, 계정 변경 뒤 도착한 결과는 버린다. 400은 본문과 시간대를 확인하고 401은 세션 갱신 후 한 번만 재시도한다. 429는 `Retry-After`초 동안 기다린다. 해석은 IP당 10초에 40회로 제한한다. 구버전의 404, 503, 연결 실패 시 직접 선택을 제공한다.
+
 ## 게임 실행 v7 API
 
-**서울 019 v7 · 등록된 Owner 단말 전용** · [첫 목록의 응답](#로그인과-첫-요청)으로 v7 지원을 확인한다. Agent 0.19.2와 실행 지원 WPF가 연결돼야 한다. v4~v6 앱과 Member에게는 실행 버튼을 표시하지 않는다. 승인된 Member는 런처와 같은 계정으로 제품을 조회할 수 있다.
+**v7 · 등록된 Owner 단말 전용** · [첫 목록의 응답](#로그인과-첫-요청)으로 v7 지원을 확인한다. Agent 0.19.2와 실행 지원 WPF가 연결돼야 한다. v4~v6 앱과 Member에게는 실행 버튼을 표시하지 않는다. 승인된 Member는 런처와 같은 계정으로 제품을 조회할 수 있다.
 
 | 선택한 제품 | `action` | 새 실행 확인 | 이미 실행 중 확인 |
 | --- | --- | --- | --- |
@@ -596,3 +638,29 @@ Content-Type: application/json
 | `unknown / interrupted` 또는 `start_unconfirmed` | 허가 후 단절 또는 90초 관찰 기한 내 준비 미확인이다. 기존 명령을 조회하고 새 프로세스를 띄우지 않는다. |
 
 접수 응답 유실 시 원래 계정·단말·PC·동작·키를 그대로 재전송한다. ID를 받았다면 [재구독](../api/websocket.md#게임-실행-v7-프레임) 후 전체 목록과 같은 ID의 단건 결과만 확인한다. 최신 `updated_at_ms`를 적용하고 `unknown` 뒤에 도착한 같은 ID의 관찰 결과를 반영한다. 권한 상실 시 화면과 재시도 정보를 지운다. 실패 원인을 해소한 다음 새 조회와 사용자의 명시적 선택이 있어야 새 키를 만든다.
+
+## 사용 상태와 게임 종료 v8
+
+**서울 DEV · v8** · 게임 종료에는 v8을 지원하는 Agent와 WPF·런처 웹이 필요하다. 앱이 v8로 협상한 뒤에도 각 PC의 지원 목록을 확인한다. [제품 조회](#이-pc의-소프트웨어)를 보낸 등록 단말만 단건 응답의 `software.occupancy`를 읽는다. 유효 시간은 접수부터 최대 30초다.
+
+**공유 게임 제어** · 같은 계정의 Owner는 기존 경로를 유지한다. 다른 런처 계정이나 승인된 Member의 실행·종료에는 PC 설정의 별도 동의가 필요하다. `device.game_control.state=approval_required` 또는 403 `game_control_required`이면 해당 PC의 **게임 제어 공유**로 안내한다. `approved`여도 실제 버튼은 `supported_actions`로 결정한다. `management`와 `game_download`는 설치 관리 및 런처 자체 종료에 쓰며 게임 실행 동의를 대신하지 않는다.
+
+- 공유 실행에는 `args.revision`으로 바로 확인한 `software.revision`을 넣는다. v7 및 기존 동일 계정 Owner 실행은 빈 `args`를 지원한다.
+- 각 휴대폰은 본인이 받은 제품 조회를 사용한다. 다른 휴대폰이 실행한 제품도 새로 조회하고 종료할 수 있다. 구독에서 PC·구성원·승인·로그인이나 `launcher.control.software_revision`이 달라지면 기존 표시와 확인창을 버린다. 사용 가능한 상태에서 다시 조회한다. 다른 단말과 겹친 조회에 한해 제한적으로 재시도한다.
+- 목록, 구독, 기록에는 개인별 조회 결과를 남기지 않는다. 계정 UID·이메일·인증 정보·사용권 원문을 앱에 전달하지 않는다. 025 확장 기능은 협상한 버전을 `gameday-update`에도 보낸다.
+
+| 상태 | 표시 |
+| --- | --- |
+| `free` | 시뮬레이터가 비어 있음 |
+| `busy` | 사용 중. `product`는 단독 실행을 식별하지 못하면 `null`이다. `players`는 런처에서 선택한 표시 이름 목록이다. 비어 있으면 이름을 생략한다. 실제 타격자나 PC 소유자를 추정하지 않는다. |
+| `unknown` 또는 필드 없음 | 확인 불가. 오프라인이면 연결 상태를 표시한다. |
+
+실행과 종료가 허용된 Owner 또는 승인된 Member가 단독 실행 중인 제품의 **Stop**을 누르면 PC·제품 이름과 저장되지 않은 진행 상황 유실 가능성을 확인한다. `gameday.stop`, `view.stop`, `refine_plus.stop`, `aimy.stop` 중 해당 명령이 허용되고, `occupancy.stoppable=true`, 제품 일치, `license=valid`, `state=running`인 경우만 요청한다. 조회가 만료되거나 판정이 바뀌면 확인창을 닫는다.
+
+`POST /shared/v1/commands`에 Bearer, `Client-Id`, `Link-Controller-Token`, `Link-Protocol: 8`과 아래 본문을 보낸다. 확인한 `software.revision`을 고정한다.
+
+```json
+{"device_id":"00000000-0000-4000-8000-000000000002","action":"view.stop","args":{"revision":"00000000-0000-4000-8000-000000000015"},"request_key":"00000000-0000-4000-8000-000000000016"}
+```
+
+202 접수 후 같은 ID를 구독하거나 단말 자격을 포함해 단건 조회한다. 응답만 유실되면 같은 키와 같은 판정으로 재전송한다. 403은 권한을, 409 `conditions_changed`는 최신 제품 상태를 확인한다. 422는 누락된 판정이나 허용되지 않은 인자다. 게임 창·프로세스 종료와 런처 웹의 홈 복귀가 확인되면 `succeeded / game_stopped`, 닫기 요청 실패는 `failed / stop_failed`, 결과 미확인은 `unknown / stop_unconfirmed` 또는 `interrupted`다. 미확인 시 자동 종료를 재시도하지 않는다. PC에서 확인창을 처리하거나 게임을 직접 닫은 경우에도 판정이 바뀌면 제품을 다시 조회한다.

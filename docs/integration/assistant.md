@@ -1,0 +1,87 @@
+# 연습 리포트와 PC 문장 해석, Power-U 로컬 중계
+
+서울 DEV의 [일반 앱 경로](mobile.md#리포트-문장-해석)는 리포트 문장을 해석한다. [027 검수 앱](../work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 전용 경로에서 대화와 휴대폰 요청을 동기화한다. 지정 계정에서 회사 Power-U 1건을 만들었고 두 기기에서 같은 결과를 열 수 있다.
+
+## 자연어로 평균 조회
+
+로컬 `shared-pc`의 [해석 계약](../api/assistant.yaml)과 [서울 DEV](../api/openapi.yaml)는 요청 형식과 기존 리포트 응답을 공유한다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 027 전용 앱의 `POST /shared/027/v1/assistant`는 [날짜](#날짜와-pc-문장)를 추가 지원한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
+
+~~~http
+POST /v1/assistant HTTP/1.1
+Host: 127.0.0.1:8787
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+
+{"message":"최근 일주일 드라이버 평균 캐리 알려줘","time_zone":"Asia/Seoul"}
+~~~
+
+~~~json
+{"status":"ready","intent":"get_report","args":{"period_days":7,"aggregation":"average","club":"DRIVER","metric":"carry"}}
+~~~
+
+서버는 문장만 해석한다. 휴대폰이 [조회 조건과 재질문](../work/024-assistant.md#해석-요청과-응답-제안)을 검증하고 계정별 SQLite에서 샷 시각으로 계산한다. 기간 누락이나 정정은 사용자가 기간을 고르거나 변경을 확인한 뒤에 조회한다. 지표별로 유효한 샷 1개부터 평균과 개수를 표시한다. 30일 미만의 기간 조회에서 기록이 없거나 표시할 지표에 유효한 값이 없으면 **최근 30일로 보기**를 제공한다. 누르면 현재 클럽과 지표로 날짜를 다시 계산해 기기에서 한 번 조회한다. 해석 API는 다시 부르지 않는다.
+
+## Agent에서 리포트 종류 선택
+
+직접 입력한 리포트 문장 한 건을 같은 `POST /v1/assistant`로 보낸다. 본문에는 `message`와 `time_zone`만 들어간다. 샷·측정값·PC 동작은 보내지 않는다. 이미 고른 세션, 날짜나 추천 조건은 그대로 확인 카드에 전달한다.
+
+| 입력 | 해석 응답 | 앱에서 이어지는 동작 |
+| --- | --- | --- |
+| 파워유리포트 생성해줘 | `{"status":"ready","intent":"create_report","args":{}}` | 세션을 직접 고르게 한다. 미리 선택한 세션은 없다. |
+| 최근 30일 7번 아이언 Power-U 만들어줘 | `{"status":"ready","intent":"create_report","args":{"period_days":30,"club":"IRON7"}}` | 본인 기기에서 최근 30일의 세션과 7번 아이언 샷을 찾는다. |
+| 리포트 만들어줘 | `{"status":"clarify","missing":["report_kind"]}` | 클럽별 평균을 고르면 기간을 묻고, Power-U를 고르면 세션을 고르게 한다. |
+| 리포트를 만들어줘 30일치 평균으로 | `ready` · `get_report` | 휴대폰에서 30일 평균을 조회한다. |
+
+`create_report`에는 문장에 있는 `period_days`(1~90 정수) 또는 로컬의 `date` 중 하나와 `club`(풀스윙 클럽 ID 또는 `all`)을 선택적으로 전달한다. 생성 확인 카드에서 세션과 볼을 고르고 샷 목록을 확인한 후 **리포트 만들기**를 눌러야 [접수](#power-u-리포트-중계)한다. 문장 해석만으로는 접수하지 않는다. 통계 화면은 생성 카드를 열지 않는다.
+
+이전 앱은 새 응답을 이해하지 못하면 직접 선택을 유지한다. `unsupported`, 알 수 없는 필드나 조합, 취소, 계정 전환 뒤의 응답으로는 조회·생성·PC 제어를 시작하지 않는다. 400은 입력 확인, 401은 로그인 갱신 후 한 번 재시도, 429는 Retry-After 동안 대기한다. 이전 서버의 404와 통신 실패 시 직접 선택을 제공한다. 앱이 거절된 문장을 다시 해석해 생성하는 경로는 없다.
+
+## 날짜와 PC 문장
+
+[로컬 0.3.0](../api/assistant.yaml)의 추가 응답이다. 앱이 보내는 본문과 인증은 위와 같다. Link는 문장만 해석한다. 평균 조건이 확정되면 앱이 휴대폰 기록을 읽어 계산한다. Power-U 전송과 PC 조작은 사용자 확인을 거친다.
+
+| 입력 | 해석 응답 | 앱에서 이어지는 동작 |
+| --- | --- | --- |
+| 12월 20일 리포트 | `{"status":"clarify","missing":["report_kind"],"args":{"date":{"month":12,"day":20}}}` | 날짜를 표시한다. 평균을 고르면 해당 날짜에 친 샷을 집계하고 Power-U를 고르면 해당 날짜의 세션을 보여 준다. |
+| 2026-12-20 7번 아이언 파워유 만들어줘 | `{"status":"ready","intent":"create_report","args":{"date":{"year":2026,"month":12,"day":20},"club":"IRON7"}}` | 휴대폰에 저장된 세션의 종료 시각을 기준으로 찾는다. 종료 전이면 시작 시각을 쓴다. |
+| 12월 20일 드라이버 캐리 | `{"status":"ready","intent":"get_report","args":{"date":{"month":12,"day":20},"aggregation":"average","club":"DRIVER","metric":"carry"}}` | 기기의 해당 날짜 자정부터 다음 자정 직전까지 조회한다. 오늘이면 현재 시각까지만 조회한다. |
+| 게임데이 켜줘 | `{"status":"ready","intent":"pc_command","args":{"action":"gameday.start"}}` | 대상과 단말, 권한, 실행 조건을 확인하고 기존 확인 카드를 연다. |
+| 지금 시뮬레이터 비어 있어? | `{"status":"ready","intent":"get_occupancy","args":{}}` | 앱에서 현재 PC의 사용 상태를 확인한다. 해석 응답에는 사용자 이름이나 상태가 없다. |
+
+날짜는 `M월 D일`, `YYYY년 M월 D일`, `YYYY-MM-DD`를 받는다. 연도를 생략하면 오늘을 포함해 가장 최근에 해당하는 현지 날짜로 정한다. 명시한 미래 날짜와 유효하지 않은 날짜, 날짜·기간 중복은 조회하지 않는다. 날짜를 지정한 평균에는 최근 30일 연장을 표시하지 않는다.
+
+PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)만 받는다. [모바일 앱](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)은 리포트와 PC 해석을 구분하고, 거절된 문장을 다른 요청으로 바꾸지 않는다. PC 응답의 추가 필드, 입력·계정·대상·권한이 바뀐 뒤의 결과는 폐기한다. 양쪽 로컬일 때만 PC 문장을 보낸다. 서울에서는 기존 앱 규칙을 유지한다.
+
+## 모바일에서 확인할 데이터
+
+“파워유리포트 생성해줘”를 입력한 경우다. [문장 해석](../api/assistant.yaml)과 [생성 작업](../api/report-relay.yaml)은 별도 요청이다. 등록된 PC가 없어도 된다.
+
+| 단계 | 모바일이 받거나 읽는 데이터 | 화면과 다음 요청 |
+| --- | --- | --- |
+| 1. 해석 | Link가 `ready` · `create_report` · `args: {}`를 반환한다. | 기간과 클럽이 비어 있으므로 세션을 하나도 선택하지 않은 상태로 시작한다. |
+| 2. 선택 | 현재 계정의 [휴대폰 기록](../../../uneekor-mobileapp/src/features/agent/model/report-plan.ts)에서 날짜·연습 종류·클럽·샷 수를 읽는다. | 세션을 고르면 날짜에 맞는 기본 이름과 선택 합계를 표시한다. 이름을 바꿀 수 있다. 모든 세션에 적용할 볼 한 종류(`PREMIUM` 또는 `MEDIUM`)를 고른다. 기록이 없으면 기기에 맞는 샷이 없다고 안내한다. |
+| 3. 샷 확인 | [원본 샷](../../../uneekor-mobileapp/src/features/agent/model/report-transfer.ts)을 세션별로 읽어 선택 수량과 [필수 23개 필드](../work/report-mapping.md#샷-23개-필수-항목)를 확인한다. | [검토 화면](../../../uneekor-mobileapp/src/features/agent/components/chat/review-card.tsx)에 샷별 날짜·클럽·캐리·총거리를 5개씩 표시한다. 누락값이나 수량 변경이 있으면 전송을 막는다. |
+| 4. 승인 | **리포트 만들기**를 누르면 승인한 이름과 세션별 `id`·`date`·`ball`·`shots`를 고정한다. | 요청 키와 함께 한 번 접수한다. 최대 100세션·총 2,000샷이다. Link가 원본 세션별로 클럽을 나누어 외부 형식으로 변환한다. 사진·영상은 보내지 않는다. |
+| 5. 진행과 완료 | Link에서 작업 ID·상태·단계·확인한 샷 수와 전체 수를 받는다. 완료 시 `result`에 `report_id`, `url_key`, `url`, `report_cnt`가 온다. | 진행 카드에는 서버가 확인한 수량을 표시한다. 완료 카드의 클럽별 평균 캐리(최대 5종)는 앱에서 계산한다. [열기·공유](../../../uneekor-mobileapp/src/features/agent/model/report-result.ts) 시 같은 계정의 완료 결과를 다시 읽는다. |
+
+[모바일 클라이언트](../../../uneekor-mobileapp/src/data/client/link.ts)는 로컬 주소 쌍과 서울 DEV·회사 REST의 고정 조합을 구분한다. `localReportsEnabled`는 로컬 또는 서울 검수용 `/shared/027` 조합에서만 켜진다. 서울의 `trial_creation`이 `available`이면 검토한 샷의 회사 전송을 승인할 수 있다. `disabled` 또는 상태 미확인은 검토만 허용한다. `used`는 기존 작업의 결과를 확인한다. [Android 모의 검증](../work/report-relay.md#앱과-로컬-중계-검증)에서 중지·재개·열기·공유를 검사했다.
+
+## 기기 간 대화와 리포트 요청
+
+[대화 API 0.2.0](../api/chat-sync.yaml)와 [앱 동기화](../../../uneekor-mobileapp/src/features/agent/model/chat-sync.ts)를 참조한다. 루프백에 바인딩한 `shared-pc`에서 `LINK_CHAT_SYNC=1`로 켜고 폰 간 요청에는 `LINK_REPORT_REQUESTS=1`을 추가한다. 로컬은 HTTPS 127.0.0.1 계정과 모의 중계 키를 쓴다. [서울 027 서비스](../../deploy/shared/link-027.service)는 지정 계정의 32바이트 SHA-256 지문과 고정 회사 인증 주소를 요구한다. 중계 키 없이도 요청 수신과 검토가 가능하다. `/shared/027`은 PC 제어 경로를 받지 않는다.
+
+1. **Agent → 기록 → 대화**에서 기기별로 동기화를 켠다. 새 대화가 대상이고, 기존 대화는 열어서 선택한다. `POST /v1/chats/sync`에 첫 조회는 `{"cursor":0,"changes":[]}`를 보낸다. 비어 있으면 `{"cursor":0,"changes":[],"more":false,"deleted":[],"reset":false}`가 온다. 계정 Bearer와 해당 로그인에 발급된 Client-Id를 함께 보낸다. 앱 설치 ID를 PC 제어 자격과 공유하지 않는다.
+2. 변경 ID와 대화·발화 ID는 UUID다. `add`는 시각과 문장, `answer`는 표시할 결과, `delete`는 대화 ID를 담는다. 한 번에 32개까지 접수하고 다음 순번을 계정별 미전송 목록과 함께 저장한다. 응답 유실 시 같은 ID와 본문을 재전송한다. 삭제 시 서버는 발화와 답변을 지우고 삭제 표시를 유지한다. 폰의 50개 캐시 제한으로 밀려난 대화는 서버에서 삭제하지 않는다. 동기화를 끄면 송수신을 중지하고 서버에 이미 저장한 기록은 유지한다.
+3. 원본 폰에서 수신을 켜면 `POST /v1/report-devices`가 설치별 ID를 반환한다. 화면이 활성화된 동안 `GET /v1/report-requests`로 상대 기기와 대기·진행·결과를 확인한다. 다른 폰에서 날짜를 정해 Power-U를 요청하고 표시된 기기 번호를 선택한다. `POST /v1/report-requests`는 대상, 요청·대화·발화 ID, 날짜와 선택한 클럽만 받는다. 대기 시간은 24시간이다. 보낸 폰은 취소, 받은 폰은 거절 또는 기록 없음으로 종료할 수 있다.
+4. 원본 폰에서 요청을 열어 세션과 볼, 샷을 검토한 뒤 승인한다. [생성 요청](../api/report-relay.yaml)에 `report_request_id`와 세션별 종료일 `ended_date`를 추가한다. 자정을 넘기면 종료일로 선택하고 외부 세션에는 시작일 `date`를 쓴다. Link는 요청 조건과 수신 기기를 다시 확인하고 작업과 요청 연결을 함께 커밋한다. 완료 시 서버가 작업 ID만 담은 결과 카드를 기록한다. 열기·공유 시 로그인 계정으로 결과를 다시 조회한다.
+5. 400은 입력 오류, 401은 재인증, 404는 미지원 또는 접근 불가, 409는 ID 충돌이나 요청 상태 변경이다. 응답 지연이나 단절 시 로컬 기록은 계속 열 수 있다. 기존 서버는 새 경로를 제공하지 않는다. 로컬 시험용 데이터의 보관·폐기 범위와 실제 계정 적용 조건은 [검수 문서](../work/027-chat-report-sync.md#4-배포-순서와-실제-power-u-검수)에서 확인한다.
+
+## Power-U 리포트 중계
+
+[중계 API](../api/report-relay.yaml)는 PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다. 서울 DEV 027은 지정 계정의 작업 1건을 접수해 현재 `trial_creation=used`다. 기존 작업을 조회할 수 있고 다른 키로 새로 접수하면 `409 report_trial_limit`을 반환한다. [앱과 로컬 중계 검증](../work/report-relay.md#앱과-로컬-중계-검증)에서는 임시 인증서와 합성 계정을 쓴다.
+
+1. 사용자가 승인한 [샷 데이터](../work/report-mapping.md)를 확정한다. `POST /v1/report-jobs`에 `request_key`(UUID), `name`, 날짜·볼·샷 배열을 포함한 `sessions`를 보낸다. [실행 예시](../../scripts/smoke-report.mjs)를 참조한다. 정상 접수는 HTTP 202와 `{"job_id":"…","state":"queued","phase":"report","sent":0,"total":3}`이다. 같은 요청이 이미 있으면 그 작업의 최신 상태가 온다.
+2. 응답을 잃으면 `GET /v1/report-jobs/by-key/{key}`로 찾는다. 재전송은 같은 키와 내용으로만 한다. 409는 내용 충돌 또는 별도 진행 작업, 413은 본문 초과다. 422의 `field`는 첫 오류 위치다. 예를 들어 `sessions[0].shots[2].clubSpeed`는 첫 세션 세 번째 샷의 클럽 속도다. 404는 비활성 또는 본인 작업 없음이다.
+3. `queued`, `sending`, `stopping` 동안만 `GET /v1/report-jobs/{id}`로 조회한다. 진행률은 `sent / total`이다. `POST /v1/report-jobs/{id}/stop`은 이미 보낸 요청 결과를 기록한 뒤 멈춘다. `paused`, `auth_required`에서는 유효한 로그인으로 `POST /v1/report-jobs/{id}/resume`을 호출한다. `profile_missing`은 프로필 생성이 필요하다. `failed`와 `unknown`에서는 외부 기록을 확인한다. 재개로 중복 전송하지 않는다.
+4. `done`에서만 result가 열린다. 완료 카드에는 job_id를 남기고 목록과 개수를 갱신한다. 열 때 본인 작업을 다시 읽어 뷰어에 report_id, url_key, name을 전달한다. 공유 창에는 result.url을 그대로 넘긴다. URL과 키를 로그나 채팅에 남기지 않는다.

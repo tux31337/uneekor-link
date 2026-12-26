@@ -48,6 +48,7 @@ export function flows(routes) {
             ${step('런처 → 신청자 앱', '등록된 PC의 설정에 표시된 Owner와 새 QR을 확인합니다. 스캔 결과가 <code>request</code>이면 승인을 요청할 수 있습니다.', 'previewAccess')}
             ${step('신청자 앱 → 서버', '<code>pending</code>이면 신청을 반복하지 않습니다. Owner는 구독 목록의 <code>access</code>에서 PC와 신청자를 확인합니다.', 'requestAccess')}
             ${step('Owner 앱 → 서버', '<code>approve</code>로 승인하거나 <code>reject</code>로 거절합니다. 승인한 Member의 권한은 <code>revoke</code>로 회수합니다.', 'decideAccess')}
+            ${step('Owner 앱 → 서버 · v8', '승인된 신청의 <code>permissions</code>에서 현재 두 버전을 읽고 PC ID와 허용할 기능 전체를 저장합니다. 회사 차단 항목은 선택할 수 없습니다.', 'setMemberPermissions')}
             ${step('서버 → 양쪽 앱', '새 목록으로 화면을 교체합니다. 제어권을 잃은 PC의 상태와 제어 버튼은 즉시 지웁니다.', 'appEvents')}
         </ol>
         <p>Owner는 <code>can_manage: true</code>인 항목의 <code>access[].id</code>를 사용합니다.
@@ -77,7 +78,7 @@ export function flows(routes) {
         </ol>
         <p><a href="mobile.html#휴대폰-관리와-이메일-otp">자격 보관과 취소·재발송 안내</a></p>
         <h2 id="command">원격 제어</h2>
-        <p>기본 5종은 Owner와 승인된 Member가 등록한 휴대폰으로 요청합니다. 019에서는 앱과 Agent의 통신 버전, WPF 지원 여부와 권한에 따라 최대 11종을 제공합니다.
+        <p>기본 5종은 Owner와 승인된 Member가 등록한 휴대폰으로 요청합니다. 서울 DEV는 v7에서 최대 11종, v8에서 최대 15종을 제공합니다. 해당 PC의 지원 목록과 현재 권한을 확인합니다.
         <a href="mobile.html#명령-제출과-결과-확인">접수부터 결과 조회까지 HTTP 예제</a></p>
         <article><div class="table-wrap"><table><thead><tr><th>명령</th><th>동작</th><th>결과 확인</th></tr></thead><tbody>
             <tr><td><code>launcher.open</code></td><td>열기 · 복원</td><td><code>window_visible</code>. 종료된 런처는 PC에서 허용한 경우에만 시작합니다.</td></tr>
@@ -85,11 +86,12 @@ export function flows(routes) {
             <tr><td><code>launcher.maximize</code></td><td>최대화</td><td><code>window_maximized</code></td></tr>
             <tr><td><code>launcher.status</code></td><td>창 조회</td><td>기본 창, 최소화, 최대화, 트레이 중 관찰한 상태입니다.</td></tr>
             <tr><td><code>device.status</code></td><td>장비 조회</td><td>연결·해제, 네트워크 응답·무응답, 미선택을 구분합니다.</td></tr>
-            <tr><td><code>launcher.exit</code></td><td>v5 이상 · Owner 종료</td><td>확인 후 대상 런처의 정상 종료를 관찰합니다. Agent는 온라인을 유지합니다.</td></tr>
-            <tr><td><code>software.status</code></td><td>v6 이상 · 제품 조회</td><td>런처와 같은 계정으로 <a href="mobile.html#이-pc의-소프트웨어">제품별 사용권과 실행 조건</a>을 확인합니다.</td></tr>
-            <tr><td><code>gameday.start</code><br><code>view.start</code><br><code>refine_plus.start</code><br><code>aimy.start</code></td><td>v7 · Owner의 제품 실행</td><td>선택한 제품의 창을 확인합니다. 이미 실행 중이면 해당 창을 확인하고 중복 실행을 막습니다. <a href="mobile.html#게임-실행-v7-api">제품별 결과 코드</a></td></tr>
+            <tr><td><code>launcher.exit</code></td><td>v5 Owner · v8 승인된 Member 포함</td><td>확인 후 대상 런처의 정상 종료를 관찰합니다. Agent는 온라인을 유지합니다.</td></tr>
+            <tr><td><code>software.status</code></td><td>v6 이상 · 제품 조회</td><td>같은 계정 또는 v8 공유 승인으로 <a href="mobile.html#이-pc의-소프트웨어">제품별 사용권과 실행 조건</a>을 확인합니다.</td></tr>
+            <tr><td><code>gameday.start</code><br><code>view.start</code><br><code>refine_plus.start</code><br><code>aimy.start</code></td><td>v7 Owner · v8 공유 실행</td><td>선택한 제품의 창을 확인합니다. 이미 실행 중이면 해당 창을 확인하고 중복 실행을 막습니다. <a href="mobile.html#게임-실행-v7-api">제품별 결과 코드</a></td></tr>
+            <tr><td><code>gameday.stop</code><br><code>view.stop</code><br><code>refine_plus.stop</code><br><code>aimy.stop</code></td><td>v8 · 게임 종료</td><td><a href="mobile.html#사용-상태와-게임-종료-v8">사용 상태</a>를 확인합니다. 게임 종료와 런처 홈 복귀 후 성공합니다.</td></tr>
         </tbody></table></div></article>
-        <p>요청에는 아래 인증 헤더 세 개와 빈 <code>args</code> 객체를 사용합니다. <code>request_key</code>는 사용자 동작 한 건을 식별하는 UUID입니다.</p>
+        <p>요청에는 아래 인증 헤더 세 개를 사용합니다. v8 공유 실행과 게임 종료에 <code>args.revision</code>을 넣고 나머지 명령은 빈 <code>args</code> 객체를 사용합니다. <code>request_key</code>는 사용자 동작 한 건을 식별하는 UUID입니다.</p>
         <pre><code>POST /shared/v1/commands
 Authorization: Bearer &lt;access_token&gt;
 Client-Id: &lt;client_id&gt;
@@ -115,9 +117,12 @@ Content-Type: application/json
         <p>진행 중인 동작을 같은 사용자가 다시 누르면 기존 ID로 합쳐집니다. 다른 사용자의 요청이나 다른 동작은 <code>command_in_progress</code>입니다.
         응답이 사라졌다면 원래 키로 재전송합니다. 새 키를 만들어 자동으로 실행하지 않습니다.</p>
         <h3>종료와 제품 조회</h3>
-        <p>Owner가 종료를 확인하면 Agent가 같은 런처 프로세스의 종료를 확인합니다. PC는 온라인으로 남습니다.
+        <p>권한이 있는 사용자가 종료를 확인하면 Agent가 같은 런처 프로세스의 종료를 확인합니다. PC는 온라인으로 남습니다.
         Show로 다시 열고 런처 로그인과 장비를 확인한 뒤 제품을 조회합니다. 구독에는 조회 완료만 표시합니다.
         같은 단말의 명령 단건 조회에서 접수 후 최대 30초 동안 제품별 판정을 확인합니다.</p>
+        <h3>게임 공유 v8</h3>
+        <p>PC에서 <strong>게임 제어 공유</strong>를 별도로 승인합니다. Owner와 승인된 Member는 각자 제품을 조회하고 PC와 제품을 확인합니다.
+        <code>supported_actions</code>에 있는 동작만 요청합니다. 사용자나 로그인, 승인이 바뀌면 확인창을 닫고 다시 조회합니다. 설치 관리와 런처 자체 종료에는 별도 권한이 필요합니다.</p>
         <h3>게임 실행 v7 API</h3>
         <p>첫 목록 응답에 <code>Link-Protocol: 7</code>이 있으면 버전 7로 다시 조회하고 구독합니다.
         등록된 Owner가 실행 가능한 GameDay, VIEW, Refine+, AIMY 중 한 제품과 PC 이름을 확인합니다.
