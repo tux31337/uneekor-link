@@ -16,7 +16,7 @@ import { once } from 'node:events';
 import { agentSocket, pcRequest } from './shared-pc.mjs';
 import { launch, scratch, stop, waitFor } from '../processes.mjs';
 
-function otp(secret, offset = 0) {
+export function otp(secret, offset = 0) {
     const bits = [...secret].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
     const key = Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b,2)));
     const step = Buffer.alloc(8);
@@ -160,6 +160,16 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
             resetStep(name);
             return {...body,request_id:randomUUID(),reason:'access_review',code:otp(setup.secret)};
         };
+        const initial=(await admin('/permission-policy')).policy;
+        assert.equal(initial.rules.install,'owner_choice');
+        const changed=change({policy:{...initial,rules:{...initial.rules,game_stop:'blocked'}}});
+        await admin('/permission-policy',200,changed,'PUT');
+        await admin('/permission-policy',200,changed,'PUT');
+        await admin('/permission-policy',409,change({policy:initial}),'PUT');
+        const saved=await admin('/permission-policy');
+        assert.equal(saved.history.length,1);
+        assert.deepEqual(saved.history[0].previous,initial);
+        assert.equal(saved.policy.rules.game_stop,'blocked');
         await admin('/admins/'+id,403,change({version:2,enabled:false}),'PATCH');
         for(const addresses of [[],['192.0.2.2'],['127.0.0.1','203.0.113.3']]) {
             await admin('/access-rules',403,change({version:1,addresses}),'PUT');
@@ -192,6 +202,8 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         assert.deepEqual(results.map(r=>r.status).sort(),[200,401]);
         const staff=await results.find(r=>r.ok).json();
         assert.equal(staff.role,'viewer');
+        await call('/permission-policy',403,changed,staff.session,web,'PUT');
+        await call('/permission-policy',403,undefined,staff.session);
         await call('/enrollment/start',401,join);
         await call('/accounts',200,undefined,staff.session);
         for (const path of ['/admins','/access-rules','/audit']) await call(path,403,undefined,staff.session);
@@ -209,6 +221,9 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         resetStep('staff');
         const regular=await call('/enrollment/finish',200,{challenge:reset.challenge,code:otp(registration.secret)});
         assert.equal(regular.role,'admin');
+        await call('/permission-policy',403,changed,regular.session,web,'PUT');
+        await call('/permission-policy',403,undefined,regular.session);
+        console.log('PASS policy edit and audit for super only, admin and viewer denied, stale write and replay');
         await call('/admins',403,undefined,regular.session);
         await admin(route,200,change({role:'super',version:user.version+3}),'PATCH');
         await call('/accounts',401,undefined,regular.session);
@@ -256,6 +271,7 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         const rescue=await call('/enrollment/start',200,{name,password,invitation:code},undefined,url());
         const restored=await call('/enrollment/finish',200,{challenge:rescue.challenge,code:otp(rescue.secret)},undefined,url());
         assert.equal(restored.role,'super');
+        assert.deepEqual(await call('/permission-policy',200,undefined,restored.session,url()),saved);
         assert.ok(row("SELECT 1 FROM audit WHERE action='recover_super'"));
         console.log('PASS: restart, offline last-super recovery, new MFA and audit');
         await call('/registrations',404,undefined,restored.session,url());
@@ -589,6 +605,21 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         await viewer.locator('#reader-name').waitFor();
         await viewer.reload();
         await viewer.locator('#reader-name').waitFor();
+        await owner.getByRole('button',{name:'권한 정책'}).click();
+        const policyPanel=owner.locator('dialog[open]');
+        await policyPanel.getByText('PC 및 장비 상태 조회',{exact:true}).waitFor();
+        assert.equal(await policyPanel.locator('select').count(),9);
+        const download=policyPanel.locator('label').filter({hasText:'게임 다운로드'}).locator('select');
+        assert.equal(await download.inputValue(),'owner_choice');
+        if (development) {
+            await download.selectOption('blocked');
+            await policyPanel.getByText('변경 내용 확인').click();
+            resetStep(name);
+            await policyPanel.locator('.web-form input').fill(otp(secret));
+            await policyPanel.getByText('변경 확인').click();
+            await policyPanel.getByText('게임 다운로드 · Owner 선택 → 전체 차단',{exact:true}).waitFor();
+            assert.equal(await download.inputValue(),'blocked');
+        }
         await owner.getByRole('button',{name:'감사 이력'}).click();
         await owner.locator('.web-row').first().waitFor();
         await owner.locator('dialog[open]').getByText('닫기').click();

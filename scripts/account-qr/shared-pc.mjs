@@ -398,24 +398,27 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             assert.equal(frame.command_id, command_id);
             return frame;
         }
-        async function finish(id, result) {
+        async function finish(id, result, occupancy) {
             send({ type: 'received', command_id: id });
             const start = await next('start', id);
             assert.ok(start.remaining_ms > 0 && start.remaining_ms <= 30000);
             send({ type: 'started', command_id: id });
-            send({ type: 'finished', command_id: id, result });
+            send({ type: 'finished', command_id: id, result, occupancy });
             await next('result_ack', id);
         }
-        async function query() {
-            const { id } = await owner.softwareStatus(device_id, randomUUID(), a);
+        const { submitWithRetry } = await import('./shared-agent.mjs');
+        async function query(occupancy) {
+            const key = randomUUID();
+            const { id } = await submitWithRetry(() => owner.softwareStatus(device_id, key, a));
             await next('offer', id);
-            await finish(id, { kind: 'software_checked', observed_at_ms: Date.now(), products });
+            await finish(id, { kind: 'software_checked', observed_at_ms: Date.now(), products }, occupancy);
             return id;
         }
         const start = (product, key = randomUUID()) => owner.startSoftware(device_id, product, key, a);
         try {
             status();
             await waitFor(() => current?.devices[0]?.supported_actions.includes('aimy.start'), 'v7 Owner');
+            assert.ok(!current.devices[0].supported_actions.includes('view.stop'));
             assert.ok(!(await member.devices()).devices[0].supported_actions.some(action => action.endsWith('.start')));
             await assert.rejects(member.startSoftware(device_id, 'view', randomUUID(), b), { code: 'owner_required' });
             await assert.rejects(start('view'), { code: 'conditions_changed' });
@@ -492,7 +495,7 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
                 assert.ok(!impact.agent_session);
                 await diagnostics.checkPhoneReview(impact.owner, device_id, impact.review_commands);
             }
-            await connectAgent(device_id, 7);
+            await connectAgent(device_id, 8);
             send({ type: 'finished', command_id: lost.id, result: { kind: 'gameday_running', observed_at_ms: observed } });
             await next('result_ack', lost.id);
             if (diagnostics) {
@@ -507,9 +510,56 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             assert.equal(recovered.outcome, 'gameday_running');
             assert.equal(recovered.observed_at_ms, observed);
             assert.deepEqual(frames, []);
-            const closed = once(ws, 'close');
-            ws.close();
-            await closed;
+            control.game_stop = true;
+            control.software_revision = randomUUID();
+            status();
+            await waitFor(() => current?.devices[0]?.supported_actions.includes('view.stop'), 'v8 Owner');
+            assert.ok(!(await member.devices()).devices[0].supported_actions.some(action => action.endsWith('.stop')));
+            const revision = control.software_revision;
+            const stop = (product, rev = revision, key = randomUUID()) => owner.stopSoftware(device_id, product, rev, key, a);
+            await assert.rejects(member.stopSoftware(device_id, 'view', revision, randomUUID(), b), { code: 'owner_required' });
+            await assert.rejects(stop('view'), { code: 'conditions_changed' });
+            const free = await query({ state: 'free' });
+            assert.deepEqual((await owner.command(free, a)).software.occupancy, { state: 'free' });
+            await assert.rejects(stop('view'), { code: 'conditions_changed' });
+            products[1].state = 'running';
+            const busy = { state: 'busy', product: 'view', players: ['Test player 1', 'Test player 2'], stoppable: true };
+            const using = await query(busy);
+            assert.deepEqual((await owner.command(using, a)).software.occupancy, busy);
+            await assert.rejects(owner.command(using), { code: 'controller_required' });
+            assert.doesNotMatch(JSON.stringify(await owner.devices()), /Test player|occupancy|"game_stop":/);
+            const legacy = { Authorization: 'Bearer ' + app.access_token, 'Client-Id': app.client_id,
+                'Link-Protocol': '7', 'Link-Controller-Token': a };
+            const old = async path => fetch(origin + '/v1/' + path, { headers: legacy });
+            assert.ok(!(await (await old('devices')).json()).devices[0].supported_actions.includes('view.stop'));
+            assert.equal((await (await old('commands/' + using)).json()).software.occupancy, undefined);
+            await assert.rejects(stop('gameday'), { code: 'conditions_changed' });
+            await assert.rejects(stop('view', randomUUID()), { code: 'conditions_changed' });
+            const stopKey = randomUUID();
+            const closing = await stop('view', revision, stopKey);
+            const frame = await next('offer', closing.id);
+            assert.equal(frame.action, 'view.stop');
+            assert.equal(frame.software.instance, control.instance);
+            assert.equal(frame.software.revision, revision);
+            assert.equal((await stop('view')).id, closing.id);
+            await finish(closing.id, { kind: 'game_stopped', observed_at_ms: Date.now() });
+            assert.equal((await stop('view', revision, stopKey)).outcome, 'game_stopped');
+            assert.equal((await old('commands/' + closing.id)).status, 404);
+            assert.equal((await owner.command(using, a)).software, undefined);
+            await assert.rejects(stop('view'), { code: 'conditions_changed' });
+            await query(busy);
+            const uncertain = await stop('view');
+            await next('offer', uncertain.id);
+            await finish(uncertain.id, { kind: 'stop_unconfirmed' });
+            assert.equal((await owner.command(uncertain.id, a)).state, 'unknown');
+            await query(busy);
+            const changed = await stop('view');
+            await next('offer', changed.id);
+            control.software_revision = randomUUID();
+            status();
+            await expectNoStart(changed.id);
+            assert.equal((await owner.command(changed.id, a)).outcome, 'disconnected_before_start');
+            console.log('PASS: v8 private occupancy, scoped Owner stop, stale/duplicate rejection, unconfirmed exit and v7 isolation');
             console.log('PASS: v7 license loss, grant then restart, same-key offline retry and same-ID observation recovery');
         } finally { off(); }
     }
@@ -598,7 +648,7 @@ export async function checkSharedPc({ origin, app, other, launcher, rejected, si
             console.log('PASS: software tag, duplicate requests, v5 privacy, two PCs, no entitlement revival after reapproval');
             await expectNoStart(offered.id);
             await waitFor(() => snapshot?.recent_commands.some(c => c.id === offered.id
-                && c.outcome === 'disconnected_before_start'), 'old membership blocked');
+                && c.state === 'failed' && c.outcome === 'conditions_changed'), 'old membership blocked');
             console.log('PASS: leave one of two PCs, duplicate tap, lost reply, reconnect, rejoin and both sides of start');
         } finally {
             stopOwner();

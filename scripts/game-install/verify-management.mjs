@@ -1,4 +1,5 @@
 // Loopback only. No launcher, task, production account or real package is used.
+import { permissionAdmin } from '../account-qr/permission-admin.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -41,12 +42,14 @@ try {
     );
     const api = await listen(auth);
     // Reopen exactly the same DB on the same port for configuration-only rollback.
+    const admin = await permissionAdmin();
     let server, port = 0;
-    async function boot(policy) {
+    async function boot(policy, permissions = 'games') {
         for (const socket of sockets) socket.terminate();
         sockets.clear();
         if (server) await stop(server.child);
         server = launchServer('link-server', [], {
+            ...admin.env,
             LINK_MODE: 'shared-pc',
             LINK_BIND: '127.0.0.1',
             LINK_PORT: String(port),
@@ -59,12 +62,14 @@ try {
             LINK_GAME_DOWNLOAD: '1',
             LINK_VIEW_SETUP: '1',
             LINK_MANAGEMENT_POLICY: policy,
+            LINK_MEMBER_PERMISSIONS: permissions,
         });
         port = await waitFor(() => {
             if (server.output.error) throw server.output.error;
             if (server.child.exitCode !== null) throw Error(server.output.text);
             return server.output.text.match(/127[.]0[.]0[.]1:([0-9]+)/)?.[1];
         }, 'local policy server');
+        await admin.connect(server);
     }
     await boot('ApprovedOwner');
     const origin = await startProxy(port);
@@ -89,14 +94,15 @@ try {
         return { token, pc, id, name };
     }
 
-    async function connect({ token, id }, { version = '1', initiallyStopped = false } = {}) {
+    async function connect({ token, id }, { version = '1', initiallyStopped = false, games = false } = {}) {
         const ws = new WebSocket(origin.replace('https:', 'wss:') + '/v1/agent', {
-            headers: { Authorization: 'Bearer ' + token, 'Link-Device-Id': id, 'Link-Protocol': '7',
+            headers: { Authorization: 'Bearer ' + token, 'Link-Device-Id': id, 'Link-Protocol': games ? '8' : '7',
+                ...(games && { 'Link-Game-Control': '1' }),
                 'Link-Game-Download': '1', 'Link-View-Setup': '1', ...(version && { 'Link-Management': version }) },
         });
         sockets.add(ws);
         let supported;
-        ws.on('upgrade', (res) => { supported = res.headers['link-management']; });
+        ws.on('upgrade', (res) => { supported = res.headers['link-management']; if (games) assert.equal(res.headers['link-game-control'], '1'); });
         await once(ws, 'open');
         assert.equal(supported, version === '1' ? '1' : undefined);
         const instance = randomUUID();
@@ -114,7 +120,8 @@ try {
             assert.equal(frame.instance, instance);
             assert.deepEqual(frame.management, { version: 1, device_id: id, login, instance, account_tag: tag,
                 delegated: tag !== account('one') });
-            assert.equal(frame.requester_tag, digest(frame.call_id, 'one'));
+            const memberCall = games && !!frame.request;
+            assert.equal(frame.requester_tag, digest(frame.call_id, memberCall ? 'two' : 'one'));
             const req = frame.request;
             const fresh = !!(req?.release_id && !frame.replay_job_id);
             if (fresh) {
@@ -130,7 +137,7 @@ try {
         });
         const digest = (nonce, uid) => createHash('sha256').update(nonce + '\naccount:' + uid).digest('hex');
         const account = (uid) => digest(id, uid);
-        const context = (job = null) => send({ type: 'management_context', context: { instance, login, account_tag: tag }, job });
+        const context = (job = null) => send({ type: 'management_context', context: { instance, login, account_tag: tag, ...(games && { game_control: true }) }, job });
         const take = (type) => waitFor(() => {
             const frame = frames.shift();
             if (frame) assert.equal(frame.type, type);
@@ -151,16 +158,17 @@ try {
             send({ type: 'launcher_status', state: 'stopped', observed_at_ms: Date.now(),
                 control: { allow_launch: allow, installed, instance: null } });
         }
-        send({ type: 'hello', mode: 'launcher', version: 7 });
+        const report = (revision = randomUUID()) => send({ type: 'launcher_status', state: 'normal', observed_at_ms: Date.now(),
+            control: { allow_launch: true, installed: true, instance, software_revision: revision, game_start: true, ...(games && { game_stop: true }) } });
+        send({ type: 'hello', mode: 'launcher', version: games ? 8 : 7 });
         // A resident Agent can reconnect before any launcher process or login exists.
         if (initiallyStopped) reportStopped();
-        else send({ type: 'launcher_status', state: 'normal', observed_at_ms: Date.now(),
-            control: { allow_launch: true, installed: true, instance, software_revision: randomUUID(), game_start: true } });
+        else report();
         await sync();
-        async function change(approve, status = 200, device_id = id, scope = login, credential = token) {
+        async function change(approve, status = 200, device_id = id, scope = login, credential = token, permission) {
             const res = await fetch(origin + '/v1/pc/management', {
                 headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json', 'Link-Management': '1' },
-                method: 'POST', body: JSON.stringify({ device_id, login: scope, approve }),
+                method: 'POST', body: JSON.stringify({ device_id, login: scope, approve, scope: permission }),
             });
             assert.equal(res.status, status);
         }
@@ -181,8 +189,8 @@ try {
             reportStopped(allow, installed);
             await sync();
         }
-        async function window(exit, cold = false) {
-            const cmd = await (exit ? owner.exitLauncher : owner.openLauncher)(id, randomUUID(), phone);
+        async function window(exit, cold = false, caller = owner, controller = phone) {
+            const cmd = await (exit ? caller.exitLauncher : caller.openLauncher)(id, randomUUID(), controller);
             const offer = await take('offer');
             assert.equal(offer.management.login, cold ? null : login);
             assert.equal(offer.management.instance, cold ? null : instance);
@@ -196,6 +204,14 @@ try {
             await take('result_ack');
         }
         return { signIn, snapshot, read, change, describe, window, stopped, sync, calls: () => calls,
+            report, send, take, instance, frames,
+            grant: (approve, scope = 'game_control', status, oldLogin) => change(approve, status, id, oldLogin, token, scope),
+            async rejectStart(command_id) {
+                const closed = once(ws, 'close');
+                send({ type: 'received', command_id });
+                await closed;
+                assert.ok(!frames.some(frame => frame.type === 'start'));
+            },
             async disconnect() {
                 const closed = once(ws, 'close');
                 ws.close();
@@ -227,6 +243,11 @@ try {
     // Start the existing registration on the upgraded server without changing its QR history.
     await boot('ApprovedOwner');
     const second = await register('Bay B');
+    if (process.argv.includes('--game-control')) {
+        const { checkGameControl } = await import('./check-game-control.mjs');
+        await checkGameControl({ admin, first, second, phone, other, owner, member, origin, sessions, connect, boot, setup });
+        await boot('ApprovedOwner');
+    }
     const a = await connect(first);
     const b = await connect(second);
     await a.signIn('one');
@@ -309,6 +330,7 @@ try {
     assert.equal(await c.permit(), false);
     await c.change(true);
     console.log('PASS cancellation, account change during download, revocation and reapproval cannot revive the original transfer or permit');
+    await admin.change({},'StrictAccountMatch');
     for (const policy of ['StrictAccountMatch', undefined, 'VerifiedOwner', 'typo']) {
         await boot(policy);
         const pc = await connect(first);
@@ -321,6 +343,8 @@ try {
         assert.equal((await pc.read()).setup_release, release);
     }
     await boot('ApprovedOwner');
+    assert.equal((await admin.read()).policy.account,'StrictAccountMatch');
+    await admin.change({},'ApprovedOwner');
     const restored = await connect(first);
     await restored.signIn('launcher-b');
     assert.equal(await restored.describe(), 'approved');
@@ -400,6 +424,8 @@ try {
     if (process.argv.includes('--windows-agent')) {
         const Agent = join(process.env.LINK_TEST_ARTIFACTS, 'bin', 'UneekorLinkAgent', 'debug', 'UneekorLinkAgent.exe');
         const cold = process.argv.includes('--cold-launch');
+        const sharedGames = !cold && process.argv.includes('--game-control');
+        if (sharedGames) await writeFile(join(scratch, 'test-management-games'), '');
         const marker = join(scratch, 'test-management-cold');
         if (cold) await writeFile(marker, '');
         const env = { UNEEKOR_LINK_AGENT_CONFIG: join(scratch, 'agent.json'), LINK_TEST_ORIGIN: origin };
@@ -440,6 +466,34 @@ try {
             await assert.rejects(owner.exitLauncher(pc.id, randomUUID(), phone), denied);
             await assert.rejects(owner.openLauncher(pc.id, randomUUID(), phone), denied);
             console.log('PASS Windows Agent, actual QR, settings and command pipes, WPF permission checks, approve and revoke');
+            if (sharedGames) {
+                const device = () => latest?.devices.find(d => d.id === pc.id);
+                async function result(command, expected) {
+                    const done = await waitFor(() => latest.recent_commands.find(c => c.id === command.id && c.outcome), expected);
+                    assert.equal(done.outcome, expected);
+                }
+                async function readGame(state) {
+                    const key = randomUUID();
+                    const query = await submitWithRetry(() => owner.softwareStatus(pc.id, key, phone));
+                    await result(query, 'software_checked');
+                    const { software } = await owner.command(query.id, phone);
+                    assert.equal(software.occupancy.state, state);
+                    return software.revision;
+                }
+                await writeFile(join(scratch, 'approveGameControl'), '');
+                await waitFor(() => device()?.game_control?.state === 'approved', 'game approval');
+                const free = await readGame('free');
+                await result(await owner.startSoftware(pc.id, 'view', randomUUID(), phone, free), 'view_running');
+                await waitFor(() => device()?.launcher?.control?.software_revision !== free, 'running revision');
+                const busy = await readGame('busy');
+                await result(await owner.stopSoftware(pc.id, 'view', busy, randomUUID(), phone), 'game_stopped');
+                await waitFor(() => device()?.launcher?.control?.software_revision !== busy, 'stopped revision');
+                await readGame('free');
+                await writeFile(join(scratch, 'revokeGameControl'), '');
+                await waitFor(() => device()?.game_control?.state === 'approval_required', 'game revocation');
+                await assert.rejects(owner.softwareStatus(pc.id, randomUUID(), phone), { code: 'game_control_required' });
+                console.log('PASS Windows Agent and WPF game permit, free / start / busy / stop / free, revoke');
+            }
         } finally {
             leave();
             if (cold) await unlink(marker);
