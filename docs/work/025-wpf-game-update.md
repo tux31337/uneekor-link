@@ -1,5 +1,7 @@
 # 025 GameDay 런처 내 업데이트와 신규 설치
 
+아래는 12월 23일의 격리 시험 기록이다. 이후의 [GameDay 2026.11.9 신규 설치 결과](025-game-download.md#gameday-자동-설치-실기-결과)와 [구버전 업데이트에 필요한 자료](025-game-download.md#기존-무인-업데이트-후속-작업)는 구분해서 확인한다.
+
 **2026-12-23 · WPF 내부 엔진 격리 검증 통과 · 실제 무인 적용 비활성** · [다음 작업](025-game-download.md#다음-작업) · [모바일 계약](../api/game-download.md) · [이전 서비스 시험](025-game-install-service.md)
 
 ## 격리 WPF와 모바일 시험

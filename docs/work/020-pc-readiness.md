@@ -10,7 +10,7 @@
 
 **모바일 작업본** · `uneekor-mobileapp`의 `jongmin/new-app-test`에서 게임 실행 변경 `7d993b76`을 기준으로 구현했다. 019 배포 검증에 사용한 `hj/new-app-test`와 구분한다. PC 탭은 [앱 자체 HTTP 클라이언트](../../../uneekor-mobileapp/src/data/client/link.ts)를 사용한다.
 
-[회귀 테스트](../../../uneekor-mobileapp/tests/link-recovery.cjs)는 선택한 PC의 `gameday.start` 한 건을 `recent_commands`에 넣고 네 상태마다 [명령 처리 훅](../../../uneekor-mobileapp/src/features/pc/use-link-command.ts)을 새로 마운트한다. 수정 전에는 네 경우 모두 명령 ID를 복원하지 못했다.
+[회귀 테스트](../../../uneekor-mobileapp/tests/link-recovery.cjs)는 선택한 PC의 `gameday.start` 한 건을 `recent_commands`에 넣고 네 상태마다 [명령 처리 훅](../../../uneekor-mobileapp/src/features/agent/use-link-command.ts)을 새로 마운트한다. 수정 전에는 네 경우 모두 명령 ID를 복원하지 못했다.
 
 | 서버에서 받은 상태 | 수정 전 | 수정 후 모의 검증 결과 |
 | --- | --- | --- |
@@ -23,11 +23,13 @@
 
 - [명령 전송](../../../uneekor-mobileapp/src/data/link/link-command-sender.ts) 전에 요청 키가 저장됐는지 확인한다. 접수 응답이 없고 첫 요청 후 120초가 지나기 전에 사용자가 같은 단말에서 같은 PC의 같은 동작을 다시 요청하면 원래 키를 쓴다. 앱 복귀만으로 실행하지 않는다.
 - [명령 이력](../../../uneekor-mobileapp/src/data/link/link-command-history.ts)은 서버·계정·등록 단말·PC별로 분리한다. 접수되면 마지막 조작의 ID와 동작을 남긴다. 상태 조회는 이 ID를 변경하지 않는다. [자동 제품 조회](../../../uneekor-mobileapp/src/data/link/link-actions.ts)는 실행 요청 키도 건드리지 않는다. 제어 자격과 제품별 판정은 이력에 저장하지 않는다.
-- [결과 복구 계약](../integration/mobile.md#진행-상태와-결과-복구)에 따라 최근 20건에 없는 조작은 저장한 ID로 조회한다. [구독과 단건 결과](../../../uneekor-mobileapp/src/data/link/link-snapshot.ts)에서 같은 ID의 최신 `updated_at_ms`를 적용한다. [마지막 조작](../../../uneekor-mobileapp/src/features/pc/components/command-note.tsx)의 시각은 `observed_at_ms`가 있을 때만 표시한다. 화면을 떠나면 조회를 중지하고, 계정 전환 이전의 응답은 버린다. 권한을 잃은 PC와 단말의 이력은 정리한다.
+- [결과 복구 계약](../integration/mobile.md#진행-상태와-결과-복구)에 따라 최근 20건에 없는 조작은 저장한 ID로 조회한다. [구독과 단건 결과](../../../uneekor-mobileapp/src/data/link/link-snapshot.ts)에서 같은 ID의 최신 `updated_at_ms`를 적용한다. [마지막 조작](../../../uneekor-mobileapp/src/features/agent/components/command-note.tsx)의 시각은 `observed_at_ms`가 있을 때만 표시한다. 화면을 떠나면 조회를 중지하고, 계정 전환 이전의 응답은 버린다. 권한을 잃은 PC와 단말의 이력은 정리한다.
 
 ## PC 탭 기획
 
-표시 예시다. 각 상태를 확인할 수 있는 근거와 시각이 있을 때만 해당 값을 보여 준다.
+**2026-12-26** · 현재 Agent 탭은 [계정별 선택 PC](selected-device.md#agent에서-pc-선택)가 해제되면 다시 고르게 한다. [구형 서버에서만](../../../uneekor-mobileapp/src/features/agent/model/pc-view.ts) 기존 로컬 선택과 온라인 PC 우선 표시를 사용한다. [v8 정상 종료](019-launcher-software.md#사용-상태와-게임-종료-검수)는 지원하는 앱과 PC에서 별도 검수한다.
+
+아래는 12월 18일 v7의 기획 예시와 당시 검수 기준이다. 각 상태를 확인할 수 있는 근거와 시각이 있을 때만 해당 값을 보여 준다.
 
 ```text
 My Golf Room                         온라인
@@ -46,11 +48,11 @@ AIMY                                  사용권 필요
 
 | 확인할 상황 | 표시와 다음 행동 | 확인할 구현 |
 | --- | --- | --- |
-| PC는 온라인이고 런처가 꺼짐 | 원격 열기 허용 여부에 따라 Show 또는 PC에서 열기를 안내한다. 지원 목록에서 `software.status`가 빠져도 종료 상태를 구분한다. | [PC 상태와 제품 조회 조건](../../../uneekor-mobileapp/src/features/pc/model/pc-manage.ts) |
+| PC는 온라인이고 런처가 꺼짐 | 원격 열기 허용 여부에 따라 Show 또는 PC에서 열기를 안내한다. 지원 목록에서 `software.status`가 빠져도 종료 상태를 구분한다. | [PC 상태와 제품 조회 조건](../../../uneekor-mobileapp/src/features/agent/model/pc-manage.ts) |
 | 장비가 응답하지만 연결 여부가 불명확함 | 네트워크 응답과 장비 연결을 구분한다. 연결·등록·보정 중 확인이 필요한 항목을 알 수 있으면 해당 조치를 안내한다. | [장비 판정과 대기 중 스캔](019-launcher-software.md#장비-상태-판정-수정) |
 | 사용권은 유효하지만 실행 조건을 확인할 수 없음 | 새로고침이나 PC에서 확인할 항목을 안내한다. 사용권 없음, 설치 필요, 필수 업데이트, 타석 사용 중을 구분한다. | [WPF 판정](../../../uneekor-launcher/UneekorLauncher/Software/Availability/AvailabilityRules.cs) · [제품 조회 계약](../integration/mobile.md#이-pc의-소프트웨어) |
-| 게임 실행 중 | 정상 종료를 지원하기 전까지 실행 중 상태만 표시한다. | [제품별 버튼](../../../uneekor-mobileapp/src/features/pc/components/pc-software.tsx) |
-| PC가 여러 대임 | 현재 선택이 없으면 첫 온라인 PC가 선택된다. 대상 PC 이름과 결과가 일치해야 한다. 기본 PC 지정·기억은 024에서 다룬다. | [PC 선택](../../../uneekor-mobileapp/src/features/pc/model/pc-view.ts) · [기본 PC 정책](../remote-control.md#기기-등록과-제어-권한) |
+| 게임 실행 중 | 정상 종료를 지원하기 전까지 실행 중 상태만 표시한다. | [제품별 버튼](../../../uneekor-mobileapp/src/features/agent/components/pc-software.tsx) |
+| PC가 여러 대임 | 현재 선택이 없으면 첫 온라인 PC가 선택된다. 대상 PC 이름과 결과가 일치해야 한다. 기본 PC 지정·기억은 024에서 다룬다. | [PC 선택](../../../uneekor-mobileapp/src/features/agent/model/pc-view.ts) · [기본 PC 정책](../remote-control.md#기기-등록과-제어-권한) |
 
 **설계할 부분** · 현재 WPF는 장비 연결·등록·보정이나 버전을 확인할 수 없을 때 여러 원인을 `check_failed` 하나로 전달한다. v7에서 알 수 있는 사유부터 안내한다. 보정 완료·타석 사용 가능 같은 개별 상태는 근거가 없으면 미확인으로 둔다. 019 실기에서 런처 판정과 앱을 대조한 뒤 PC 내부에 남길 진단과 앱에 추가할 정보의 범위를 정한다.
 

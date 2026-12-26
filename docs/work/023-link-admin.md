@@ -15,7 +15,7 @@
 | [로컬 시험](#로컬-시험-실행) | 선택·전체 초기화와 가상 PC의 v4 명령, 장애 재현, [Member 승인·회수](#가상-pc-member-승인과-회수)를 검증했다. | 시험 키와 별도 DB를 사용한다. 아래 초기화 설계와 `/attempts?after=` 예시는 이 환경에 해당한다. |
 | [Windows Agent 배포 시험](023-agent-deployments.md) | 별도 카탈로그와 담당자 키로 DEV 게시·QA 승격·중지·복귀·자동 롤백을 격리 검증했다. | [서울 DEV 실기](023-agent-release.md#서울-dev-복귀-검수)는 기존 PC 한 대가 대상이다. [019 현장 검수본](019-qa-prep.md)은 유지한다. |
 
-서울 개발 서버의 요청 진단에서는 실제 PC를 강제로 단절하거나 접속을 차단할 수 없다. 12월 21일부터 일반·최고 관리자는 [개발자 등록 관리](023-developer-reset.md)와 [DEV Agent 배포](023-agent-release.md#관리자-운용)를 사용할 수 있다. [조회 API](023-seoul-admin.md#조회-api)와 [관리자 인증·변경 API](023-admin-web.md#관리-api)를 구분한다.
+서울 개발 서버의 요청 진단에서는 실제 PC를 강제로 단절하거나 접속을 차단할 수 없다. 12월 21일부터 일반·최고 관리자는 [개발자 등록 관리](023-developer-reset.md)와 [DEV Agent 배포](023-agent-release.md#관리자-운용)를 사용할 수 있다. 12월 26일에는 최고 관리자용 [회사 권한 정책](026-permissions.md#서울-dev-배포와-복구)을 배포했다. [조회 API](023-seoul-admin.md#조회-api)와 [관리자 인증·변경 API](023-admin-web.md#관리-api)를 구분한다.
 
 ### Member 해제 설계
 

@@ -1,10 +1,109 @@
 # 019 런처 종료와 제품별 실행
 
-**2026-12-18 · [선행 작업 · 런처와 Link 연동 분리](019-launcher-refactor.md) · [PC 탭 실행 결과와 장비 상태](#pc-탭-실행-결과와-장비-상태) · [런치모니터 수정본](#런치모니터-수정본-검증과-전달) · [서울 v7 재기동과 등록 초기화](#서울-v7-재기동과-등록-초기화) · [Agent 0.19.2 전달본](#v7-전달-파일) · [Pixel 제품 판정](#pixel-제품-판정)** · [제품 요구사항](../remote-control.md#런처-종료와-게임-실행) · [018 검증 결과](018-unlink.md#검증과-배포-순서) · [인계 현황](../handoff.md)
+**[서울 DEV 배포 · 2026-12-26](026-permissions.md#서울-dev-배포와-복구)** · 권한 정책은 최초 이관 후 DB에서 관리한다. 앱·Agent·런처는 기존 검수본을 유지했다. 아래 기록은 각 검수 시점의 환경을 기준으로 한다.
 
-휴대폰 **PC** 탭에서 선택한 PC의 런처를 안전하게 종료하고, 그 PC에서 지금 사용할 수 있는 제품을 확인한 뒤 원하는 게임을 실행할 수 있게 한다.
+휴대폰 **Agent → PC**에서 런처를 종료하거나 현재 실행할 수 있는 제품을 확인하고 게임을 시작·종료한다. 이전 검수 기록의 PC 탭은 [현재 Agent 탭](README.md#모바일-소스-위치)에 해당한다.
+
+- **현재 검수** · [다음 실기](#다음-실기) · [공유 승인](#승인과-처리-순서) · [사용 상태와 게임 종료](#사용-상태와-게임-종료-검수) · [제품 요구사항](../remote-control.md#런처-종료와-게임-실행) · [인계](../handoff.md)
+- **기기 확인** · [실행 결과와 장비 상태](#pc-탭-실행-결과와-장비-상태) · [런치모니터 수정본](#런치모니터-수정본-검증과-전달) · [Pixel 제품 판정](#pixel-제품-판정)
+- **12월 18일 v7 이력** · [런처와 Link 연동 분리](019-launcher-refactor.md) · [서울 v7 재기동과 등록 초기화](#서울-v7-재기동과-등록-초기화) · [Agent 0.19.2 전달본](#v7-전달-파일) · [018 검증 결과](018-unlink.md#검증과-배포-순서)
 
 **12월 20일 기준** · 서울 v7 배포 및 AIMY 실행 성공을 PC·서버에서 확인했다. 요청한 휴대폰의 결과 표시와 웹 전환·종료 후 갱신, 나머지 제품과 장비 실기는 [12월 21일 검수본](019-qa-prep.md#검수본과-확인-결과)에서 이어간다. 아래 ZIP은 기능별 이전 전달 기록이다.
+
+## 공유 게임 제어 검수
+
+**2026-12-26 · 로컬 v8** · [025 원격 관리](025-game-download.md#게임-공유와-관리-권한)의 기존 PC 등록과 승인 저장소를 재사용한다. 기존 관리 동의는 다른 계정의 게임을 제어할 근거로 쓰지 않는다. 서버·Agent·WPF·런처 웹·앱 모두 현재 작업본에서 확인했다. 격리 검증 당시 서울 DEV는 v7이었다. 이후 서버만 v8로 갱신했다.
+
+### 승인과 처리 순서
+
+1. Owner A가 PC를 등록하고 Member B를 승인한다. PC에서 C로 로그인한 뒤 **Settings → Uneekor Link → 게임 제어 공유**에서 대상과 공개 범위를 확인하고 승인한다. 같은 PC·Owner·런처 계정 조합에서는 재승인 없이 이용하고 같은 화면에서 회수한다. Owner와 로그인 계정이 일치하면 본인은 기존 방식으로 실행한다.
+2. [026의 서버 역할 정책](026-permissions.md)은 최고 관리자가 웹에서 설정하고 A가 앱에서 B별로 조정한다. 초기 `LINK_MEMBER_PERMISSIONS`의 기본 `games`는 실행과 게임 종료에 해당하며 이후에는 각각 변경한다. 다운로드·설치 및 업데이트·런처 종료에는 PC의 기능별 Member 동의와 025 관리 조건도 필요하다. PC의 구성원 관리·등록 해제는 항상 Owner만 할 수 있다.
+3. 앱은 [허용 동작과 개별 조회](../integration/mobile.md#사용-상태와-게임-종료-v8)를 확인한다. 서버가 접수와 시작 허가 직전에 단말과 구성원, 게임 동의, 로그인·인스턴스, 최신 판정을 대조한다. 공유 실행과 모든 게임 종료는 사용자가 확인한 판정 버전이 필요하다. 게임 명령을 새로 접수하면 같은 PC의 이전 제품 조회를 소비한다.
+4. [게임 제어 협상](../api/websocket.md#사용-상태와-게임-종료-v8-프레임) 후 WPF가 전용 허가의 PC·동작·로그인·인스턴스를 확인한다. 현재 런처 계정으로 사용권·설치·업데이트·장비·점유 조건을 확인하고 일반 실행 경로를 따른다. 계정 전환 시 이전 검사를 취소한다. 실제 실행 게임과 공개 가능한 선택 이름은 요청 단말에서 최대 30초간만 확인한다. 상세 결과는 서버 DB와 구독, Agent 저널, 앱 대화 이력에서 제외한다.
+5. 종료 시 WPF가 프로세스·시작 시각·창과 웹의 단독 실행 화면을 대조한다. 웹의 종료 확인 ID를 해당 제품의 종료 알림 및 홈 복귀와 연결한다. 저장 대기와 불일치는 성공으로 표시하지 않는다. 관련 단말은 변경된 판정 버전을 받고 각자 다시 조회한다.
+
+### 격리 시험 결과
+
+| 범위 | 확인 결과 |
+| --- | --- |
+| Rust와 SDK | 작업공간 137건 통과, 측정용 1건 제외. SDK 타입 검사 통과. 중복·미지원 협상, 구성원 재승인, 점유 확인 불가와 사용권 없음, 기존 명령 계약을 확인했다. 기본 모의 시험과 `--shared-pc --game-start`, `--controllers --auto-setup`, `--shared-agent --game-start`에서 v4~v7 호환 및 v8 네 제품의 실행·종료 각 1회를 확인했다. |
+| 두 PC와 두 단말 | `node scripts/game-install/verify-management.mjs --game-control --windows-agent`로 임시 계정·DB·로컬 TLS에서 확인했다. 동일 계정, PC별 별도 승인, A 실행·B 종료와 반대 방향, 동시 요청, 재실행 뒤 이전 종료 거절, 양쪽 구독 갱신, 미승인·회수·재가입, 로그인 변경과 구버전 응답을 대조했다. |
+| PC 제어 | 실제 Agent와 모의 런처에서 등록 QR, 게임 공유 승인·회수, 조회·실행·종료·재조회와 WPF의 잘못된 허가 거절을 확인했다. WPF 격리 빌드는 오류 0건과 경고 8,169건. 사용권 미보유·만료 응답과 장비 미연결 등 WPF 검사 301건 통과. |
+| 025 | Member 기본 차단, 명시적 허용, 다른 단말의 조회 후 최초 요청의 설치 허가 1회, 회수 후 재승인으로 갱신 불가, 게임 승인과 관리 승인 분리를 확인했다. `--windows-agent --cold-launch`에서 모의 런처 완전 종료, 상주 Agent 재기동 요청, 지연 로그인과 기존 관리 승인 복원을 확인했다. 다운로드 시험 120건, 무인 업데이트 모의 시험 32건 및 다섯 시나리오 1,605개 비교 통과. |
+| 모바일과 런처 웹 | 앱 168건, 웹 627건, 양쪽 타입 검사 및 변경 파일 린트 통과. 앱 기존 Axios 경고 1건. Android 번들·arm64 디버그 APK와 개발용 웹 정적 빌드 통과. Windows 긴 경로 문제는 격리용 CMake 3.31.6 설정으로 검증했다. |
+| API | 계약 검사 24건과 정적 파일 18개 로컬 검사 통과. |
+
+격리 출력은 `target/025-service-c0035735/launcher`에 있다. 아래는 이번 검수본의 SHA-256이다. 기존 v8 검수본과 구분한다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| `UneekorLauncher.dll` | `151A64B1D57E036D87C4ADA96A7FA61E469F54818C33BCFEC7CD7AC859436585` |
+| `LinkAgent/UneekorLinkAgent.dll` | `4BFF6AB140546688F3D1129D6C967B31B5360537009A61205F0676377D9F1416` |
+| `static/_next/static/chunks/1-cj0nkh1-q-o.js` | `C93DF8E182B48D3763E29C794C9BA316285624EFD64689F185120932DE1B1B96` |
+
+### Android 두 대와 Windows 격리 검수
+
+**2026-12-26 · 로컬 v8** · 실제 휴대폰은 USB 디버깅 목록에 없었다. AppTeam PC의 기존 런처 `CD375B87`와 상주 Agent `77303A2C`는 위 v8 검수본과 다르다. 설치본과 등록·승인, 서울 DEV는 유지했다. 검수에 사용한 계정은 임시 계정이며 회사 로그인과 실제 장비 사용권은 검수하지 않았다.
+
+1. [Windows 검수 호스트](../../windows/VerifyWpf/SettingsPage.cs)는 현재 런처의 WPF와 WebView2 설정 화면을 사용한다. QR 생성과 **게임 제어 공유**를 각각 버튼 문구와 항목 제목으로 구별한다. 같은 **공유 승인** 문구를 사용하는 Member 원격 관리는 변경하지 않는다.
+2. [두 앱 검수](../../scripts/game-install/verify-shared-android.mjs)는 임시 Android 31 x86_64 에뮬레이터 두 대에 검수용 앱을 설치한다. 로그인과 QR은 각 앱에서 처리한다. [검수 순서](../../scripts/game-install/shared-android-flow.mjs)는 승인·계정 변경 전후에 별도 새로고침 없이 양쪽 앱이 표시한 내용을 확인한다. 타석 점유 변경은 시험 신호다.
+3. 장비가 없는 상태에서 실제 WPF의 실행 차단을 먼저 확인한다. 이후 같은 임시 등록을 [모의 런처](../../windows/Verify/Program.cs)에서 이어받아 A·B의 VIEW 명령을 확인한다. 앱 창과 서버의 접수 기록, 모의 런처가 처리한 횟수를 구별한다. 실제 게임 창과 홈 복귀 확인은 [다음 실기](#다음-실기)에 남긴다.
+
+**10:50~10:54 KST · 격리 검수 통과**
+
+| 구간 | 관찰 결과 |
+| --- | --- |
+| QR와 승인 | 두 앱이 서로 다른 단말 ID로 로그인하고 각자 카메라로 QR을 읽었다. C의 설정에서 A의 Owner 등록을 확인했다. B가 신청만 한 상태에서 B의 PC 목록은 비어 있었다. A가 앱에서 승인한 뒤 같은 PC에 B의 Member 역할이 표시됐다. |
+| 게임 공유와 상태 | 025 원격 관리만 승인하면 양쪽에서 게임 공유가 필요하다고 안내했다. C가 게임 공유를 승인한 뒤 장비 미선택으로 실행 버튼이 없었다. 사용 중과 빈 타석 신호가 바뀔 때 양쪽이 자동 재조회했다. |
+| 계정 변경과 회수 | 다른 런처 계정으로 바꾸거나 C가 게임 공유를 회수하면 두 화면에서 이전 상세가 사라졌다. C로 복귀하면 기존 승인이 복원됐다. 회수와 재승인 뒤에도 새로 조회했다. 이 구간에서 게임 명령은 0건이었다. |
+| VIEW 모의 동작 | A 시작 → B 종료, B 시작 → A 종료 후 양쪽의 선택된 플레이어·타석 상태·시작 또는 종료 버튼이 일치했다. 이후 동시 시작과 동시 종료는 각각 B의 명령 한 건만 접수됐다. 전체 서버 성공 6건이 모의 런처의 시작 3회·종료 3회와 일치했다. |
+| Member 회수 | B가 VIEW 시작 확인창을 열어 둔 동안 A가 앱에서 B의 권한을 회수했다. B의 확인창과 PC가 사라지고 A의 제어는 유지됐다. 추가 시작은 0건이었다. |
+
+WebView2에서는 별도의 모의 이벤트로 네 제품의 실행 화면과 홈 이동 요청을 확인했다. [권한 회수와 대기 명령](../../scripts/game-install/check-game-control.mjs)은 별도 로컬 시험으로 재검증했다. Android 화면을 읽는 데 걸리는 시간이 포함되므로 동기화 지연을 실측한 결과로 쓰지 않는다. 검수 종료 후 에뮬레이터와 임시 프로필을 정리하고 기존 Agent가 같은 프로세스로 유지된 것을 확인했다.
+
+로컬 기록은 `target/shared-019-android/shared-pc-20261226.html`의 17쌍과 `screens/5f321965-5d1c-4546-8369-4211b4e1d8f5`에 있다. SHA-256 앞 8자 기준으로 `target/debug/link-server.exe`는 `6D10278F`, `target/pilot-f75869fe/Build/Debug/UneekorLauncher.dll`은 `DD5BFE39`, 검수용 Release Agent DLL은 `069B5F02`, 임시 Android APK는 `37296C08`이다. 모의 게임 단계에서는 Debug Agent DLL `30CD8456`과 VerifyShared 런처 DLL `CEF408FB`을 사용했다.
+
+재검증에는 [로컬 TLS·공유 PC 준비](../legacy.md#pc-공유-로컬-검증)와 [격리 WPF 빌드](../legacy.md#pc-공유-wpf와-webview2-검증)의 `LINK_WPF_DIR`, `LINK_TEST_ARTIFACTS`를 사용한다. 같은 출력 경로에 Debug Agent, VerifyShared, VerifyWpf와 `VERIFY_WPF`용 Release Agent를 준비한다. Android SDK의 API 31 Google APIs x86_64 이미지, CMake 3.31.6과 인접 앱의 오프라인 Gradle 캐시가 필요하다. 에뮬레이터 포트 5580·5582와 Metro 포트 18081을 비우고 `node scripts/game-install/verify-shared-android.mjs`를 실행한다. 화면 기록은 검수 출력의 `screens` 아래 실행별로 분리한다.
+
+### 다음 실기
+
+- 장비와 유효한 사용권을 갖춘 격리 타석에서 VIEW부터 확인한다. A·B 단말로 025 승인만 있을 때 교차 게임 제어가 차단되는지 보고, C가 게임 공유를 승인한 뒤 양방향으로 실행·종료한다. GameDay·Refine+·AIMY에도 [동일한 실기 순서](#실기-순서)를 적용한다.
+- PC와 휴대폰에서 동시에 종료해 창 닫기 1회, 프로세스 소멸, 웹의 실행 해제와 홈 복귀, 두 단말의 빈 타석 갱신을 확인한다. 저장 대기·화면 불일치·같은 제품 재실행 시 이전 요청으로 강제 종료하거나 성공 처리하면 실패다.
+- PC 로그인 변경과 승인 회수, B의 권한 회수 시 상세·확인창·대기 명령을 폐기하고 재승인 후 새로 조회한다. 실제 인증 정보나 다른 계정의 이메일, UID 및 사용권 원문이 표시되면 실패다. 사용 중인 PC 교체와 배포에는 별도 승인이 필요하다.
+
+## 사용 상태와 게임 종료 검수
+
+**2026-12-26 · 동일 계정 기준의 초기 로컬 v8 구현과 격리 검사 완료 · 실제 게임과 타석 검수 대기**. 서울 DEV는 기존 v7이다. 서버 게시, 검수 PC 교체와 휴대폰 설치는 진행하지 않았다. [앱 계약](../integration/mobile.md#사용-상태와-게임-종료-v8)과 [런처 웹 동기화](../integration/launcher.md#게임-종료와-홈-복귀)를 함께 적용한다.
+
+- **사용 상태**는 런처의 현재 게임 창과 타석 사용 신호를 대조한다. 등록된 요청 단말이 런처와 같은 계정일 때만 제품 조회 상세에서 최대 30초간 확인한다. 단독 실행을 식별한 경우에만 런처에서 선택한 플레이어의 표시 이름을 제공한다. 실제 타격자는 식별하지 않는다. 이름은 구독, 서버 명령 이력, Agent 저널과 앱 대화 이력에 저장하지 않는다.
+- **게임 종료**는 등록된 Owner가 단독 실행 중인 제품을 확인한 뒤 요청한다. 서버는 조회한 단말과 판정 버전, 권한, 실행 인스턴스를 확인한다. WPF는 동일한 프로세스와 웹 실행 화면을 재확인한 후 주 창에 정상 닫기를 한 번 요청한다. 기존 종료 감시가 처리하는 동안 웹에서 중복 종료를 막는다. 게임 종료와 웹의 홈 복귀가 모두 확인돼야 성공이다. 저장 확인이나 웹 응답이 남으면 강제 종료와 자동 재요청을 하지 않는다.
+- **PC에서 먼저 종료**하면 조회 판정이 바뀐다. 런처 웹에서 직접 닫을 때는 기존 종료 보고 후 해당 프로세스와 게임 창이 사라졌는지 확인하고 점유를 해제한다. 휴대폰은 새 판정으로 제품을 조회한다.
+
+### 로컬 확인 결과
+
+| 대상 | 결과 |
+| --- | --- |
+| Link 서버·SDK | Rust 검사 134건 통과, 기존 측정용 1건 제외. SDK 타입 검사, 기본 모의 시험과 `--shared-pc --game-start` 통과. 다른 단말·Member의 권한, 조회 만료, 중복, 허가 직전 대상 변경, 미확인과 v7 격리를 확인했다. |
+| Windows | `--shared-agent --game-start`에서 실제 Agent와 모의 WPF를 연결해 네 제품의 실행·종료 각 1회와 저널 비저장을 확인했다. WPF 판정 및 동시 작업 차단 검사 301건 통과. 격리 빌드 오류 0건, WPF 경고 8,169건. |
+| 런처 웹 | 소프트웨어·실행 화면·플레이어 테스트 618건, 린트와 개발용 정적 빌드 통과. 종료 알림과 홈 이동의 순서를 바꾸고 PC·휴대폰 중복 요청과 해제를 확인했다. |
+| 모바일 | Agent·Link·PC 테스트 166건과 전체 타입 검사 통과. 취소, 만료, 이전 판정 폐기, 이력에서 이름 제외를 확인했다. 변경 파일 린트 오류 0건, 기존 Axios 경고 1건. |
+| API 문서 | 계약 테스트 24건과 정적 파일 18개 로컬 검사 통과. |
+
+검수용 폴더는 `target/025-service-34ec56cd/launcher`다. `scripts/game-install/build-launcher-service.ps1 -StageOnly`로 만들었다. 아래 값은 해당 폴더의 SHA-256이다.
+
+| 상대 경로 | SHA-256 |
+| --- | --- |
+| `UneekorLauncher.dll` | `F4431A9AACDE616A95D1959816CBE5EFED7A03E58C42AFA07CBDF10446D279BB` |
+| `LinkAgent/UneekorLinkAgent.dll` | `0F76AED47EC99589E018659EC00695385D64AF2529AF09D6BFB37F42DA9453C8` |
+| `static/_next/static/chunks/0k97kk3h85ue7.js` | `9FE83174655A9AAF31C7AD6682562DC4C8FE358833B1E9FEB6F1986E0DA9B4ED` |
+
+### 실기 순서
+
+1. 장비와 사용권이 있는 빈 격리 타석에서 로컬 v8 서버, 등록된 Owner 휴대폰과 같은 계정의 검수용 런처를 연결한다. VIEW부터 시작해 GameDay, Refine+, AIMY에서 반복한다. 기존 검수 PC 교체와 서울 배포는 별도 승인이 필요하다.
+2. 비어 있음, 사용 중, 미확인을 구분한다. 선택한 표시 이름이 한 명·여러 명일 때의 앱과 런처를 대조한다. 선택 없음, 동반 실행과 타석 점유만 감지한 경우에 이름을 추정하지 않는지 확인한다.
+3. 앱에서 PC·제품을 확인하고 취소하면 닫기 0회다. 승인 시 닫기와 종료 보고 각 1회, 게임 프로세스 종료, 웹 실행 표시 해제와 홈 복귀, 앱 성공 및 최신 조회를 대조한다. 런처와 Agent는 살아 있어야 한다.
+4. PC의 게임 창과 웹에서 먼저 닫기, 양쪽 동시 요청, 같은 제품 재실행, 다른 제품 전환을 각각 확인한다. 이전 조회로 새 게임을 닫거나 종료를 중복 보고하면 실패다.
+5. 계정 변경, Windows 잠금, 승인 없는 단말, 동반 실행, 웹 제품 불일치와 구버전 웹에서는 원격 닫기 0회다. 저장창 취소나 종료 후 웹 응답 유실은 성공으로 기록하지 않는다. 다음 조회로 실제 상태를 확인한다.
 
 ## PC 탭 실행 결과와 장비 상태
 
@@ -27,7 +126,7 @@
 
 - **기존 v7 앱** · 모바일 `jongmin/new-app-test`의 수정 전 커밋 `7d993b76`에서 HTTP 클라이언트와 실행 버튼 판정 코드를 따로 읽었다. 로컬 HTTPS 서버와 모의 Agent에서 v6 → v7 협상, 등록 단말 확인, 제품별 라이선스·실행 조건 조회와 GameDay·VIEW·Refine+·AIMY 실행 요청 및 결과를 검증했다. Owner 외 요청과 같은 판정 재사용은 거부됐다. 기존 앱에서도 이 기능은 유지된다. v6 고정 앱은 제품 조회까지만 가능하다. `hj/new-app-test`의 `1a8dd335` 커밋과 당시의 v7 지원 미커밋 작업본을 구분한다.
 - **Windows** · [제품 상태 감시](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Software.cs)에서 30초가 지나도 제품 창과 마지막 창이 사라진 뒤 런처가 점유를 해제하는 시점을 계속 비교한다. 기존 Agent가 `launcher_status`를 보내고 서버는 구독 목록의 `software_revision`을 바꾼다. 제품별 결과와 사용권은 단건 조회에만 남는다. 별도 게임 종료 명령이나 강제 종료는 없다.
-- **수정 앱** · [PC 탭](../../../uneekor-mobileapp/src/features/pc/components/pc-software.tsx)과 [제품 조회 훅](../../../uneekor-mobileapp/src/features/pc/use-pc-software.ts)은 연결된 화면에서 선택한 PC만 다시 조회한다. 조회 중 여러 신호가 오면 마지막 조건으로 한 번 조회한다. 화면 이탈·연결 단절 후에는 늦은 응답을 버리고 복귀할 때 최신 목록으로 다시 확인한다. 기존 앱은 수동 갱신할 수 있다. `pc.command-started`는 작업본에 이미 과거형이었다. 기존 제품명과 관찰 시각 표시도 유지했다.
+- **수정 앱** · [PC 탭](../../../uneekor-mobileapp/src/features/agent/components/pc-software.tsx)과 [제품 조회 훅](../../../uneekor-mobileapp/src/features/agent/use-pc-software.ts)은 연결된 화면에서 선택한 PC만 다시 조회한다. 조회 중 여러 신호가 오면 마지막 조건으로 한 번 조회한다. 화면 이탈·연결 단절 후에는 늦은 응답을 버리고 복귀할 때 최신 목록으로 다시 확인한다. 기존 앱은 수동 갱신할 수 있다. `pc.command-started`는 작업본에 이미 과거형이었다. 기존 제품명과 관찰 시각 표시도 유지했다.
 - **장비** · [센서 표본](../../../uneekor-launcher/UneekorLauncher/Link/MonitorSource.cs)은 연결·해제 모두 같은 모델과 일련번호로 3초까지 인정한다. 오래된 동일 장비 표본은 읽기 전용 확인으로 넘긴다. [선택 타석](../../../uneekor-launcher/UneekorLauncher/Software/Availability/SelectedMonitor.cs)은 만료나 손실 후 새 센서 식별과 기존 어댑터·물리 주소가 함께 일치해야 복구한다. EYE MINI는 같은 일련번호 방송을 대조하고 YT·EYE XO Pro Max는 인증된 연결을 읽는다. 기존 활성 스캔과 오너 등록·보정·사용권 확인은 유지한다. IP 응답만으로 실행을 허용하지 않는다. 센서 시작이나 PC 전체 스캔은 요청하지 않는다.
 - **검증** · WPF 일반·전달용 x64 Debug 빌드 성공, 기존 경고 남음. [판정 검사](../../../uneekor-launcher/tests/GameAvailability/Program.cs) 243건, [모바일 자동 조회](../../../uneekor-mobileapp/tests/pc-software.cjs) 포함 45건, 모바일 TypeScript·ESLint·Prettier 통과. 로컬 [v7 모의 PC](../../scripts/account-qr/shared-pc.mjs)에서 실행 이력 유지와 이전 상세 무효화, [격리 WPF와 WebView2](../../scripts/account-qr/shared-wpf.mjs)에서 제품 조회 캐시 없이 점유와 해제 신호가 구독에 도착하는 것을 확인했다. 기본 모의 실행과 개발 문서 검사 23건도 통과했다. 서울 서버, 설치된 Agent와 실행 중인 런처, 모바일 설치본은 바꾸지 않았다.
 
@@ -36,14 +135,14 @@
 ### 1. AIMY 실행 결과 문구
 
 - **관찰** · 서울 v7에서 13:18:19 KST에 AIMY 창이 확인돼 `aimy.start`가 `succeeded / aimy_running`으로 끝났다. 이후 검수 PC에서는 AIMY 프로세스와 일치하는 Unreal 창이 각각 0개였다. 019 모바일 검수 기준인 `hj/new-app-test`에서는 이 성공 결과를 **“It’s running on the PC.”**로 표시한다.
-- **수정안** · 네 제품에 공통으로 쓰는 `pc.command-started`를 **“Started on the PC.”**처럼 과거형으로 표시한다. 최신 대상 브랜치에 **“The game started on the PC.”**가 이미 들어 있다면 문구를 유지하고 실제 QA 앱 반영 여부를 확인한다. [명령 결과](../../../uneekor-mobileapp/src/features/pc/model/command-message.ts)에 제품 이름과 기존 `observed_at_ms`가 함께 표시되는지 확인하고, 앱을 다시 열었을 때도 같은 결과와 시각을 보여준다. 이미 실행 중인 창을 확인해 끝난 명령에는 기존 과거형 문구를 쓴다.
-- **현재 상태** · 소프트웨어 목록의 **Running**은 성공 이력과 독립적으로 [최근 `software.status`의 제품 상태](../../../uneekor-mobileapp/src/features/pc/use-pc-software.ts)에서 가져온다. AIMY를 PC에서 닫은 뒤 이전 성공 이력은 남고, 새로 조회한 항목에서는 **Running**이 사라져야 한다. 이력 복구로 제품을 다시 실행하지 않는다.
+- **수정안** · 네 제품에 공통으로 쓰는 `pc.command-started`를 **“Started on the PC.”**처럼 과거형으로 표시한다. 최신 대상 브랜치에 **“The game started on the PC.”**가 이미 들어 있다면 문구를 유지하고 실제 QA 앱 반영 여부를 확인한다. [명령 결과](../../../uneekor-mobileapp/src/features/agent/model/command-message.ts)에 제품 이름과 기존 `observed_at_ms`가 함께 표시되는지 확인하고, 앱을 다시 열었을 때도 같은 결과와 시각을 보여준다. 이미 실행 중인 창을 확인해 끝난 명령에는 기존 과거형 문구를 쓴다.
+- **현재 상태** · 소프트웨어 목록의 **Running**은 성공 이력과 독립적으로 [최근 `software.status`의 제품 상태](../../../uneekor-mobileapp/src/features/agent/use-pc-software.ts)에서 가져온다. AIMY를 PC에서 닫은 뒤 이전 성공 이력은 남고, 새로 조회한 항목에서는 **Running**이 사라져야 한다. 이력 복구로 제품을 다시 실행하지 않는다.
 
 ### 2. 런치모니터 새로고침
 
 **14:31 KST 재확인** · 검수 PC에서 실행 중이던 일반 Debug DLL은 `6B0CE593…7412`다. 기존 `ObserveReachability`가 있고 선택 타석 재시도와 새 게임 시작 알림은 없었다. 같은 DLL을 참조한 기존 판정 시험에서 무응답 한 번 뒤 같은 장비가 23번 응답해도 `device_disconnected`가 유지됐다. PC 웹의 활성화된 장비 표시와 휴대폰의 제품별 연결 사유는 이때 다를 수 있다. 당시 휴대폰은 연결되지 않았고 로컬 로그에 제품별 반환 사유가 없어 해당 시점의 원인은 단정할 수 없다. 새 WPF 검수 시 PC 웹과 휴대폰 두 화면의 시각과 결과를 먼저 기록한다. 스캔이 만료됐거나 단절이 확정된 뒤 네트워크 응답만 돌아오면 동일 장비 확인이 필요하다.
 
-**확인한 경로** · PC 탭의 장비 카드 새로고침은 [`device.status`](../../../uneekor-mobileapp/src/features/pc/components/pc-linked.tsx)로 관찰을 요청하고, 카드의 문구는 구독으로 들어온 `devices[].monitor`에서 결정한다. **Check software**는 [`software.status`](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Software.cs)로 제품별 차단 사유를 받는다. 서울 기록의 13:12:14 KST 장비 조회는 `device_reachable`이었고, 인접한 제품 조회에는 완료 코드만 남았다. 제보 당시 두 화면의 실제 사유는 실기에서 대조해야 한다.
+**확인한 경로** · PC 탭의 장비 카드 새로고침은 [`device.status`](../../../uneekor-mobileapp/src/features/agent/components/pc-linked.tsx)로 관찰을 요청하고, 카드의 문구는 구독으로 들어온 `devices[].monitor`에서 결정한다. **Check software**는 [`software.status`](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Software.cs)로 제품별 차단 사유를 받는다. 서울 기록의 13:12:14 KST 장비 조회는 `device_reachable`이었고, 인접한 제품 조회에는 완료 코드만 남았다. 제보 당시 두 화면의 실제 사유는 실기에서 대조해야 한다.
 
 **오표시 후보** · [기존 장비 감시](../../../uneekor-launcher/UneekorLauncher/Link/MonitorSource.cs)는 연결됨 표본의 신선도를 검사하지만 해제 표본에는 같은 검사를 적용하지 않는다. 같은 장비의 오래된 해제 표본이 남아 있으면 수동 조회도 이를 그대로 사용해 새 확인 단계로 가지 않을 수 있다. 별도로 [제품 판정](../../../uneekor-launcher/UneekorLauncher/Software/Availability/MonitorScan.cs)은 센서 상태나 연결 손실 횟수가 달라지면 이전 활성 스캔을 사용할 수 없다. 기존 수정본이 해결한 일시적인 고정 IP 무응답과, 센서가 실제로 복구됐지만 활성 스캔이 갱신되지 않는 경우를 따로 재현한다.
 
@@ -70,7 +169,7 @@
 
 | 경로 | 실제 확인 내용 |
 | --- | --- |
-| 휴대폰 [소프트웨어 새로고침](../../../uneekor-mobileapp/src/features/pc/use-pc-software.ts) | `software.status` → [CheckSoftwareForLink](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Software.cs) → [AvailabilityQuery](../../../uneekor-launcher/UneekorLauncher/Software/Availability/AvailabilityQuery.cs). 사용권과 등록 목록을 다시 읽지만 장비 연결은 기존 [스캔과 센서 관찰](../../../uneekor-launcher/UneekorLauncher/Software/Availability/LocalChecks.cs)로 판단한다. [앱 문구](../../../uneekor-mobileapp/src/features/pc/model/pc-manage.ts)는 `device_disconnected`에 해당한다. |
+| 휴대폰 [소프트웨어 새로고침](../../../uneekor-mobileapp/src/features/agent/use-pc-software.ts) | `software.status` → [CheckSoftwareForLink](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Software.cs) → [AvailabilityQuery](../../../uneekor-launcher/UneekorLauncher/Software/Availability/AvailabilityQuery.cs). 사용권과 등록 목록을 다시 읽지만 장비 연결은 기존 [스캔과 센서 관찰](../../../uneekor-launcher/UneekorLauncher/Software/Availability/LocalChecks.cs)로 판단한다. [앱 문구](../../../uneekor-mobileapp/src/features/agent/model/pc-manage.ts)는 `device_disconnected`에 해당한다. |
 | 휴대폰 장비 상태 | 별도 `device.status`와 주기적 [장비 감시](../../../uneekor-launcher/UneekorLauncher/Link/MonitorSource.cs)는 양쪽 타석 중 하나라도 응답하면 `reachable`을 표시할 수 있다. 이 값은 선택한 장비의 등록이나 실제 연결을 보장하지 않는다. |
 | PC 직접 시작 | [런처 홈](../../../uneekor-launcher-web/src/features/device/lib/launch-monitor-check.ts)에서 등록·활성화·보정을 확인한 뒤 [시작 요청](../../../uneekor-launcher-web/src/features/software/actions/start-software.ts)을 보낸다. [StartSoftware](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Software.cs)는 [CheckLauchMonitor](../../../uneekor-launcher/UneekorLauncher/WebViewModule/Module/Devices.cs)로 지금 응답하는지 다시 검사한다. 고정 IP 장비는 현재 오른쪽 타석을 [기본 200ms, 최대 10회](../../../uneekor-launcher/UneekorLauncher/Network/Util.cs) 확인한다. |
 | 휴대폰 게임 시작 | [StartProductForLink](../../../uneekor-launcher/UneekorLauncher/Link/Wpf/MainWindow.Game.cs)도 최종적으로 같은 `StartSoftware`를 부른다. 그 전에 제품 판정이 막히면 버튼이 없고, 시작 직전 별도 장비 검사에서도 거절될 수 있다. |
@@ -144,7 +243,7 @@ PC의 [`startSoftware` 요청](../../../uneekor-launcher/UneekorLauncher/ViewMod
 
 **12월 18일 소스 기준** · 서울 검증은 Link `c0660fc`, WPF `f5c35d2`, 런처 웹 `0cdab8cd5`, 모바일 `hj/new-app-test`의 `1a8dd335` 기반 작업본으로 진행했다. 이후 로컬 커밋은 서버·프로토콜 `ba17aaa`, SDK `e17c731`, Windows Agent `b997668`, WPF `37434eb`, 모바일 `7683483f`였다. 커밋할 때 서울 서비스와 설치본은 변경하지 않았다.
 
-**앱 복구 검수** · `uneekor-mobileapp`의 `jongmin/new-app-test`에서 명령 이력과 복구 테스트는 `e3b9c1c9`, 게임 상태 갱신은 `7683483f`다. 당시 `jongmin/fix`의 22개 파일은 스태시 `bb53ac66`에 남겼다. 초기화 전에는 기본 Agent 0.19.2와 일반 Debug, Pixel Link QA, `target/check-021/launcher-web`의 분리한 웹 소스를 사용했다. [이전 LinkSharedTrial 프로필](015-real-launcher.md#1-일반-debug-연결-이력과-재시작-방법)과 구분한다.
+**앱 복구 검수** · `uneekor-mobileapp`의 `jongmin/new-app-test`에서 명령 이력과 복구 테스트는 `e3b9c1c9`, 게임 상태 갱신은 `7683483f`다. 당시 `jongmin/fix`의 22개 파일은 스태시 `bb53ac66`에 남겼다. 초기화 전에는 기본 Agent 0.19.2와 일반 Debug, Pixel Link QA, `target/check-021/launcher-web`의 분리한 웹 소스를 사용했다. [이전 LinkSharedTrial 프로필](../archive/015-real-launcher.md#1-일반-debug-연결-이력과-재시작-방법)과 구분한다.
 
 ## v7 전달 파일
 
@@ -163,7 +262,7 @@ PC의 [`startSoftware` 요청](../../../uneekor-launcher/UneekorLauncher/ViewMod
 
 2026-12-17 KST · 등록된 Owner만 종료와 게임 시작을 요청할 수 있다. 승인된 Member는 기존 창 제어와 상태 조회, 런처 로그인 계정이 같을 때 제품 조회를 할 수 있다. 사용자 요청에 따라 이번 배포 범위는 네 제품의 원격 실행까지다. OTP 변경과 게임 종료는 포함하지 않는다.
 
-- **모바일** · 기존 작업을 보존하고 `hj/new-app-test`의 `1a8dd335`를 기준으로 검증했다. [PC 탭](../../../uneekor-mobileapp/src/features/pc/components/pc-software.tsx)과 [앱 요청](../../../uneekor-mobileapp/src/data/client/link.ts)은 첫 목록에서 v7 지원을 확인하고, 해당 제품을 실행할 수 있는 Owner에게 PC와 제품을 다시 확인한다. 승인된 Member와 v6에는 실행 버튼이 없다. 타입 검사와 관련 48건이 통과했다. 린트는 오류 없이 기존 Axios import 경고 1건이 있다.
+- **모바일** · 기존 작업을 보존하고 `hj/new-app-test`의 `1a8dd335`를 기준으로 검증했다. [PC 탭](../../../uneekor-mobileapp/src/features/agent/components/pc-software.tsx)과 [앱 요청](../../../uneekor-mobileapp/src/data/client/link.ts)은 첫 목록에서 v7 지원을 확인하고, 해당 제품을 실행할 수 있는 Owner에게 PC와 제품을 다시 확인한다. 승인된 Member와 v6에는 실행 버튼이 없다. 타입 검사와 관련 48건이 통과했다. 린트는 오류 없이 기존 Axios import 경고 1건이 있다.
 - **검증** · Rust 45건과 기본 모의 연동, 문서 23건, v7 자동 등록으로 공유 PC·Agent·WPF 검증을 통과했다. 이와 별도로 앱의 실제 TypeScript 요청 코드에 시험용 로그인과 HTTP 어댑터를 연결하고, 루프백 HTTPS의 Rust 서버와 모의 Agent로 종료와 네 제품 시작, 단말·Owner 검증, 같은 키 재전송과 새 조회 없는 재실행 거절을 확인했다. Windows 전달용 WPF 189건과 설치·재설치·키 보존 검사도 통과했다.
 - **실기 범위** · 별도 Android 앱에 USB용 검증 빌드를 설치하고 개발 번들을 불러왔다. 시험용 Windows 런처와 Agent, 별도 DB로 시작했다. 실기 DB 점검 때 등록 PC와 명령은 각각 0건이었다. 실계정 사용권·장비·제품별 실행 창은 미검증이다.
 - **서울** · AWS 재로그인과 대상 주소 일치, HTTPS 204를 확인했다. SSH는 기존 관리망에서만 허용한다. [전환 스크립트](../../deploy/shared/upgrade-019-v7.sh)는 기존 019에서 출발해 [등록·명령 대조](../../deploy/shared/check-019-v7.py)와 DB 복제본 점검을 수행한다. `migration-019.py`의 백업과 복제본 기동 함수를 사용한다. 전환 전 후보와 설치된 서버를 구분한다. v7 명령을 받은 뒤에는 새 바이너리와 최신 DB를 유지하고 `019-games.conf`만 제거해 기능을 끈다.
@@ -345,7 +444,7 @@ PC 탭 진입·복귀, 대상 PC 변경, 수동 새로고침 때 조회한다. P
 
 **2차 구현** · [v6 계약](../api/websocket.md#제품-조회와-개인정보)에 따라 Agent 0.19.1과 지원 서버가 `Link-Protocol: 6`을 주고받는다. v5 응답 또는 헤더가 없는 서버는 각각 v5·v4로 연결한다. 앱은 HTTP에 같은 버전 헤더를 보내고 `?version=6`으로 구독한다. 지원 PC의 `software.status`와 `launcher.control.software_revision`이 모두 있을 때만 [조회](../integration/mobile.md#이-pc의-소프트웨어)한다. 구독·명령 접수 응답에는 제품 상세를 포함하지 않는다.
 
-**3차 구현** · `shared-pc` 서버에서 `LINK_GAME_START=1`을 설정하면 v7을 허용한다. `LINK_WINDOW_CONTROLS_ONLY=1`은 v4만 허용한다. [v2·v3 GameDay 시험](010-launcher-controls.md)은 기존 동작을 유지한다.
+**3차 구현** · `shared-pc` 서버에서 `LINK_GAME_START=1`을 설정하면 v7을 허용한다. `LINK_WINDOW_CONTROLS_ONLY=1`은 v4만 허용한다. [v2·v3 GameDay 시험](../archive/010-launcher-controls.md)은 기존 동작을 유지한다.
 
 - [기존 명령 제출](../integration/mobile.md#명령-제출과-결과-확인)과 동일하게 `POST /shared/v1/commands`에 Bearer, `Client-Id`, `Link-Controller-Token`을 사용한다. 실행 명령은 `gameday.start`, `view.start`, `refine_plus.start`, `aimy.start`다. 제품별 고정 명령과 빈 `args`를 사용해 임의 경로·실행 인자를 받지 않는다.
 - `Link-Protocol: 7`을 사용하는 [요청·접수 예시](../integration/mobile.md#요청과-접수-예시)와 [상태별 응답 예시](../integration/mobile.md#진행-상태와-결과-복구)를 사용한다. 같은 키로 다른 제품을 요청하면 거절한다.
