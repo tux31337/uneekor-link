@@ -1,6 +1,7 @@
 export type StartAction = `${Product}.start`;
+export type StopAction = `${Product}.stop`;
 export type Action = 'launcher.open' | 'launcher.minimize' | 'launcher.maximize' | 'launcher.status' | 'device.status'
-    | 'launcher.exit' | 'software.status' | 'gameday.status' | StartAction;
+    | 'launcher.exit' | 'software.status' | 'gameday.status' | StartAction | StopAction;
 export type CommandState = 'accepted' | 'delivered' | 'running' | 'succeeded' | 'failed' | 'expired' | 'unknown';
 export type Outcome = 'simulated_window_visible' | 'window_visible' | 'session_locked' | 'simulator_busy'
     | 'window_normal' | 'window_tray' | 'window_minimized' | 'window_maximized' | 'window_state_unconfirmed'
@@ -10,6 +11,7 @@ export type Outcome = 'simulated_window_visible' | 'window_visible' | 'session_l
     | 'device_reachable' | 'device_unreachable' | 'device_not_configured' | 'device_status_unknown'
     | `${Product}_running` | `${Product}_already_running` | SoftwareReason
     | 'conditions_changed' | 'start_failed' | 'start_unconfirmed'
+    | 'game_stopped' | 'stop_failed' | 'stop_unconfirmed'
     | 'gameday_stopped' | 'gameday_not_installed' | 'gameday_license_unverified'
     | 'gameday_update_required' | 'gameday_start_failed' | 'gameday_unconfirmed'
     | 'occupancy_unknown' | 'window_not_visible' | 'start_deadline_elapsed' | 'disconnected_before_start' | 'interrupted';
@@ -30,6 +32,9 @@ export interface LauncherStatus {
 }
 
 export interface Device {
+    permission_revision?: string;
+    install_allowed?: boolean;
+    status_hidden?: boolean;
     id: string;
     role?: 'owner' | 'member';
     owner_hint?: string;
@@ -40,12 +45,14 @@ export interface Device {
     supported_actions: Action[];
     game_install?: boolean;
     game_download?: boolean;
+    game_control?: { state: 'approval_required' | 'approved'; revision: string };
+    management?: { state: 'approval_required' | 'approved' | 'account_mismatch'; revision: string };
     /** Current session only. Older servers, offline PCs and expired observations yield null. */
     monitor: MonitorStatus | null;
     launcher: LauncherStatus | null;
 }
 
-export type DownloadProduct = 'gameday' | 'view' | 'refine' | 'refine_plus';
+export type DownloadProduct = 'gameday' | 'view' | 'refine' | 'refine_plus' | 'aimy';
 
 export interface DownloadOffer {
     product: DownloadProduct;
@@ -90,16 +97,33 @@ export type GameDownload = Omit<GameInstall, 'operation' | 'job'> & {
 };
 
 export type ViewSetup = { action: 'setup'; request_key: string; release_id: 'view-release-setup-2026.7.30' };
+export type GameDaySetup = { action: 'setup'; request_key: string; release_id: 'gameday-release-setup-2026.11.9' };
+export type RefineSetup = {
+    action: 'setup';
+    request_key: string;
+    release_id: 'refine-release-setup-2.4.3' | 'refine_plus-release-setup-2.4.3';
+};
 export type RefineUpdate = { action: 'update'; request_key: string; release_id: 'refine_plus-release-update-2.4.3' };
-export type SoftwareDownload = Omit<GameDownload, 'release_id' | 'total' | 'job' | 'install_supported'> & {
+type TrialRelease<K extends 'setup' | 'update'> =
+    | `${'refine' | 'refine_plus'}-release-${K}-2.4.3`
+    | `view-release-${K}-2026.7.30`
+    | `gameday-release-${K}-2026.11.10`
+    | `aimy-release-${K}-1.0.1`;
+export type ProductTrialRequest = {
+    [K in 'setup' | 'update']: { action: K; request_key: string; release_id: TrialRelease<K> };
+}['setup' | 'update'];
+export type SoftwareDownload = Omit<GameDownload, 'release_id' | 'total' | 'job' | 'install_supported' | 'simulated'> & {
     install_supported: boolean;
     setup_release?: ViewSetup['release_id'];
+    gameday_setup_release?: GameDaySetup['release_id'];
+    refine_setup_release?: RefineSetup['release_id'];
+    refine_setup_blocked?: 'service_unavailable' | 'previous_install' | 'install_conflict' | 'software_running' | 'release_changed';
     update_release?: RefineUpdate['release_id'];
     job: GameDownload['job'] | GameInstall['job'];
     catalog?: DownloadCatalog;
     release_id: string | null;
     total: number | null;
-};
+} & ({ simulated: false; trial_releases?: never } | { simulated: true; trial_releases: ProductTrialRequest['release_id'][] });
 
 export interface Command {
     id: string;
@@ -120,6 +144,10 @@ export function startAction(product: Product): StartAction {
     if (!products.includes(product)) throw new Error('Invalid Link product');
     return `${product}.start`;
 }
+export function stopAction(product: Product): StopAction {
+    if (!products.includes(product)) throw new Error('Invalid Link product');
+    return `${product}.stop`;
+}
 export type SoftwareReason = 'login_required' | 'account_mismatch' | 'license_required' | 'refine_only'
     | 'not_installed' | 'update_required' | 'update_in_progress' | 'device_not_configured' | 'device_disconnected'
     | 'registration_required' | 'calibration_required' | 'dual_display_required' | 'session_locked'
@@ -131,7 +159,11 @@ export interface SoftwareProduct {
     reason: SoftwareReason | null;
 }
 
+export type Occupancy = { state: 'free' | 'unknown' }
+    | { state: 'busy'; product: Product | null; players: string[]; stoppable: boolean };
+
 export interface SoftwareReport {
+    occupancy?: Occupancy;
     revision: string;
     expires_at_ms: number;
     products: SoftwareProduct[];
@@ -162,6 +194,13 @@ function readDetail(cmd: CommandDetail): CommandDetail {
                     ? row.license === 'valid' && row.reason === null
                     : ['blocked', 'unknown'].includes(row.state) && typeof row.reason === 'string');
         })) throw new Error('Invalid Link software result');
+    const o = report.occupancy;
+    if (o !== undefined && (!o || (o.state === 'busy'
+        ? (o.product !== null && !products.includes(o.product)) || typeof o.stoppable !== 'boolean'
+            || !Array.isArray(o.players) || o.players.length > 8
+            || (o.product === null && (o.stoppable || o.players.length !== 0))
+            || o.players.some(name => typeof name !== 'string' || !name.trim() || /[@\p{Cc}]/u.test(name) || [...name].length > 48)
+        : (o.state !== 'free' && o.state !== 'unknown') || Object.keys(o).length !== 1))) throw new Error('Invalid Link occupancy');
     return cmd;
 }
 
@@ -179,7 +218,17 @@ export interface Snapshot {
 
 export type AccessDecision = 'approve' | 'reject' | 'revoke' | 'withdraw' | 'leave';
 
+export type LinkFeature = 'status' | 'launcher_open' | 'window' | 'game_start' | 'game_stop' | 'download' | 'install' | 'launcher_exit';
+
+export interface MemberPermissions {
+    policy_version: number;
+    revision: string;
+    allowed: LinkFeature[];
+    blocked: LinkFeature[];
+}
+
 export interface AccessRequest {
+    permissions?: MemberPermissions;
     id: string;
     device_id: string;
     name: string;
@@ -276,6 +325,25 @@ export interface FirstPcPreview {
 
 export type ConnectionState = 'connecting' | 'live' | 'disconnected';
 
+export interface AverageFilters {
+    aggregation: 'average';
+    club: string;
+    metric: 'summary' | 'carry' | 'total';
+}
+export type AverageArgs = AverageFilters & { period_days: number };
+export type CalendarDay = { year?: number; month: number; day: number };
+type DatedReport = { date: CalendarDay; club?: string; period_days?: never };
+type ProposedAction = StartAction | StopAction | 'launcher.open' | 'launcher.minimize' | 'launcher.maximize' | 'launcher.exit';
+export type Interpretation =
+    | { status: 'ready'; intent: 'get_report'; args: (AverageArgs & { date?: never }) | (AverageFilters & DatedReport) }
+    | { status: 'ready'; intent: 'create_report'; args: { period_days?: number; club?: string; date?: never } | DatedReport }
+    | { status: 'ready'; intent: 'pc_command'; args: { action: ProposedAction } }
+    | { status: 'ready'; intent: 'get_occupancy'; args: Record<string, never> }
+    | { status: 'clarify'; missing: ['report_kind']; args?: DatedReport }
+    | { status: 'clarify'; missing: ['period_days']; args?: AverageFilters }
+    | { status: 'clarify'; reason: 'confirm_change'; candidate: AverageArgs }
+    | { status: 'unsupported' };
+
 export interface ReportShot {
     id: number;
     clubId: string | null;
@@ -302,10 +370,50 @@ export interface ReportShot {
     flightTime: number | null;
 }
 
+export type ChatOutcome =
+    | { kind: 'said'; key: string; params?: Record<string, string> }
+    | { kind: 'command'; key: string; ok: boolean }
+    | { kind: 'average'; text: string }
+    | { kind: 'report'; job_id: string; name: string; sessions: number; shots: number };
+export type ChatChange = { id: string; chat_id: string } & (
+    | { kind: 'add'; turn_id: string; at: number; text: string }
+    | { kind: 'answer'; turn_id: string; outcome: ChatOutcome }
+    | { kind: 'delete' }
+);
+export interface ChatPage {
+    cursor: number;
+    changes: ChatChange[];
+    deleted: string[];
+    reset: boolean;
+    more: boolean;
+}
+export interface ReportRequest {
+    request_id: string;
+    target_id: string;
+    chat_id: string;
+    turn_id: string;
+    date: string;
+    club?: string;
+}
+export type ReportDecision = 'cancel' | 'decline' | 'no_records';
+export interface ReportInbox {
+    device_id: string;
+    receiving: boolean;
+    trial_creation?: 'disabled' | 'available' | 'used';
+    targets: string[];
+    requests: (ReportRequest & {
+        state: 'pending' | 'expired' | 'cancelled' | 'declined' | 'no_records' | ReportStatus['state'];
+        expires_at_ms: number;
+        job_id?: string;
+        sent?: number;
+        total?: number;
+    })[];
+}
 export interface ReportInput {
     request_key: string;
+    report_request_id?: string;
     name: string;
-    sessions: { id: number; date: string; ball: 'PREMIUM' | 'MEDIUM'; shots: ReportShot[] }[];
+    sessions: { id: number; date: string; ended_date?: string; ball: 'PREMIUM' | 'MEDIUM'; shots: ReportShot[] }[];
 }
 
 export interface ReportResult {
@@ -419,15 +527,20 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
     }
 
     async function request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST',
-        controllerToken?: string): Promise<T> {
+        controllerToken?: string, permissionRevision?: string): Promise<T> {
         const token = await credentials();
         const headers: Record<string, string> = { Authorization: 'Bearer ' + token.access_token };
         if (path.endsWith('/gameday-update?catalog=true')) {
             headers['Link-Refine-Update'] = '1';
             headers['Link-View-Setup'] = '1';
+            headers['Link-GameDay-Setup'] = '1';
+            headers['Link-Refine-Setup'] = '1';
+            headers['Link-Product-Catalog'] = '1';
         }
-        if (prefix !== '/pilot' && (path === '/v1/devices' || path.startsWith('/v1/commands'))) headers['Link-Protocol'] = version;
+        if (prefix !== '/pilot' && (path === '/v1/devices' || path.includes('/gameday-update') || path.startsWith('/v1/commands'))) headers['Link-Protocol'] = version;
+        if (prefix !== '/pilot' && path === '/v1/devices') headers['Link-Game-Stop'] = '8';
         if (token.client_id) headers['Client-Id'] = token.client_id;
+        if (permissionRevision) headers['Link-Permission-Revision'] = permissionRevision;
         if (controllerToken) headers['Link-Controller-Token'] = controllerToken;
         if (body !== undefined) headers['Content-Type'] = 'application/json';
         const response = await fetch(origin.origin + prefix + path, {
@@ -444,9 +557,10 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
                 typeof payload?.field === 'string' ? payload.field : undefined);
         }
         if (response.status === 204) return undefined as T;
-        // Old servers interpret an unknown version as v4. Discover v7 via the normal first GET.
+        // Older servers interpret unknown versions as v4. Opt in to v8 on the first v6 GET.
         if (prefix !== '/pilot' && path === '/v1/devices') {
-            version = response.headers.get('Link-Protocol') === '7' ? '7' : '6';
+            const advertised = response.headers.get('Link-Protocol');
+            version = advertised === '8' || advertised === '7' ? advertised : '6';
         }
         return response.json() as Promise<T>;
     }
@@ -522,13 +636,22 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         };
     }
 
-    function sendCommand(deviceId: string, action: Action, requestKey: string, controllerToken?: string) {
+    function sendCommand(deviceId: string, action: Action, requestKey: string, controllerToken?: string, revision?: string, permissionRevision?: string) {
+        if (action.endsWith('.stop') && (version !== '8' || !revision || !uuid.test(revision)))
+            throw new LinkHttpError(409, 'conditions_changed');
         return request<Command>('/v1/commands', {
-            device_id: deviceId, action, args: {}, request_key: requestKey,
-        }, 'POST', controllerToken);
+            device_id: deviceId, action, args: revision && version === '8' && (action.endsWith('.stop') || action.endsWith('.start')) ? { revision } : {}, request_key: requestKey,
+        }, 'POST', controllerToken, permissionRevision);
     }
 
     return {
+        interpret: (message: string, timeZone: string) => request<Interpretation>('/v1/assistant', { message, time_zone: timeZone }),
+        syncChats: (cursor: number, changes: ChatChange[]) => request<ChatPage>('/v1/chats/sync', { cursor, changes }),
+        receiveReports: (receiving: boolean) => request<{ device_id: string; receiving: boolean }>('/v1/report-devices', { receiving }),
+        reportRequests: () => request<ReportInbox>('/v1/report-requests'),
+        requestReport: (spec: ReportRequest) => request<{ request_id: string }>('/v1/report-requests', spec),
+        resolveReport: (id: string, decision: ReportDecision) =>
+            request<{ state: 'cancelled' | 'declined' | 'no_records' }>('/v1/report-requests/' + encodeURIComponent(id), { decision }),
         createReportJob: (input: ReportInput) => request<ReportStatus>('/v1/report-jobs', input),
         reportJobByKey: (requestKey: string) => request<ReportStatus>('/v1/report-jobs/by-key/' + encodeURIComponent(requestKey)),
         reportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId)),
@@ -547,15 +670,15 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
                 'POST', controllerToken),
         controllers: (controllerToken?: string) =>
             request<ControllerList>('/v1/controllers', undefined, 'GET', controllerToken),
-        gameDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest) =>
+        gameDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest, permissionRevision?: string) =>
             request<GameDownload>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-update',
-                control, control ? 'POST' : 'GET', controllerToken),
-        softwareDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest | RefineUpdate | ViewSetup) =>
+                control, control ? 'POST' : 'GET', controllerToken, permissionRevision),
+        softwareDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest | RefineUpdate | RefineSetup | ViewSetup | GameDaySetup | ProductTrialRequest, permissionRevision?: string) =>
             request<SoftwareDownload>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-update?catalog=true',
-                control, control ? 'POST' : 'GET', controllerToken),
-        gameInstall: (deviceId: string, controllerToken: string, control?: GameInstallRequest) =>
+                control, control ? 'POST' : 'GET', controllerToken, permissionRevision),
+        gameInstall: (deviceId: string, controllerToken: string, control?: GameInstallRequest, permissionRevision?: string) =>
             request<GameInstall>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-install',
-                control, control ? 'POST' : 'GET', controllerToken),
+                control, control ? 'POST' : 'GET', controllerToken, permissionRevision),
         requestControllerChallenge: (operation: ControllerOperation) =>
             request<ControllerChallenge>('/v1/controllers/challenges', operation),
         confirmControllerChallenge: (id: string, code: string, controllerToken: string | null) =>
@@ -568,6 +691,9 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         requestAccess: async (qr: string, controllerToken: string) =>
             request<{ state: 'awaiting_pc' | 'pending' }>('/v1/access/request',
                 { qr: registrationQr(qr), controller_token: controllerToken }),
+        setMemberPermissions: (deviceId: string, id: string, current: MemberPermissions, allowed: LinkFeature[], controllerToken: string) =>
+            request<void>('/v1/access/' + encodeURIComponent(id) + '/permissions',
+                { device_id: deviceId, policy_version: current.policy_version, revision: current.revision, allowed }, 'PUT', controllerToken),
         decideAccess: (id: string, decision: AccessDecision, controllerToken: string) =>
             request<void>('/v1/access/' + encodeURIComponent(id), { decision }, 'POST', controllerToken),
         previewUnlink: (deviceId: string, controllerToken: string) =>
@@ -594,18 +720,21 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         },
         command: (id: string, controllerToken?: string) =>
             request<CommandDetail>('/v1/commands/' + encodeURIComponent(id), undefined, 'GET', controllerToken).then(readDetail),
-        softwareStatus: (deviceId: string, requestKey: string, controllerToken: string) =>
-            sendCommand(deviceId, 'software.status', requestKey, controllerToken),
-        startSoftware: (deviceId: string, product: Product, requestKey: string, controllerToken: string) => {
-            if (version !== '7') throw new LinkHttpError(409, 'unsupported_action');
-            return sendCommand(deviceId, startAction(product), requestKey, controllerToken);
+        softwareStatus: (deviceId: string, requestKey: string, controllerToken: string, permissionRevision?: string) =>
+            sendCommand(deviceId, 'software.status', requestKey, controllerToken, undefined, permissionRevision),
+        startSoftware: (deviceId: string, product: Product, requestKey: string, controllerToken: string, revision?: string, permissionRevision?: string) => {
+            if (version !== '7' && version !== '8') throw new LinkHttpError(409, 'unsupported_action');
+            return sendCommand(deviceId, startAction(product), requestKey, controllerToken, revision, permissionRevision);
         },
+        /** Send the revision the user confirmed, even if another query completed in the meantime. */
+        stopSoftware: (deviceId: string, product: Product, revision: string, requestKey: string, controllerToken: string, permissionRevision?: string) =>
+            sendCommand(deviceId, stopAction(product), requestKey, controllerToken, revision, permissionRevision),
         sendCommand,
-        openLauncher: (deviceId: string, requestKey: string, controllerToken?: string) =>
-            sendCommand(deviceId, 'launcher.open', requestKey, controllerToken),
-        /** Call only after the Owner confirms the PC name and remote launch policy. */
-        exitLauncher: (deviceId: string, requestKey: string, controllerToken: string) =>
-            sendCommand(deviceId, 'launcher.exit', requestKey, controllerToken),
+        openLauncher: (deviceId: string, requestKey: string, controllerToken?: string, permissionRevision?: string) =>
+            sendCommand(deviceId, 'launcher.open', requestKey, controllerToken, undefined, permissionRevision),
+        /** Call only after the user confirms the PC name and remote launch policy. */
+        exitLauncher: (deviceId: string, requestKey: string, controllerToken: string, permissionRevision?: string) =>
+            sendCommand(deviceId, 'launcher.exit', requestKey, controllerToken, undefined, permissionRevision),
         subscribe,
     };
 }
