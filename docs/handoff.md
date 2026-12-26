@@ -1,14 +1,14 @@
 # Uneekor Link 인계 현황
 
-**2026-12-26 KST · 출시 전 개발본** · [기능 안내](features.html) · [다운로드와 설치 선택](features.html#downloads) · [기능별 근거](work/README.md) · [제품 기준](remote-control.md) · [개발 문서](api/README.md) · [배포·복구 기록](work/024-assistant.md#서울-dev-배포와-검증)
+**2026-12-26 KST · 출시 전 개발본** · [기능 안내](features.html) · [다운로드와 설치 선택](features.html#downloads) · [기능별 근거](work/README.md) · [제품 기준](remote-control.md) · [개발 문서](api/README.md) · [배포·복구 기록](work/027-chat-report-sync.md#서울-dev-서버-교체)
 
 ## 다음 단계
 
+**[DEV DB 초기화 범위 확인](work/027-chat-report-sync.md#dev-db-초기화-범위)** · 일반 DEV의 등록·작업 이력과 027 대화·요청·완료 작업 중 지울 범위가 정해지면 [새 백업과 복원 검사](work/027-chat-report-sync.md#백업과-복구-확인)부터 진행한다. 실제 DB는 보존했다. 027 완료 작업을 지우면 외부 생성 한도가 풀린다. 관리자·인증·회사 정책·Agent 배포 설정은 보존한다.
+
 **[024 평균 조건 저장](work/024-assistant.md#배포-점검-뒤-평균-조건-저장)** · 계정별로 기간·클럽·지표만 저장하고 다시 선택할 때 현재 날짜로 계산한다. [저장 검증 기준](work/next-features.md#우선-추가할-기능)에 따라 계정 전환과 날짜 변경을 확인한다.
 
-**[서울 DEV와 게시 문서 재점검](work/024-assistant.md#서울-dev와-게시-문서-재점검)** · 사무실망에서 게시된 모바일 안내와 [평균 집계 조건](integration/mobile.md#리포트-문장-해석)을 대조한다. 다음 게시 후 [20개 URL 검사](api/README.md#기존-사이트-갱신)를 진행한다. 서울 DEV의 기존 등록과 027의 생성 한도·완료 작업은 유지한다.
-
-**[Link 서버 정리 완료](work/027-chat-report-sync.md#link-서버-정리와-로컬-검증)** · 채팅·리포트 처리와 [Agent 다운로드 설정](work/025-game-download.md#link-서버의-다운로드-설정)을 로컬에서 정리하고 검증했다. 이번 작업은 Link에 한정하며 모바일·런처 변경과 배포는 제외한다.
+**[개발 문서 1.13.0 검수](work/024-assistant.md#개발-문서-1130-게시)** · 사무실망에서 재게시 없이 [20개 URL 검사](api/README.md#기존-사이트-갱신)를 진행한다. [모바일 안내](integration/mobile.md#리포트-문장-해석)의 날짜 조건·평균 집계와 Swagger 응답 예시를 대조한다.
 
 **[평균 비거리 10샷 제한 해제](work/024-assistant.md#평균-조회-기간-늘리기)** · Pixel과 에뮬레이터의 검수 앱을 업데이트했다. Agent와 통계는 유효한 샷 1개부터 평균을 표시한다. 저장된 과거 답변은 원래 값이므로 새로 조회한다.
 
@@ -38,10 +38,10 @@
 
 | 대상 | 반영한 기능과 제한 |
 | --- | --- |
-| [서울 DEV 및 관리자 웹](work/024-assistant.md#서울-dev-배포와-검증) | 권한 정책과 로그인별 승인, 리포트 문장 해석을 배포했다. 관리자 재로그인이 필요하다. |
+| [서울 DEV 및 관리자 웹](work/027-chat-report-sync.md#서울-dev-서버-교체) | 일반·027 실행본을 교체했다. 날짜별 조회와 PC 동작 제안, 대화·리포트 처리 및 [다운로드 설정](work/025-game-download.md#link-서버의-다운로드-설정)을 반영했다. 관리자 재로그인이 필요하다. |
 | [서울 DEV 027 전용 경로와 검수 앱](work/027-chat-report-sync.md#서울-dev와-pixel-검수) | Pixel 9 Pro와 Android 에뮬레이터에서 회사 로그인, 대화·답변·삭제 동기화, 합성 샷 17개 중 12개로 Power-U 1건 생성. 양쪽에서 평균 154 yd와 개별 샷 일치, 추가 생성 0건. |
 | [리포트 실제 요청 5건](work/024-assistant.md#서울-dev-배포와-검증) | 평균 조건 해석, 되묻기, Power-U 생성 의도와 조건, 취소 판정 통과. 평균 계산은 지원 앱에서 한다. 서울의 해석 API는 새 리포트를 만들거나 PC 명령을 실행하지 않는다. |
-| [사무실 전용 개발 문서](https://d22om9ns9k2910.cloudfront.net/) | OpenAPI 1.12.0, HTTP 25개·소켓 2개 게시. [현재 빌드와 대조](work/024-assistant.md#서울-dev와-게시-문서-재점검)한 결과 모바일 안내 1개가 다르다. 사무실망 열람 검수 대기. |
+| [사무실 전용 개발 문서](https://d22om9ns9k2910.cloudfront.net/) | [OpenAPI 1.13.0](work/024-assistant.md#개발-문서-1130-게시), HTTP 25개·소켓 2개 게시. S3 파일 18개 일치, 외부망 차단 확인. 사무실망 열람 검수 대기. |
 | [AppTeam PC와 Pixel QA](work/025-game-download.md#앱에서-선택한-동작) | 파일만 받기와 설치 선택은 앱에 있다. [기존 Pixel 번들](work/024-assistant.md#서울-dev-배포와-검증)에는 새 리포트 해석과 공유 게임 종료가 없다. |
 | [Windows Agent DEV](work/023-agent-release.md#재개-순서) | 검수 PC 한 대에서 교체와 복귀를 확인했다. 사내 QA와 일반 배포 전이다. |
 
@@ -70,7 +70,7 @@
 - **[027 대화 동기화와 휴대폰 요청](work/027-chat-report-sync.md#목표와-시연)** · 지정한 DEV 검수 계정에서 동기화와 수신을 확인했다. 일반 적용 전 보관 기간, 동의 철회와 삭제·백업 만료 기준을 정한다.
 - **[022 단말 변경](work/018-unlink.md#022-휴대폰-관리와-이메일-otp)** · 실제 이메일 OTP 발송·변경 알림 계약과 앱의 추가·교체·해제·재등록 화면이 필요하다. 서울에서는 목록만 사용한다.
 - **[Power-U 생성](work/report-relay.md#현재-앱과의-차이)** · 서울 027 검수 계정은 승인된 한 건을 생성했고 기존 결과 조회만 가능하다. 일반 적용 전 [샷 23개 필드·단위·누락값·퍼팅](work/report-mapping.md#근거와-확인-요청), 실측값과 공유 웹 페이지, 회사 배치 한도, 접수 불명 대조와 보관·폐기 기준을 확인한다.
-- **[날짜·PC 해석](integration/assistant.md#날짜와-pc-문장)** · 027 전용 경로에서 날짜 지정 리포트를 검수했다. 일반 서울 앱 경로와 PC 문장 처리는 기존 동작을 유지한다.
+- **[날짜·PC 해석](integration/assistant.md#날짜와-pc-문장)** · 일반·027 서버 모두 지원한다. 서울에 연결한 앱은 PC 문장을 자체 처리한다. 서버 제안을 사용하는 앱의 실계정 확인은 남아 있다.
 
 ## 추가 개발
 
@@ -86,6 +86,6 @@
 | 구분 | 대조 기준 |
 | --- | --- |
 | [통신 규격](remote-control.md#버전별-원격-명령) | 서울 DEV v4~v8. 12월 25일 AppTeam PC·Pixel 연결은 v7. 공유 제어·정상 종료 검수는 v8 조합이 필요하다. |
-| [서울 서버](work/024-assistant.md#서울-dev-배포와-검증) · [개발 문서](work/024-assistant.md#개발-문서-게시) | 12월 26일 17:38:57 서버 전환, 정책 1·`ApprovedOwner` 유지. 17:44:30 OpenAPI 1.12.0 게시. |
+| [서울 서버](work/027-chat-report-sync.md#서울-dev-서버-교체) · [개발 문서](work/024-assistant.md#개발-문서-1130-게시) | 12월 26일 23:10:56~58 일반·027 서버 `062fc7c` 전환, 정책 1·`ApprovedOwner` 유지. 23:13:45 OpenAPI 1.13.0 게시. [직전 024](work/024-assistant.md#서울-dev-배포와-검증) · [직전 027](work/027-chat-report-sync.md#서울-dev와-pixel-검수) |
 | [PC와 휴대폰](work/025-game-download.md#refine-통합판-신규-설치) | 런처 3.0.4와 동봉 Agent·서비스, Pixel QA 1.0.12(82). [별도 실기 앱과 서버 지문](work/027-chat-report-sync.md#서울-dev와-pixel-검수) · [게임 설치 파일](remote-control.md#설치-검수에-사용한-파일) |
 | [별도 Agent 배포 시험](work/023-agent-release.md#재개-순서) | 고정 다운로드 0.23.0. DEV #4 교체 기록은 위 동봉본과 구분한다. |

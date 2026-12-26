@@ -2,9 +2,9 @@
 
 [시작하기](https://d22om9ns9k2910.cloudfront.net/) · [Swagger](https://d22om9ns9k2910.cloudfront.net/http.html) · [WebSocket](https://d22om9ns9k2910.cloudfront.net/websocket.html) · [019 v7 게시 기록](../work/019-launcher-software.md#서울-v7-배포-결과)
 
-**2026-12-26 · [OpenAPI 1.12.0 게시](../work/024-assistant.md#개발-문서-게시)** · [리포트 문장 해석](../integration/mobile.md#리포트-문장-해석), [구성원별 권한 편집](../integration/mobile.md#member-권한-관리), 로그인별 승인과 [게임 종료](../integration/mobile.md#사용-상태와-게임-종료-v8)를 포함한다. [해석 요청과 응답](https://d22om9ns9k2910.cloudfront.net/http.html?op=interpret)은 사무실망에서 확인한다. 외부 접근 차단과 게시 파일 검사를 마쳤고 사무실망에서의 응답 대조는 남았다.
+**2026-12-26 · [OpenAPI 1.13.0 게시](../work/024-assistant.md#개발-문서-1130-게시)** · [문장 해석](../integration/mobile.md#리포트-문장-해석)에 날짜별 조회·생성 조건과 종류 선택, PC 동작 제안과 타석 사용 여부 질문을 추가했다. 기존 로그인과 요청 본문, HTTP 25개·소켓 2개는 그대로다. [해석 요청과 응답](https://d22om9ns9k2910.cloudfront.net/http.html?op=interpret)과 [모바일 안내](https://d22om9ns9k2910.cloudfront.net/mobile.html)는 사무실망에서 확인한다.
 
-**[12월 26일 재점검](../work/024-assistant.md#서울-dev와-게시-문서-재점검)** · 게시본과 현재 빌드의 차이는 `mobile.html` 한 파일이다. 사무실망에서 모바일 안내를 대조하고 다음 게시 후 20개 URL을 다시 검사한다.
+**이전 게시와 검수** · [1.12.0](../work/024-assistant.md#개발-문서-게시)의 [모바일 안내 차이](../work/024-assistant.md#서울-dev와-게시-문서-재점검)를 이번 게시로 해소했다. S3 파일 18개와 외부 차단을 확인했다. 재게시 없이 사무실망에서 [20개 URL의 응답과 헤더](#기존-사이트-갱신)를 대조한다.
 
 버전 생략·v4는 최대 5종, v5는 6종, v6는 7종, v7은 11종, v8은 15종이다. [첫 목록](../integration/mobile.md#로그인과-첫-요청)과 [Agent 협상](websocket.md#사용-상태와-게임-종료-v8-프레임), PC별 지원 목록을 확인한다. 이메일 OTP 관련 4개 작업은 격리 시험 전용이다.
 
@@ -17,7 +17,7 @@ OpenAPI와 소켓 문서는 `/shared`의 앱·Agent 계약을 다룬다. 명세�
 | 서울 관리자 웹 `/admin/` | [진단 조회](../work/023-seoul-admin.md#조회-api)와 [관리자 인증·권한 변경](../work/023-admin-web.md#관리-api). `/shared` 요청과 관리 쿠키를 분리한다. |
 | 로컬 관리 리스너 | [가상 PC와 시험 초기화](../work/023-link-admin.md#다음-작업-시작점). 격리 모의 계정과 전용 키로 검증한다. |
 | Power-U 중계 | [대화 동기화와 폰 간 요청](chat-sync.yaml)은 로컬과 [서울 DEV 전용 경로](../work/027-chat-report-sync.md#서울-dev와-pixel-검수)에서 제공한다. [생성·조회](report-relay.yaml)는 지정 계정에서 실제 1건, 중지·재개는 로컬 모의로 검증했다. [해석 계약 0.3.0](assistant.yaml)은 기존 요청 본문을 유지하며 날짜·PC 응답을 추가한다. |
-| Windows Agent 배포 | 서울의 [DEV 설치본과 관리자 배포](../work/023-agent-release.md#관리자-운용)는 별도 경로를 사용한다. [격리 배포 시험](../work/023-agent-deployments.md#격리-배포-api)의 시험 키와 QA 승격 절차는 서울 DEV에 적용하지 않는다. |
+| Windows Agent 배포 | 서울의 [DEV 설치본과 관리자 배포](../work/023-agent-release.md#관리자-운용)는 별도 경로를 사용한다. [서울 프록시](../work/027-chat-report-sync.md#서울-dev-서버-교체)는 상태 보고 `POST /shared/v1/pc/updates`를 전달하고 같은 주소의 트레이 조회 GET은 404로 닫아 둔다. [격리 배포 시험](../work/023-agent-deployments.md#격리-배포-api)의 시험 키와 QA 승격 절차는 서울 DEV에 적용하지 않는다. |
 | 제품별 원격 다운로드 | [서울 DEV 다섯 제품 목록](game-download.md#제품별-다운로드). 최초 설정이 끝난 검수 PC에서 [VIEW](game-download.md#view-신규-설치-요청)·[GameDay](game-download.md#gameday-신규-설치-요청)·[Refine 통합판](game-download.md#refine-통합판-신규-설치) 신규 설치와 [Refine+ 업데이트](game-download.md#refine-업데이트-요청)를 요청할 수 있다. |
 | GameDay 신규 설치와 업데이트 | 사내 작업본의 [GameDay 신규 설치](game-download.md#gameday-신규-설치-요청)는 제품별 다운로드 경로를 사용한다. `/v1/devices/{device_id}/gameday-install`은 [서명된 소형 패키지 시험](game-download.md#격리-설치-시험) 전용이다. |
 | GameDay Link 연동 시험 | [모의 요청·응답 예시](game-update-trial.md). 로컬 Debug 서버의 `/v1/dev/devices/{device_id}/gameday-update`를 통해 격리 WPF의 모의 상태를 읽고 제어한다. |
@@ -54,4 +54,4 @@ node scripts/api-docs/serve.mjs
 
 1. 전용 AWS 프로필로 계정, 배포 주소와 실제 WAF 기본 차단·허용 주소를 확인한다. [기존 사이트 게시 절차](../../deploy/docs/README.md#스택-생성과-접근-제어)의 `office` 상태 갱신을 따른다. 콘텐츠 교체 시에는 스택과 허용 목록을 바꾸지 않는다.
 2. `node scripts/api-docs/publish.mjs --publish $profileName`으로 문서 파일만 교체한다. `node scripts/api-docs/access.mjs verify $domain`으로 등록 IP에서 20개 URL의 상태·보안 헤더와 로컬 SHA-256 일치를 확인한다. 다른 공인 IP에서는 `blocked`로 403을 확인한다.
-3. 브라우저에서 시작 화면, 명령 상세와 WebSocket을 열고 HTTP와 S3 원본 거절도 재확인한다. [해당 작업의 게시 기록](../work/024-assistant.md#개발-문서-게시)과 [인계 현황](../handoff.md)에 결과를 남긴다. 복구할 때는 [장애 대응과 복구](../../deploy/docs/README.md#장애-대응과-복구)를 따른다.
+3. 브라우저에서 시작 화면, 명령 상세와 WebSocket을 열고 HTTP와 S3 원본 거절도 재확인한다. [해당 작업의 게시 기록](../work/024-assistant.md#개발-문서-1130-게시)과 [인계 현황](../handoff.md)에 결과를 남긴다. 복구할 때는 [장애 대응과 복구](../../deploy/docs/README.md#장애-대응과-복구)를 따른다.

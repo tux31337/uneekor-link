@@ -6,7 +6,7 @@
 
 처음 사용하는 사람은 [PC 등록과 공유](docs/work/README.md#pc-등록과-공유)부터 읽는다. 제품별로 가능한 동작은 [게임 제어와 설치 범위](docs/remote-control.md#제품별-지원-범위), 사용자별 조건은 [권한 8개](docs/remote-control.md#기기-등록과-제어-권한), 통신 규격은 [원격 명령 15종과 호환성](docs/remote-control.md#버전별-원격-명령)에서 찾는다.
 
-**2026-12-26** · 서울 DEV에서 [권한 관리](docs/work/026-permissions.md#서울-dev-배포와-복구)와 [리포트 해석](docs/integration/mobile.md#리포트-문장-해석)을 제공한다. [027 검수 앱](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)에서 지정 계정의 대화 동기화와 실제 회사 Power-U 1건 생성·양쪽 조회를 확인했다. 승인 한도를 사용해 기존 결과만 열 수 있다. [검수본 식별](docs/handoff.md#검수본-식별)
+**2026-12-26** · 서울 DEV에서 [권한 관리](docs/work/026-permissions.md#서울-dev-배포와-복구)와 [날짜별 리포트 조건·PC 문장 해석](docs/integration/mobile.md#리포트-문장-해석)을 제공한다. [027 검수 앱](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)에서 지정 계정의 대화 동기화와 실제 회사 Power-U 1건 생성·양쪽 조회를 확인했다. 승인 한도를 사용해 기존 결과만 열 수 있다. [검수본 식별](docs/handoff.md#검수본-식별)
 
 | 하려는 일 | 시작할 곳 |
 | --- | --- |
@@ -31,7 +31,7 @@ node scripts/smoke.mjs
 - 실제 앱의 [Agent 탭 PC 화면](docs/work/README.md#모바일-소스-위치)은 자체 HTTP 클라이언트를 쓴다. [별도 SDK](packages/mobile-client/src/index.ts)는 `tsc --project packages/mobile-client/tsconfig.json`으로 검사한다.
 - [024 리포트 문장 해석](docs/work/024-assistant.md#로컬에서-문장-검증)은 `cargo run --locked -q -p link-server --example assistant`로 직접 입력해 본다. 서버 연결이나 로그인 없이 조건만 출력한다.
 - [024 모바일 모의 조회](docs/work/024-assistant.md#모바일-모의-조회-결과)는 인접 모바일 앱의 의존성을 준비한 뒤 `node --test scripts/assistant-mobile.test.mjs ../uneekor-mobileapp/tests/practice-average.cjs`로 확인한다.
-- [024 서울 DEV](docs/work/024-assistant.md#서울-dev-배포와-검증)는 `POST /shared/v1/assistant`에 로그인 Bearer와 `Client-Id`, `message`와 `time_zone`을 보낸다. [027](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 `/shared/027` 아래에서 날짜 해석·대화·요청을 처리한다. 기존 PC HTTP·소켓은 `/shared`를 유지한다.
+- [서울 DEV](docs/work/027-chat-report-sync.md#서울-dev-서버-교체)는 `POST /shared/v1/assistant`에 로그인 Bearer와 `Client-Id`, `message`와 `time_zone`을 보낸다. [027](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 `/shared/027` 아래에서 같은 해석과 지정 계정의 대화·요청을 처리한다. 기존 PC HTTP·소켓은 `/shared`를 유지한다.
 - [024 로컬 날짜와 PC 문장](docs/integration/assistant.md#날짜와-pc-문장)은 “12월 20일 리포트”로 종류를 고르거나 “게임데이 켜줘”로 확인 카드를 연다. `node --test scripts/assistant-chat.test.mjs scripts/assistant-report.test.mjs`로 앱과 로컬 서버를 함께 확인한다. 임시 Android 에뮬레이터에서는 `node scripts/assistant-android.mjs --chat`으로 날짜 선택과 미등록 PC 안내를 확인한다. 서울 DEV에서는 기존 PC 해석을 앱에서 처리한다.
 - [024 로컬 해석 API](docs/integration/assistant.md#자연어로-평균-조회)는 Node 24, OpenSSL 3, 인접 모바일 앱 의존성과 `cargo build --locked -p link-server`가 필요하다. `node --test scripts/assistant-api.test.mjs`로 모의 계정·앱 클라이언트·합성 SQLite를 확인한다. `LINK_ASSISTANT_LOCAL=1`을 지정하고 `node --test scripts/assistant-mobile.test.mjs`를 실행하면 325문장도 로컬 HTTP로 대조한다. [Agent의 리포트 선택](docs/integration/assistant.md#agent에서-리포트-종류-선택)은 “파워유리포트 생성해줘”로 세션을 고르고 “리포트 만들어줘”로 종류를 고른다. 평균은 클럽별로 각 지표의 유효 샷 1개부터 표시한다. 유효한 값이 없을 때 제공하는 **최근 30일로 보기**는 휴대폰에서만 다시 조회한다.
 - [API 문서](docs/api/README.md#로컬-미리보기)는 Node 24와 Python 3.11 이상에서 `npm test --prefix scripts/api-docs`로 검사한다. 인자 없는 `node scripts/api-docs/publish.mjs`는 로컬 빌드만 한다.
@@ -142,7 +142,7 @@ dotnet run --project windows/GameService/Tests -c Release -p:EnableSourceControl
 ## 내부 개발과 운영
 
 - SDK의 [PC 선택](docs/integration/mobile.md#계정별-선택-pc)과 [명령 이력](docs/integration/mobile.md#내-명령-이력)은 최초 목록 조회 후 사용한다. 등록 단말과 계정별 권한을 확인한다.
-- [Power-U 리포트 중계](docs/work/report-relay.md#앱과-로컬-중계-검증)는 서울에서 비활성이다. 로컬 서버 빌드 후 `node scripts/smoke-report.mjs`로 SDK를, `node --test scripts/assistant-report.test.mjs`로 인접 앱과 합성 Power-U를 검증한다. `node scripts/assistant-android.mjs --result`는 임시 에뮬레이터에서 생성·중지·재개·열기·공유 창을 확인한다. [필드 대조](docs/work/report-mapping.md)를 참고한다.
+- [Power-U 리포트 중계](docs/work/report-relay.md#앱과-로컬-중계-검증)는 서울 일반 앱 경로에서 비활성이다. [027 전용 경로](docs/integration/assistant.md#power-u-리포트-중계)는 지정 계정의 한도를 다 썼다. 로컬 서버 빌드 후 `node scripts/smoke-report.mjs`로 SDK를, `node --test scripts/assistant-report.test.mjs`로 인접 앱과 합성 Power-U를 검증한다. `node scripts/assistant-android.mjs --result`는 임시 에뮬레이터에서 생성·중지·재개·열기·공유 창을 확인한다. [필드 대조](docs/work/report-mapping.md)를 참고한다.
 - [027 대화 동기화와 다른 폰에 요청](docs/integration/assistant.md#기기-간-대화와-리포트-요청)은 로컬과 서울 DEV 지정 계정에서 켤 수 있다. `node --test scripts/assistant-sync.test.mjs scripts/assistant-trial.test.mjs`로 계정 분리와 비활성 중계, 재시도·취소·삭제를 검사한다. `node scripts/assistant-android.mjs --sync`는 임시 에뮬레이터 두 대 전용이다. [서울 검수 앱](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 인접 앱의 Android 빌드 환경에서 `node scripts/game-install/android/build-027.mjs`로 빌드한다. `target/027-app/app/outputs/apk/release/uneekor-release.apk`에 별도 패키지와 내장 번들을 만든다.
 
 [이전 앱 패키지와 016 설치 자격](docs/legacy.md#이전-앱과-016-설치-자격) · [이전 시험·운영 환경](docs/legacy.md) · [개발과 인계](docs/workflow.md)

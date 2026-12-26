@@ -63,9 +63,9 @@
 
 | 할 수 있는 일 | 동작 | 확인 범위와 근거 |
 | --- | --- | --- |
-| 채팅에서 PC 조작 | 타석 사용 여부를 묻거나 런처·게임 조작을 요청한다. 대상과 조건을 확인한 뒤 기존 명령을 보낸다. | [로컬 서버에서 6개 언어 예문 확인](024-assistant.md#날짜와-pc-해석-로컬-검증) · 서울에서는 [기존 한국어·영어 앱 규칙](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts) |
+| 채팅에서 PC 조작 | 타석 사용 여부를 묻거나 런처·게임 조작을 요청한다. 대상과 조건을 확인한 뒤 기존 명령을 보낸다. | [서울 DEV 서버에 문장 해석 배포](027-chat-report-sync.md#서울-dev-서버-교체) · [로컬 6개 언어 예문](024-assistant.md#날짜와-pc-해석-로컬-검증) · 서울 앱은 [기존 한국어·영어 규칙](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts) |
 | 지난 대화 | 계정별 기기 저장이 기본이다. 동기화에 동의한 기기끼리 새 대화·답변·삭제를 공유한다. PC 명령 이력은 별도다. | [앱 저장 방식](../../../uneekor-mobileapp/src/features/agent/agent-chats-store.ts) · [서울 DEV 실기](027-chat-report-sync.md#서울-dev와-pixel-검수) · [Link 로컬 검증](027-chat-report-sync.md#link-서버-정리와-로컬-검증) |
-| 특정 날짜 리포트 | “12월 20일 리포트”에서 평균과 Power-U 중 하나를 고른다. 평균은 그날 친 샷, 생성 후보는 그날 끝난 세션을 기준으로 한다. | [로컬 앱과 서버](024-assistant.md#날짜와-pc-해석-로컬-검증) · [027 전용 경로](027-chat-report-sync.md#서울-dev와-pixel-검수) |
+| 특정 날짜 리포트 | “12월 20일 리포트”에서 평균과 Power-U 중 하나를 고른다. 평균은 그날 친 샷, 생성 후보는 그날 끝난 세션을 기준으로 한다. | [서울 일반·027 해석 API](../integration/assistant.md#날짜와-pc-문장) · [027 전용 앱 실기](027-chat-report-sync.md#서울-dev와-pixel-검수) |
 | 기간·클럽별 평균 요청 | 통계와 Agent에서 한국어 문장이나 직접 선택한 조건으로 클럽별 캐리·총거리를 유효 샷 1개부터 평균 낸다. 유효한 값이 없으면 [최근 30일로 보기](024-assistant.md#평균-조회-기간-늘리기)로 기간을 바꿀 수 있다. | [문장 평가](024-assistant.md#최종-평가-결과) · [Pixel의 평균과 다른 기기의 지난 답변](027-chat-report-sync.md#서울-dev와-pixel-검수) |
 | Power-U 리포트 만들기 | [서울 DEV 지정 계정](027-chat-report-sync.md#서울-dev와-pixel-검수)에서 다른 기기에 요청하고 Pixel이 보낸 합성 12샷으로 실제 1건을 생성했다. 양쪽 지난 대화와 목록에서 결과를 연다. 중지·재개는 모의 검증했다. | [앱과 로컬 중계 검증](report-relay.md#앱과-로컬-중계-검증) · [실측 샷 대조](report-mapping.md#근거와-확인-요청) |
 
