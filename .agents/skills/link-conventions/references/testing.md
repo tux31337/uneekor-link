@@ -9,7 +9,8 @@
 | 프로세스 간 메시지, 앱 요청·구독, 재연결 | `cargo build --workspace --locked` 후 Node 24 이상에서 `node scripts/smoke.mjs`를 실행한다. 스크립트가 `target/debug`의 서버와 실행기 바이너리를 직접 사용하므로 빌드를 먼저 한다. |
 | 공유 PC와 단말 | [로컬 준비](../../../../docs/legacy.md#pc-공유-로컬-검증) 후 `node scripts/smoke-account.mjs --shared-pc --game-start`와 `node scripts/smoke-account.mjs --controllers --auto-setup`으로 모의 검증한다. |
 | Windows Agent·WPF·런처 웹 | [격리 빌드](../../../../docs/legacy.md#pc-공유-wpf와-webview2-검증) 후 `node scripts/smoke-account.mjs --shared-agent --game-start`, `node scripts/smoke-account.mjs --shared-wpf --auto-setup --game-start`를 해당 범위에 맞게 쓴다. [실행본과 관찰 도구](../../../../docs/work/019-qa-prep.md)도 구분한다. |
-| 모바일 PC 탭 | SDK 타입 검사와 별도로 인접 앱에서 [명령 복구 회귀](../../../../docs/work/020-pc-readiness.md#검증-기록과-인계)를 실행한다. 앱 재시작·구독 복구 시 새 실행 0회를 확인한다. |
+| v8 권한과 공유 게임 제어 | [격리 빌드](../../../../docs/work/025-game-download.md#원격-관리-검증) 후 `LINK_TEST_ARTIFACTS`를 해당 경로로 지정한다. `node scripts/game-install/verify-management.mjs --game-control --windows-agent`로 [회수·재승인과 양쪽 단말](../../../../docs/work/026-permissions.md#검증-기준)을 검증한다. |
+| 모바일 Agent 탭의 PC 화면 | SDK 타입 검사와 별도로 인접 앱에서 [명령 복구 회귀](../../../../docs/work/020-pc-readiness.md#검증-기록과-인계)를 실행한다. 앱 재시작·구독 복구 시 새 실행 0회를 확인한다. |
 | 관리자 | [서울 웹 모의 절차](../../../../README.md#서울-개발용-관리자-페이지)는 `node scripts/smoke-account.mjs --seoul-admin`과 `.\scripts\verify-admin-access.ps1`을 사용한다. [초기화와 가상 PC](../../../../README.md#로컬-관리자-페이지)는 임시 DB·시험 키로 분리한다. |
 | Agent 교체·복구 | [임시 프로필 검사](../../../../README.md#agent-교체와-복구-시험) `.\scripts\verify-agent-update.ps1`, 연결 포함 시 `-Connection`을 쓴다. [통합 시험](../../../../docs/work/023-agent-deployments.md#격리-시험)은 `.\scripts\verify-deployments.ps1`로 DEV·QA를 검증한다. |
 | GameDay 모의 연동 | [로컬 검증](../../../../docs/work/025-game-download.md#로컬-런처-카드)에서 `.\scripts\verify-game-download.ps1`은 인자 없이 실행한다. Node 3개 시험과 모바일·런처 브라우저 시험을 구분한다. `LINK_ADMIN_BROWSER`는 설치한 Chromium과 맞는 `playwright-core` 폴더의 절대 경로다. |

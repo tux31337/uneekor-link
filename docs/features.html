@@ -1,0 +1,661 @@
+<!doctype html>
+<!-- docs/features.html은 node scripts/api-docs/work-guide.mjs로 갱신한다. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Uneekor Link · 출시 전 기능 안내</title>
+<style>
+:root {
+    --ink:#102942; --teal:#006859; --muted:#465d70; --line:#d6e2e9;
+    font:16px/1.65 "Malgun Gothic",system-ui,sans-serif;
+    color:var(--ink); background:#f1f5f8; word-break:keep-all; overflow-wrap:anywhere;
+    scroll-padding-top:86px;
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body,h1,h2,h3,p { margin:0 }
+a { color:inherit; text-underline-offset:.23em }
+header { color:white; background:var(--ink) }
+.wrap,main { max-width:1120px; margin:auto; padding:0 24px }
+header .wrap { padding-block:29px }
+.brand,nav,nav .wrap,h2,label,.summary { display:flex; align-items:center; gap:12px }
+.brand { font-weight:bold; font-size:19px }
+.brand svg { width:30px; height:30px }
+.brand small { margin-left:auto; color:#c0d8e6; font-weight:400; font-size:14px }
+h1 { font-size:clamp(26px,4vw,37px); letter-spacing:-.05em; margin:16px 0 4px; line-height:1.35 }
+header p { color:#d1e3ed; max-width:890px }
+nav { position:sticky; z-index:1; top:0; background:white; border-bottom:1px solid var(--line) }
+nav .wrap { width:100%; justify-content:space-between; padding-block:10px }
+nav div div { display:flex; gap:clamp(14px,3vw,40px); font-weight:bold }
+nav a { text-decoration:none; padding-block:6px }
+nav a:hover,nav a:focus-visible { text-decoration:underline; color:var(--teal) }
+input { width:100%; border:1px solid #9db5c5; border-radius:8px; padding:8px 12px; font:inherit; font-size:16px; background:#f7fafc }
+:focus-visible { outline:3px solid #328ce2; outline-offset:2px }
+label { font-size:14px; white-space:nowrap; color:var(--muted) }
+.summary { justify-content:space-between; flex-wrap:wrap; margin-top:20px; font-size:15px; color:var(--teal) }
+.summary a { font-weight:bold }
+.topics { display:flex; gap:7px; flex-wrap:wrap; margin-top:16px }
+.topics a { background:#edf4fc; color:#1f527f; border-radius:6px; padding:6px 11px; font-size:14px; text-decoration:none }
+.topics a:hover,.topics a:focus-visible { text-decoration:underline }
+.topics + p { font-size:14px; line-height:1.55 }
+section { padding:clamp(20px,3vw,36px); margin:18px auto; border-radius:12px; background:white }
+h2 { font-size:clamp(21px,2.5vw,26px); line-height:1.4; letter-spacing:-.04em }
+h2 span { font-size:16px; letter-spacing:.05em; color:var(--teal); border-right:2px solid #8acebf; padding-right:14px }
+h3 { color:var(--teal); font-size:20px; margin-top:30px }
+article:first-of-type h3 { margin-top:20px }
+section p,li,footer { color:var(--muted); margin-top:12px }
+section strong { color:var(--ink) }
+ul { padding-left:1.3em; margin:12px 0 0 }
+table { border-collapse:collapse; width:100%; margin-top:12px; font-size:15px }
+th,td { text-align:left; padding:13px 16px; border-bottom:1px solid var(--line); vertical-align:top }
+th { color:var(--teal); background:#e8f6f3; font-weight:bold; font-size:14px }
+td:first-child { font-weight:bold; width:19% }
+td:last-child { color:var(--muted); width:36% }
+@media(min-width:801px),print {
+    #downloads table:first-of-type td:nth-child(2) { width:28% }
+    #downloads table:first-of-type td:last-child { width:auto }
+    #products td:first-child { width:14% }
+    #products td:nth-child(2) { width:15% }
+    #products td:nth-child(3) { width:23% }
+    #products td:last-child { width:17% }
+    #permissions td:last-child { width:60% }
+    #commands td:last-child,#next td:last-child { width:46% }
+}
+#downloads table:first-of-type td:nth-child(2) strong { color:var(--teal) }
+#downloads table:first-of-type + p { background:#f0f6fc; color:var(--ink); padding:12px 16px; border-left:3px solid #5c8abb }
+#products td:nth-child(2) { color:var(--teal) }
+code { color:#214f9a; font: .94em/1.5 Consolas,monospace }
+#next h2 span,#next h3,#next th { color:#8b4909; border-color:#eab36b }
+#next th { background:#fff3df }
+footer { text-align:center; padding:12px 8px 30px; font-size:14px }
+@media screen and (max-width:800px) {
+    :root { scroll-padding-top:125px }
+    .wrap,main { padding:0 14px }
+    nav .wrap { flex-direction:column; gap:6px }
+    nav div div,label { width:100%; justify-content:space-between; font-size:14px; gap:5px }
+    nav a { padding:4px 0; white-space:nowrap }
+    section { padding:17px }
+    .brand small { font-size:12px }
+    .brand { gap:7px; font-size:16px }
+    h3 { font-size:18px }
+    table,tbody,tr,td { display:block }
+    thead { position:absolute; clip-path:inset(50%); height:1px; overflow:hidden }
+    tr { border-top:1px solid var(--line); padding:14px 0 }
+    td,td:first-child,td:last-child { width:100%; border:0; padding:0 }
+    td:first-child { font-size:16px; margin-bottom:4px }
+    td:last-child { margin-top:6px; font-size:14px }
+    #features td:last-child { border-left:3px solid #8acebf; padding-left:9px }
+    td[data-label]::before { content:attr(data-label); display:inline-block; margin-right:8px; color:var(--teal); font-weight:bold; font-size:13px }
+    #downloads table:first-of-type td:nth-child(2) { color:var(--muted); margin-top:6px }
+    #products td:last-child::before,#next td[data-label]::before { display:block; margin-top:7px }
+}
+@media screen and (max-width:380px) {
+    nav div div { font-size:13px; gap:3px }
+    nav .wrap { padding-inline:9px }
+}
+@media print {
+    :root { font-size:10pt; background:white }
+    nav,.summary,.topics { display:none }
+    header,header p,.brand small { color:var(--ink); background:white }
+    header .wrap,section,main { padding:0 }
+    h2,h3,thead { break-after:avoid }
+    tr,li { break-inside:avoid }
+    th,td,td:first-child,td:last-child,.topics + p { font-size:9pt; padding:6px }
+    #next { break-before:page }
+}
+</style>
+</head>
+<body>
+<header id="top"><div class="wrap">
+<div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M15 12l5.5-5.5a7 7 0 0 1 10 10L25 22M21 24l-5.5 5.5a7 7 0 0 1-10-10L11 14" stroke="#4fdac2" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M12 24l12-12" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+</svg>
+Uneekor Link <small>2026-12-26 기준</small></div>
+<h1>기능 안내와 남은 작업</h1>
+<p>휴대폰에서 등록한 Windows PC의 런처와 게임을 관리한다. <strong>출시 전 개발본</strong>에서 서울 개발 서버에 반영된 기능과 실제 기기에서 확인한 동작을 구분했다.</p>
+
+</div></header>
+<nav aria-label="기능 안내"><div class="wrap">
+<div><a href="#features">기능</a><a href="#downloads">다운로드·설치</a><a href="#products">제품</a><a href="#permissions">권한</a><a href="#commands">명령</a><a href="#next">남은 일</a></div>
+<label hidden>검색 <input id="query" type="search" placeholder="제품명이나 기능 입력" autocomplete="off"></label>
+</div></nav>
+<main>
+<div class="summary"><strong>처음 연결할 때는 PC에서 QR 발급 → 휴대폰으로 신청 → PC에서 승인 → 앱에서 PC 선택</strong><a href="#downloads">파일만 받거나 설치하려면 ↓</a></div>
+<p id="result" role="status"></p>
+<section id="features"><h2><span>01</span>기능별 사용 범위</h2>
+<div class="topics"><a href="#topic-0">PC 등록과 공유</a><a href="#topic-1">런처와 게임 제어</a><a href="#downloads">다운로드와 설치</a><a href="#topic-3">대화와 연습 리포트</a><a href="#topic-4">관리자와 운영</a></div><p><strong>서울 DEV</strong>는 개발 서버에 반영한 기능이다. <strong>실기</strong>는 실제 기기에서 확인한 결과이고, <strong>격리·모의</strong>는 별도 환경이나 시험 데이터로 확인한 결과다. <strong>작업본</strong>은 소스에 구현한 상태다.</p>
+<article id="topic-0"><h3>PC 등록과 공유</h3><table>
+<thead>
+<tr>
+<th>할 수 있는 일</th>
+<th>동작</th>
+<th>확인 범위와 근거</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>런처 설치 안내</td>
+<td>휴대폰에서 Windows 런처를 받을 주소를 복사하거나 공유한다. 설치와 최초 설정은 PC에서 진행한다.</td>
+<td>앱 작업본의 설치 안내 · 최초 설정</td>
+</tr>
+<tr>
+<td>첫 PC 등록</td>
+<td>회사 계정으로 로그인하고 PC 이름을 정해 QR을 만든다. QR은 5분간 유효하며 취소하거나 다시 만들 수 있다. PC에서 처음 승인한 신청자가 소유자(Owner)가 된다.</td>
+<td>서울 DEV · PC 공유 · 신청자 확인</td>
+</tr>
+<tr>
+<td>다른 사람과 공유</td>
+<td>추가 사용자는 구성원(Member)으로 신청한다. 소유자는 승인·거절·회수하고, 신청자는 신청 취소 또는 승인 후 나가기를 할 수 있다.</td>
+<td>서울 DEV · 공유와 나가기</td>
+</tr>
+<tr>
+<td>구성원별 권한</td>
+<td>소유자는 PC별로 권한을 조정하고 구성원은 자신의 권한을 본다. 회사가 막은 기능은 소유자도 쓸 수 없다.</td>
+<td>서울 DEV · 앱 두 대 격리 검증</td>
+</tr>
+<tr>
+<td>다른 계정으로 로그인한 PC 관리</td>
+<td>PC에서 현재 로그인한 사용자가 원격 관리와 게임 공유를 각각 승인·회수한다. 관리만 승인하면 게임을 실행하거나 종료할 수 없다.</td>
+<td>관리 승인·회수 실기 · 게임 공유 격리 검증</td>
+</tr>
+<tr>
+<td>PC 해제와 재등록</td>
+<td>소유자가 영향받는 사람을 확인하고 오프라인 PC도 해제한다. 다시 등록하면 새 PC로 취급한다.</td>
+<td>서울 DEV · 해제와 재등록</td>
+</tr>
+<tr>
+<td>휴대폰 관리</td>
+<td>등록한 휴대폰 목록과 현재 기기를 확인한다. 이메일 인증을 통한 추가·교체·해제·재등록은 서울에서 꺼져 있다.</td>
+<td>목록은 서울 DEV · 변경은 모의 발송</td>
+</tr>
+<tr>
+<td>여러 PC 중 선택</td>
+<td>같은 계정에서 선택한 PC를 저장·변경·해제한다. 오프라인에도 선택을 유지하고 접근권을 잃으면 다시 고른다.</td>
+<td>서울 DEV · 같은 계정 두 단말 실기 대기</td>
+</tr>
+</tbody></table>
+</article>
+<article id="topic-1"><h3>런처와 게임 제어</h3><table>
+<thead>
+<tr>
+<th>할 수 있는 일</th>
+<th>동작</th>
+<th>확인 범위와 근거</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>PC와 장비 확인</td>
+<td>온라인 여부와 마지막 연결, 런처 창 상태, 런치모니터 연결과 네트워크 응답을 구분한다.</td>
+<td>서울 DEV · 장비 새로고침 전후 실기 대기</td>
+</tr>
+<tr>
+<td>런처 조작</td>
+<td>열기·트레이 복원·최소화·최대화·완전 종료를 요청한다. 상주 Agent와 기동 허용이 있으면 종료 후 다시 열 수 있다. 전원이 꺼진 PC는 켤 수 없다.</td>
+<td>종료와 다시 열기 실기 · 창과 포커스</td>
+</tr>
+<tr>
+<td>실행 조건 확인</td>
+<td>제품별 사용권·설치·업데이트·장비·화면 조건과 실행 불가 사유를 조회한다. 지원하는 PC에서는 타석 사용 여부와 선택된 플레이어도 표시한다.</td>
+<td>Pixel 제품 조회 · 사용 상태 격리 검증</td>
+</tr>
+<tr>
+<td>게임 시작과 정상 종료</td>
+<td>GameDay·VIEW·Refine+·AIMY를 지원한다. 현재 검수 기기에서는 소유자만 시작할 수 있다. 공유 제어를 지원하면 동의를 받은 구성원도 시작·종료할 수 있다.</td>
+<td>소유자의 AIMY 실행 확인 · 공유 제어와 정상 종료 실기 대기</td>
+</tr>
+<tr>
+<td>실행 화면과 홈 복귀</td>
+<td>게임을 시작하면 런처가 실행 화면을 표시한다. 정상 종료 후 홈으로 돌아가고 앱은 과거 명령 결과와 현재 실행 상태를 따로 보여 준다.</td>
+<td>화면 전환 격리 검증 · 자동 갱신 실기 대기</td>
+</tr>
+<tr>
+<td>다른 게임으로 전환</td>
+<td>저장 확인이 뜨거나 여러 게임이 실행 중이면 자동으로 닫지 않는다.</td>
+<td>자동 전환·동반 실행 보류</td>
+</tr>
+<tr>
+<td>내 명령 이력</td>
+<td>최근 20건을 실시간으로 보고 더 오래된 명령은 이어서 읽는다. 현재 접근 가능한 PC에서 본인이 보낸 명령만 보인다.</td>
+<td>서울 DEV 배포 · 앱 두 대 검수 대기</td>
+</tr>
+<tr>
+<td>끊긴 뒤 결과 복구</td>
+<td>앱을 다시 열거나 재접속하면 같은 명령의 결과를 찾는다. 결과가 불명확하면 실행을 반복하지 않는다.</td>
+<td>Pixel 앱 재시작·Wi-Fi 실기 · 게임 중 모바일망 전환 대기</td>
+</tr>
+</tbody></table>
+</article>
+
+<article id="topic-3"><h3>대화와 연습 리포트</h3><table>
+<thead>
+<tr>
+<th>할 수 있는 일</th>
+<th>동작</th>
+<th>확인 범위와 근거</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>채팅에서 PC 조작</td>
+<td>타석 사용 여부를 묻거나 런처·게임 조작을 요청한다. 대상과 조건을 확인한 뒤 기존 명령을 보낸다.</td>
+<td>로컬 서버에서 6개 언어 예문 확인 · 서울에서는 기존 한국어·영어 앱 규칙</td>
+</tr>
+<tr>
+<td>지난 대화</td>
+<td>계정별 기기 저장이 기본이다. 동기화에 동의한 기기끼리 새 대화·답변·삭제를 공유한다. PC 명령 이력은 별도다.</td>
+<td>앱 저장 방식 · 서울 DEV 실기 · Link 로컬 검증</td>
+</tr>
+<tr>
+<td>특정 날짜 리포트</td>
+<td>“12월 20일 리포트”에서 평균과 Power-U 중 하나를 고른다. 평균은 그날 친 샷, 생성 후보는 그날 끝난 세션을 기준으로 한다.</td>
+<td>로컬 앱과 서버 · 027 전용 경로</td>
+</tr>
+<tr>
+<td>기간·클럽별 평균 요청</td>
+<td>통계와 Agent에서 한국어 문장이나 직접 선택한 조건으로 클럽별 캐리·총거리를 유효 샷 1개부터 평균 낸다. 유효한 값이 없으면 최근 30일로 보기로 기간을 바꿀 수 있다.</td>
+<td>문장 평가 · Pixel의 평균과 다른 기기의 지난 답변</td>
+</tr>
+<tr>
+<td>Power-U 리포트 만들기</td>
+<td>서울 DEV 지정 계정에서 다른 기기에 요청하고 Pixel이 보낸 합성 12샷으로 실제 1건을 생성했다. 양쪽 지난 대화와 목록에서 결과를 연다. 중지·재개는 모의 검증했다.</td>
+<td>앱과 로컬 중계 검증 · 실측 샷 대조</td>
+</tr>
+</tbody></table>
+</article>
+<article id="topic-4"><h3>관리자와 운영</h3><table>
+<thead>
+<tr>
+<th>할 수 있는 일</th>
+<th>동작</th>
+<th>확인 범위와 근거</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>접속과 진단</td>
+<td>허용망에서 개인 계정으로 로그인한다. 요청·거절 사유·접속 이력·PC·계정·휴대폰·서버 상태를 조회한다. 관리자 권한으로 PC를 조작할 수는 없다.</td>
+<td>서울 DEV 진단 · 실제 앱 대조</td>
+</tr>
+<tr>
+<td>관리자 계정과 회사 정책</td>
+<td>최고 관리자가 초대·역할·계정 복구·허용망·감사 내역을 관리한다. 인증 앱으로 재확인하고 8개 기능의 정책을 변경한다.</td>
+<td>역할별 메뉴 · 서울 DEV 배포</td>
+</tr>
+<tr>
+<td>개발용 등록 관리</td>
+<td>일반·최고 관리자가 영향 범위를 확인하고 신청·공유·PC·휴대폰을 해제하거나 대상 계정을 처음부터 다시 등록할 수 있게 한다.</td>
+<td>서울 DEV 등록 관리 · 조회 관리자는 변경 불가</td>
+</tr>
+<tr>
+<td>Windows Agent 설치와 교체</td>
+<td>최초 설치, 패키지 등록·게시, 대상 지정, 중지·복귀와 버전별 상태 조회를 지원한다. 사용 중 교체를 미루고 새 버전 실행에 실패하면 이전 버전으로 복구한다.</td>
+<td>DEV 한 대 교체·복귀 · 사내 QA와 일반 배포 대기</td>
+</tr>
+<tr>
+<td>Agent 업데이트 알림</td>
+<td>Windows 알림 영역에서 버전과 변경 사항을 확인하고 업데이트를 요청한다. 일반·필수 배포, 보류 사유와 재시도를 구분한다.</td>
+<td>트레이 수동 적용 · 실시간 알림은 격리 검증</td>
+</tr>
+<tr>
+<td>개발 환경 운영</td>
+<td>접속망·요청량 제한, 비용 경보, 인증서와 문서 접근을 관리한다.</td>
+<td>AWS 운영 · 인증서 갱신 확인 · 개발 문서 게시 현황</td>
+</tr>
+<tr>
+<td>격리 시험</td>
+<td>가상 PC·시험 DB 초기화·장애 재현, Agent 채널별 배포와 게임 설치를 실제 등록과 분리해 시험한다.</td>
+<td>시험 관리자 · Agent 배포 · GameDay 런처 · 이전 설치 서비스</td>
+</tr>
+</tbody></table>
+</article></section>
+<section id="downloads"><h2><span>02</span>다운로드와 설치</h2>
+<div id="topic-2"><p>앱에서 대상 PC를 고르고 <strong>이 PC의 소프트웨어</strong>에서 제품을 찾는다. 파일은 해당 PC에 저장된다.</p>
+<table>
+<thead>
+<tr>
+<th>원하는 결과</th>
+<th>앱에서 선택</th>
+<th>선택 후 동작</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>다운로드만 하기</td>
+<td><strong>파일만 다운로드</strong></td>
+<td>파일 검증 후 <strong>다운로드 완료 · 설치 안 함</strong>으로 끝난다.</td>
+</tr>
+<tr>
+<td>설치까지 진행</td>
+<td><strong>지금 설치</strong> 또는 원격 설치가 가능한 <strong>업데이트</strong></td>
+<td>파일을 받고 최종 허가가 나면 <strong>자동으로 설치</strong>한다. 설치 버전만 확인하고 게임은 실행하지 않는다.</td>
+</tr>
+<tr>
+<td>나중에 설치</td>
+<td>파일을 받은 뒤 원할 때 <strong>지금 설치</strong> 또는 <strong>업데이트</strong></td>
+<td>별도로 설치를 요청해야 한다. 같은 파일이 PC에 남아 있고 검증을 통과하면 다시 받지 않는다.</td>
+</tr>
+<tr>
+<td>설치하고 게임 시작</td>
+<td><strong>설치 후 실행</strong>을 선택하고 확인</td>
+<td>설치 후 장비·사용권·점유를 확인하고 한 번 실행한다. 화면을 떠나거나 연결이 끊기면 자동 실행은 취소된다.</td>
+</tr>
+</tbody></table>
+<p><strong>‘파일만 다운로드’가 안 보일 때</strong> · <strong>다운로드</strong>만 보이거나 <strong>업데이트</strong> 옆에 “설치는 PC 런처에서 진행하세요”라고 적혀 있으면 파일만 받는다. 이미 받은 파일은 완료 문구가 표시되고 다운로드 버튼이 사라진다.</p>
+<table>
+<thead>
+<tr>
+<th>확인할 상황</th>
+<th>할 수 있는 일</th>
+<th>조건과 검증 범위</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>설치 준비</td>
+<td>처음 한 번 PC에서 설치 서비스를 승인한다. 제품 사용권과 원격 관리 동의를 확인한다.</td>
+<td>설치 서비스 등록 · 제품별 지원 범위</td>
+</tr>
+<tr>
+<td>전송 중</td>
+<td>PC 한 대에서 한 건씩 진행한다. 받는 중에는 일시정지·재개·취소가 가능하다. 설치 직전 최종 허가가 나면 취소할 수 없다.</td>
+<td>PC 진행 표시 확인 · 양방향 모의 검증 · 실기 대기</td>
+</tr>
+<tr>
+<td>연결이 끊겼을 때</td>
+<td>돌아오면 기존 작업의 진행 상황이나 결과를 확인한다. 설치를 다시 요청하거나 자동 실행을 복원하지 않는다.</td>
+<td>자동 실행 취소 모의 검증 · 게임 창 실기 대기</td>
+</tr>
+<tr>
+<td>계정을 바꿨을 때</td>
+<td>같은 파일을 쓰더라도 새 계정의 사용권과 승인을 다시 확인한다.</td>
+<td>격리 검증 · 별도 PC 대기</td>
+</tr>
+<tr>
+<td>제품 제거</td>
+<td>PC 런처 소유자가 장비 없이도 설정에서 제거 확인창을 열 수 있다. 휴대폰 원격 제거는 지원하지 않는다.</td>
+<td>확인창 취소까지 모의 검증 · 실제 제거 미검증</td>
+</tr>
+</tbody></table>
+</div></section>
+<section id="products"><h2><span>03</span>제품별 지원 범위</h2>
+<p>다섯 제품 모두 설치 없이 파일만 받을 수 있다. 실제 버튼은 해당 PC의 사용권, 설치 상태, 제공되는 파일과 원격 설치 허가에 따라 달라진다. 아래는 서울 DEV와 검수 기기를 기준으로 한 결과다.</p>
+<table>
+<thead>
+<tr>
+<th>제품</th>
+<th>파일만 받기</th>
+<th>원격 신규 설치</th>
+<th>원격 업데이트</th>
+<th>게임 시작·종료</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>VIEW</td>
+<td>가능</td>
+<td>설치·재설치 확인</td>
+<td>구버전 미지원</td>
+<td>지원</td>
+</tr>
+<tr>
+<td>GameDay</td>
+<td>가능</td>
+<td>설치 확인</td>
+<td>구버전 미지원</td>
+<td>지원</td>
+</tr>
+<tr>
+<td>Refine</td>
+<td>가능</td>
+<td>통합판 요청 가능 · 실기 대기</td>
+<td>단독판 전환은 통합판 신규 설치</td>
+<td>단독 명령 없음</td>
+</tr>
+<tr>
+<td>Refine+</td>
+<td>가능</td>
+<td>통합판 요청 가능 · 실기 대기</td>
+<td>통합판 업데이트 확인</td>
+<td>지원</td>
+</tr>
+<tr>
+<td>AIMY</td>
+<td>가능</td>
+<td>미지원</td>
+<td>미지원</td>
+<td>지원</td>
+</tr>
+</tbody></table>
+<ul>
+<li>**Refine과 Refine+**는 통합 설치 파일을 공유한다. 기존 Refine 단독판은 남는다. Refine만 보유한 경우 Refine+ 실행은 허용되지 않는다.</li>
+<li><strong>게임 시작·종료</strong>는 이미 설치한 제품을 제어하는 기능이다. 현재 검수 기기에서는 소유자의 게임 시작을 지원한다. 공유 제어·정상 종료는 실물 기기 두 대에서 검수가 남았다. AIMY 실행은 확인했고 GameDay는 장비와 확장 화면 두 대를 갖춰 실제 실행을 확인해야 한다.</li>
+<li>**설치 후 실행**은 같은 제품의 원격 설치와 시작을 모두 지원할 때만 선택할 수 있다. 설치 완료 후 앱이 조건을 새로 조회해서 한 번 시작한다. 화면 이탈·연결 단절·일시정지 시 자동 실행 예약이 취소된다.</li>
+</ul>
+</section>
+<section id="permissions"><h2><span>04</span>기기 등록과 제어 권한</h2>
+<p><strong>회사 정책 → 등록 단말과 PC 역할 → 현재 런처 계정의 동의 → PC 지원 기능과 실행 조건</strong>을 모두 확인한다. 아래 표는 새 구성원의 기본 권한을 보여 준다. 실제 버튼은 연결 규격과 PC가 알려 준 지원 목록, 제품별 판정에 따른다.</p>
+<table>
+<thead>
+<tr>
+<th>기능</th>
+<th>새 Member 기본값</th>
+<th>추가 조건</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>상태 조회</td>
+<td>허용</td>
+<td>제품 판정은 같은 런처 계정 또는 게임 공유가 필요하다. 조회를 차단하면 게임 제어도 막힌다.</td>
+</tr>
+<tr>
+<td>런처 열기</td>
+<td>허용</td>
+<td>관리 지원 PC는 Owner의 관리 조건 또는 게임 공유 동의를 확인한다. 종료된 런처를 시작하려면 PC에서 허용해야 한다.</td>
+</tr>
+<tr>
+<td>최소화·최대화</td>
+<td>허용</td>
+<td>잠금·점유와 실제 창 상태를 확인한다.</td>
+</tr>
+<tr>
+<td>게임 실행</td>
+<td>허용</td>
+<td>현재 검수 기기는 Owner 전용이다. 공유 제어가 가능한 PC에서 Member는 게임 공유 동의와 본인의 새 제품 조회가 필요하다.</td>
+</tr>
+<tr>
+<td>게임 종료</td>
+<td>허용</td>
+<td>정상 종료를 지원하는 PC에서 조회한 동일 실행 세션 한 건만 정상 종료한다.</td>
+</tr>
+<tr>
+<td>파일 다운로드</td>
+<td>Owner 선택</td>
+<td>관리 조건과 PC의 Member 다운로드 동의가 필요하다.</td>
+</tr>
+<tr>
+<td>설치·업데이트</td>
+<td>Owner 선택</td>
+<td>다운로드 권한과 설치 권한, 각각의 PC 동의와 최종 설치 허가가 필요하다.</td>
+</tr>
+<tr>
+<td>런처 완전 종료</td>
+<td>Owner 선택</td>
+<td>Member는 관리 조건과 별도 완전 종료 동의가 필요하다. 종료 전에 대상 PC와 재실행 가능 여부를 알린다.</td>
+</tr>
+</tbody></table>
+<ul>
+<li><strong>최고 관리자</strong>는 각 기능을 전체 차단, Owner 선택, 기본 허용으로 지정한다. 전체 차단은 Owner에게도 적용된다. 정책을 축소하면 기존 허용을 걷어내며, 상향해도 기존 Member에게 자동 부여하지 않는다.</li>
+<li><strong>Owner</strong>는 등록한 단말에서 자신의 PC별로 승인된 Member의 권한을 바꾼다. 구성원 관리와 PC 등록 해제는 위임할 수 없다. Member는 부여받은 권한을 조회한다.</li>
+<li><strong>런처 로그인 사용자</strong>는 해당 PC·Owner·현재 계정 조합에서 게임 공유와 원격 관리를 따로 승인한다. <code>ApprovedOwner</code>는 계정이 다르면 PC의 관리 동의를 요구한다. <code>StrictAccountMatch</code>는 관리 시 계정 일치를 요구한다. 게임 공유 승인은 원격 설치나 런처 완전 종료 권한을 주지 않는다.</li>
+<li><strong>회수와 전환</strong> 시 이전 조회·확인과 시작 허가 대기를 무효화한다. 다시 승인해도 거절된 키나 이전 설치 허가를 재사용하지 않는다. 이미 시작을 허가한 동작은 강제로 중단하지 않고 결과를 기록한다.</li>
+</ul>
+</section>
+<section id="commands"><h2><span>05</span>원격 명령 15종</h2>
+<p>실제로 쓸 수 있는 명령은 연결된 PC와 사용자의 권한에 따라 달라진다. 파일 전송과 설치는 별도 절차다.</p>
+<table>
+<thead>
+<tr>
+<th>용도</th>
+<th>할 수 있는 일</th>
+<th>명령 이름</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>상태 확인</td>
+<td>런처 창, 장비, 제품별 사용권과 실행 조건을 확인한다.</td>
+<td><code>launcher.status</code> · <code>device.status</code> · <code>software.status</code></td>
+</tr>
+<tr>
+<td>런처 조작</td>
+<td>창을 열거나 크기를 바꾼다. 완전 종료는 사용 중인 게임과 설치 작업이 없어야 한다.</td>
+<td><code>launcher.open</code> · <code>launcher.minimize</code> · <code>launcher.maximize</code> · <code>launcher.exit</code></td>
+</tr>
+<tr>
+<td>게임 시작</td>
+<td>제품 하나를 고르고 장비와 사용권을 확인해 실행한다.</td>
+<td><code>gameday.start</code> · <code>view.start</code> · <code>refine_plus.start</code> · <code>aimy.start</code></td>
+</tr>
+<tr>
+<td>게임 종료</td>
+<td>같은 게임이 실행 중인지 확인하고 정상 종료를 요청한다. 저장 확인창을 강제로 닫지 않는다.</td>
+<td><code>gameday.stop</code> · <code>view.stop</code> · <code>refine_plus.stop</code> · <code>aimy.stop</code></td>
+</tr>
+</tbody></table>
+</section>
+<section id="next"><h2><span>06</span>추가 개발과 남은 검수</h2>
+<p>서울 DEV는 한국어 리포트 문장을 해석한다. 027 검수 앱에서는 대화 동기화와 다른 기기의 요청에 따른 실제 Power-U 1건 생성·양쪽 조회를 확인했다. 게임 실행 안내에는 장비 진단이, 휴대폰 교체에는 이메일 연동이 필요하다.</p>
+<article id="plan-0"><h3>우선 추가할 기능</h3><table>
+<thead>
+<tr>
+<th>사용자에게 필요한 변화</th>
+<th>현재 부족한 부분</th>
+<th>완료를 판단할 기준</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>다른 폰에서 지난 대화와 리포트 열기</strong></td>
+<td>서울 DEV에서 동의·저장·삭제와 평균 답변, 실제 완료 결과를 확인했다. 일반 적용 전 보관·폐기 기준을 정한다.</td>
+<td>동기화 검증에서 재접속 후 두 기기의 답변·삭제가 일치한다. 지난 대화를 열 때 PC 명령과 리포트 추가 생성은 0건이다.</td>
+</tr>
+<tr>
+<td><strong>기록이 있는 폰에 Power-U 요청</strong></td>
+<td>Pixel과 에뮬레이터에서 합성 17샷 중 12샷으로 실제 1건을 만들고 양쪽에서 확인했다. 실측 샷 대조가 남았다.</td>
+<td>휴대폰에서 직접 조회·승인·전송한 샷과 Link 수신값이 일치한다. 원본이 없는 다른 폰에서도 같은 결과를 연다.</td>
+</tr>
+<tr>
+<td><strong>자주 보는 평균 조건 저장</strong></td>
+<td>서울 해석과 모바일 직접 선택은 연결했다. 저장할 대상은 기간·클럽·지표다.</td>
+<td>저장 검증에서 계정별로 분리하고 누를 때만 새 날짜 기준으로 조회한다. 원문·샷·계산 결과는 저장하지 않는다.</td>
+</tr>
+<tr>
+<td><strong>실행이 막힌 이유와 다음 조치</strong></td>
+<td>장비 연결·등록·보정이나 버전 중 어느 항목을 확인하지 못했는지 런처에서 구분해도 앱에는 같은 오류가 올 수 있다.</td>
+<td>장비 대조 후 PC 진단을 보완한다. 확인 시각과 함께 다시 조회할지, PC에서 무엇을 점검할지 안내한다. 응답이 없으면 미확인으로 남기고 사용권 부족으로 단정하지 않는다.</td>
+</tr>
+<tr>
+<td><strong>휴대폰 분실·교체 시 본인 복구</strong></td>
+<td>서울에서는 등록 기기 목록만 볼 수 있다. 기기를 바꾸려면 이메일 인증, 앱의 변경 화면과 변경 알림을 연결해야 한다.</td>
+<td>이메일 인증의 발송 계약을 확정한다. 교체 성공 시 이전 단말만 차단하고 변경 알림은 한 번 보낸다. 실패하면 기존 단말과 PC 권한을 유지한다.</td>
+</tr>
+</tbody></table>
+</article>
+<article id="plan-1"><h3>별도 준비가 필요한 기능</h3><table>
+<thead>
+<tr>
+<th>추가할 기능</th>
+<th>먼저 필요한 것</th>
+<th>완료를 판단할 기준</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>제품별 무인 설치 확대</td>
+<td>제품별 배포 자료와 원복 가능한 시험 PC. VIEW·GameDay 구버전 업데이트, AIMY 신규 설치·업데이트를 구분한다.</td>
+<td>파일과 설치 전후 버전을 확인한다. 시작 허가 전 회수 시 설치 0회, 승인한 새 요청은 1회다. 실패 시 기존 제품과 등록을 보존한다.</td>
+</tr>
+<tr>
+<td>Power-U 실측 샷 대조와 승인된 환경 검수</td>
+<td>앱과 로컬 중계를 연결했다. 실측 샷의 단위·좌우 부호·누락값·퍼팅 처리를 합의한다.</td>
+<td>본인이 확인한 세션만 한 번 보내고 응답 유실 뒤 같은 작업을 찾는다. 실제 전송은 별도 승인된 시험 계정에서 생성 결과·뷰어·공유 주소까지 확인한다.</td>
+</tr>
+<tr>
+<td>Windows Agent 사내 배포 준비</td>
+<td>서명된 설치본과 복구본, 호환 서버·감시 도구, 실제 게임·Live Range 사용 여부를 확인할 수 있는 환경이 필요하다.</td>
+<td>사용 중이거나 안전 여부가 불명확하면 교체를 보류한다. 채널 검수에서 교체·복귀 후 등록과 명령 이력을 보존하고 재실행이 없어야 한다.</td>
+</tr>
+</tbody></table>
+</article>
+<article id="plan-2"><h3>이미 구현해 실기 확인이 먼저인 항목</h3><table>
+<thead>
+<tr>
+<th>항목</th>
+<th>남은 검수</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>구성원 권한과 게임 제어</td>
+<td>서로 다른 계정의 실물 휴대폰 두 대로 교차 실행·종료, 홈 복귀, 확인 중 회수와 재승인을 확인한다. 관리 동의만으로는 게임을 제어할 수 없어야 한다.</td>
+</tr>
+<tr>
+<td>선택 PC와 명령 이력</td>
+<td>같은 계정의 실물 휴대폰 두 대로 선택 변경·해제, 20건 이후 이력과 접근권 상실 후 화면 정리를 확인한다.</td>
+</tr>
+<tr>
+<td>장비와 끊김 복구</td>
+<td>장비 새로고침과 실제 분리를 구분한다. 게임 중 Wi-Fi에서 모바일망으로 바꿔도 같은 명령 결과와 기존 창을 유지하고 추가 실행은 없어야 한다.</td>
+</tr>
+<tr>
+<td>제품 설치와 실행</td>
+<td>GameDay는 장비와 확장 화면 두 대에서 실제 실행을, Refine 통합판은 신규 설치 완료를 확인한다. 별도 PC에서 양방향 전송·계정 전환·설치 후 실행을 검수한다.</td>
+</tr>
+<tr>
+<td>관리자와 배포 운영</td>
+<td>재로그인·나가기, 역할별 화면, 허용망과 인증서 갱신을 점검한다. 개발 문서은 사무실망에서 열람과 파일 지문을 대조한다.</td>
+</tr>
+</tbody></table>
+</article>
+<article id="plan-3"><h3>더 검토할 기능</h3><ul>
+<li><strong>다운로드 버튼 문구</strong> · 원격 설치가 안 되는 업데이트는 현재 보조 안내를 읽어야 파일만 받는다는 점을 알 수 있다. 이 경우 주 버튼을 ‘업데이트 파일만 다운로드’로 바꾸는 안을 검토한다.</li>
+<li><strong>게임 전환</strong> · 저장·거부 신호를 실제 게임별로 확인한다. 종료가 확실할 때만 새 조건을 조회하고 다음 게임의 실행을 다시 확인한다. 동반 실행과 강제 종료는 보류한다.</li>
+<li><strong>PC 인계와 분실 대응</strong> · 등록 해제와 별개로 소유권 이전과 분실 PC의 설치 자격 폐기를 검토한다. 이전 소유자와 구성원의 접근권, 진행 중인 명령과 설치를 어떻게 처리할지 먼저 정한다.</li>
+<li><strong>개인화와 알림</strong> · 최근 30일로 보기는 로컬에 구현했다. 계정별 평균 조건 저장은 대화 동기화 이후 진행한다. 즐겨찾는 게임·빠른 실행·음성 입력은 대상 PC와 권한을 재확인한다. 여러 동작을 묶을 때는 실패·단절 시 멈추고 같은 결과를 두 번 알리지 않는다.</li>
+<li><strong>운영 도구</strong> · PC별 새 명령 일시 차단과 해제, Agent 버전 고정·회수와 장기 보류 알림은 대상·권한·만료·복구 방식을 정한 뒤 검토한다.</li>
+</ul>
+</article></section>
+</main>
+<footer>일반 출시 전이며, 검수 기기와 사용 권한에 따라 제공되는 기능이 달라집니다.　<a href="#top">맨 위로 ↑</a></footer>
+<script>
+const input = document.querySelector('#query');
+const sections = Array.from(document.querySelectorAll('section'));
+const result = document.querySelector('#result');
+input.parentElement.hidden = false;
+for (const table of document.querySelectorAll('table')) {
+    const labels = Array.from(table.querySelectorAll('th'), cell => cell.textContent);
+    for (const row of table.tBodies[0].rows) {
+        for (const cell of row.cells) {
+            if (cell.cellIndex > 0 && !table.closest('#features') && !table.matches('#downloads table:first-of-type')) {
+                cell.dataset.label = labels[cell.cellIndex];
+            }
+        }
+    }
+}
+function filter() {
+    const words = input.value.toLowerCase().trim().split(/\s+/);
+    document.querySelector('.topics').hidden = Boolean(input.value.trim());
+    let count = 0;
+    for (const section of sections) {
+        for (const row of section.querySelectorAll('tbody tr,li,p')) {
+            const group = row.closest('article')?.querySelector('h3')?.textContent ?? '';
+            const cells = row.matches('tr') ? Array.from(row.cells, cell => cell.textContent) : [row.textContent];
+            const text = [section.querySelector('h2').textContent, group, ...cells].join(' ').toLowerCase();
+            row.hidden = !words.every(word => text.includes(word));
+            if (!row.hidden) count++;
+        }
+        for (const block of section.querySelectorAll('article,table,ul')) {
+            block.hidden = !block.querySelector('tbody tr:not([hidden]),li:not([hidden]),p:not([hidden])');
+        }
+        section.hidden = !section.querySelector('tbody tr:not([hidden]),li:not([hidden]),p:not([hidden])');
+    }
+    result.textContent = !input.value.trim() ? '' : count ? '검색 결과 ' + count + '건' : '검색 결과가 없습니다. 검색어를 지우면 전체 목록이 보입니다.';
+}
+input.addEventListener('input', () => { filter(); window.scrollTo(0, 0); });
+document.querySelectorAll('a').forEach(a => a.addEventListener('click', () => { input.value = ''; filter(); }));
+</script>
+</body>
+</html>

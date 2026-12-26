@@ -1,6 +1,6 @@
 # Uneekor Link 작업 규약
 
-휴대폰에서 등록된 Windows PC의 런처를 제어하고 장비·제품 상태와 명령 결과를 확인한다. 서울 개발 서버는 Rust `shared-pc`의 [앱·Agent v4~v7](docs/integration/README.md)과 [관리자 웹](docs/work/023-admin-web.md)을 제공한다. 실제 앱의 PC 탭은 자체 클라이언트를 사용하고 TypeScript SDK는 별도다. Windows용 C# Agent가 사용자별 Named Pipe로 WPF와 통신한다. 런처 웹은 WebView2를 통해 WPF와 연결된다.
+휴대폰에서 등록된 Windows PC의 런처를 제어하고 장비·제품 상태와 명령 결과를 확인한다. 서울 개발 서버는 Rust `shared-pc`의 [앱·Agent v4~v8](docs/integration/README.md)과 [관리자 웹](docs/work/023-admin-web.md)을 제공한다. 실제 앱의 [Agent 탭 PC 화면](docs/work/README.md#모바일-소스-위치)은 자체 클라이언트를 사용하고 TypeScript SDK는 별도다. Windows용 C# Agent가 사용자별 Named Pipe로 WPF와 통신한다. 런처 웹은 WebView2를 통해 WPF와 연결된다.
 
 지역·서비스·빌드별로 [배포 이력과 검수 대기](docs/handoff.md)를 구분한다. Rust 모의 실행기, 관리자 초기화·가상 PC, Agent 업데이트 시험과 게임 설치 시험은 각각 적용 범위가 다르다. [개발 안내](README.md)에서 실행 방법을, [제품 기획](docs/remote-control.md)에서 통과 기준을 확인한다.
 

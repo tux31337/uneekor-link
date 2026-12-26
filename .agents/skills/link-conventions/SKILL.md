@@ -17,7 +17,7 @@ description: Uneekor Link의 공유 프로토콜, Rust 서버·관리자 웹, C#
 | 등록·공유와 휴대폰 | [shared_pc.rs](../../../crates/server/src/shared_pc.rs), [store/shared.rs](../../../crates/server/src/store/shared.rs)에서 설치와 Owner·Member 관계를 관리한다. [controllers.rs](../../../crates/server/src/controllers.rs)의 단말 이메일 OTP는 모의 발송만 검증했다. |
 | 배포용 Windows Agent | [설치](../../../windows/Agent/AgentInstall.cs), [PC 자격](../../../windows/Agent/PcCredential.cs), [연결과 명령](../../../windows/Agent/LinkClient.cs), [저널](../../../windows/Agent/Journal.cs), [런처 연동](../../../windows/Agent/LauncherTarget.cs)을 대조한다. [독립 빌드](../../../windows/Agent/UneekorLinkAgent.csproj)는 [공통 파이프](../../../windows/Shared/AgentPipe.cs)를 포함한다. |
 | WPF와 런처 웹 | 인접 런처의 Link 코드와 [설정 브리지](../../../docs/integration/launcher.md#설정-화면과-네이티브-연동), [실행 결과와 화면 전환](../../../docs/work/019-launcher-software.md#link-실행-후-런처-화면-전환)을 함께 점검한다. 기존 Agent와 새 WPF, 새 Agent와 기존 WPF의 양방향 호환을 확인한다. |
-| 모바일과 SDK | 실제 앱 PC 탭은 [자체 클라이언트와 명령 이력](../../../docs/work/020-pc-readiness.md#앱-재시작-후-명령-복구)을 쓴다. SDK의 회사 계정 연결은 `createSharedAccountClient`가 HTTPS 원점에 `/shared`를 붙인다. `createLinkClient`는 초기 개발 경로다. |
+| 모바일과 SDK | 실제 앱의 [Agent 탭 PC 화면](../../../docs/work/README.md#모바일-소스-위치)은 [자체 클라이언트와 명령 이력](../../../docs/work/020-pc-readiness.md#앱-재시작-후-명령-복구)을 쓴다. SDK의 회사 계정 연결은 `createSharedAccountClient`가 HTTPS 원점에 `/shared`를 붙인다. `createLinkClient`는 초기 개발 경로다. |
 | 관리자 웹 | [기동과 기록](../../../crates/server/src/admin.rs), [조회](../../../crates/server/src/admin/read.rs), [서울 웹](../../../crates/server/src/admin/seoul/web.rs), [프록시](../../../deploy/shared/admin-web.caddy)를 대조한다. 서울 진단·관리자 권한과 시험 초기화·가상 PC를 분리한다. |
 | Agent 업데이트 | [HTTP 타입](../../../crates/protocol/src/updates.rs), [배포 정책](../../../crates/server/src/deployments.rs), [교체 예약](../../../crates/server/src/shared_pc/update_trial.rs), [Windows 도구](../../../windows/Updater/Program.cs)를 함께 본다. [격리 배포](../../../docs/work/023-agent-deployments.md)는 서울 웹과 별도다. |
 | 게임 업데이트 | [브라우저 모의 상태](../../../scripts/game-install/simulation.mjs), [C# 모의 작업](../../../windows/GameUpdateTrial/GameUpdateCoordinator.cs), [시험 서비스](../../../windows/InstallTrial/Engine.cs), [WPF 이관 설계](../../../docs/work/025-wpf-game-update.md)를 구분한다. 025는 019~024 순서와 독립이다. |
@@ -25,8 +25,8 @@ description: Uneekor Link의 공유 프로토콜, Rust 서버·관리자 웹, C#
 
 ## 통신 계약을 변경할 때
 
-- [모바일 계약](../../../docs/integration/mobile.md)과 [공개 명세](../../../docs/api/README.md)를 기준으로 첫 목록은 `Link-Protocol: 6`, 응답이 7일 때만 목록을 다시 읽고 같은 버전으로 구독한다. 버전 생략·v4는 5종, v5는 종료 포함 6종, v6는 조회 포함 7종, v7은 최대 11종이다. `args`는 빈 객체다. 역할, 단말 자격, 해당 PC의 `supported_actions`와 런처 지원을 모두 확인한다.
-- v5 런처 종료와 v7 게임 시작은 등록된 Owner 단말에 한정한다. v6 제품 조회는 런처와 같은 계정의 등록된 Owner·승인 Member가 사용한다. 실행 직전 같은 단말의 유효한 조회(최대 30초)와 제품별 조건을 재검사한다. 장비의 네트워크 응답, 실제 연결과 점유 확인을 구별한다.
+- [첫 목록](../../../docs/integration/mobile.md#로그인과-첫-요청)은 `Link-Protocol: 6`으로 요청한다. v8을 지원하면 `Link-Game-Stop: 8`을 추가하고 응답이 7 또는 8이면 해당 버전으로 다시 조회·구독한다. 버전 생략·v4부터 v8까지 명령은 최대 5·6·7·11·15종이다. [v8 공유 실행과 게임 종료](../../../docs/integration/mobile.md#사용-상태와-게임-종료-v8)에 `args.revision`을 넣는다. 그 밖의 명령은 빈 객체를 사용한다.
+- v5~v7은 런처 종료와 v7 게임 시작이 등록 Owner 전용이다. v8은 [회사 정책·역할·PC 동의](../../../docs/remote-control.md#기기-등록과-제어-권한)를 확인한다. [권한 이관](../../../docs/work/026-permissions.md#판정과-이관) 이후 정책은 SQLite에 저장된다. 역할·단말·`supported_actions`·런처 지원, 같은 단말의 유효한 제품 조회(최대 30초), 장비와 점유를 대조한다.
 - [HTTP](../../../docs/api/openapi.yaml)·[소켓](../../../docs/api/websocket.md) 변경 시 Bearer, `Client-Id`와 단말 자격, 첫 `subscribe`와 Agent의 `hello` 협상, 필드·`null` 처리와 이전 SQLite·저널 기록 호환을 확인한다. 최초 등록 대기용 `LinkSetup`과 등록된 PC의 Bearer를 구분한다. `LINK_APP_TOKEN`·`LINK_AGENT_TOKEN`은 초기 루프백 시험용이다.
 - 앱 소켓은 변경 구독을 등록한 뒤 최신 스냅샷을 보낸다. 재연결해도 같은 순서를 유지한다. 화면에서는 마지막 명령 결과와 현재 연결 상태를 각각 표시하고, 화면 이탈·백그라운드 전환·로그아웃 때 구독을 해제한다.
 

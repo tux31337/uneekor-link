@@ -14,8 +14,8 @@ description: Uneekor Link의 구조·기술 선택을 설명하거나 팀 공유
 ## 배포 경계를 나눈다
 
 - 서울 개발 서버의 앱·Agent `/shared`와 허용망의 [관리자 웹](../../../docs/work/023-admin-web.md#서울-개발용-로그인-정책-배포) `/admin/`을 별도 화살표로 표시한다. 진단 조회, 관리자 계정 관리와 PC 제어 권한을 구분한다. 이전 SSH 전용 조회자 절차와 [격리 초기화·가상 PC](../../../docs/work/023-link-admin.md#다음-작업-시작점)를 실제 관리 메뉴로 그리지 않는다.
-- 실제 앱 PC 탭은 자체 HTTP·WSS 클라이언트다. SDK는 별도로 표시한다. 사용자별 Agent ↔ WPF는 [Named Pipe](../../../windows/Shared/AgentPipe.cs), WPF ↔ 런처 웹은 [WebView2 브리지](../../../docs/integration/launcher.md#설정-화면과-네이티브-연동)를 사용한다. [현장 검수본](../../../docs/work/019-qa-prep.md)과 작업본의 차이를 확인한다.
-- [Agent 배포·복구](../../../docs/work/023-agent-deployments.md#격리-배포-api)는 Windows 업데이트 도구와 서버 정책을 연결한다. [게임 업데이트](../../../docs/work/025-game-download.md#다음-작업)는 모바일·런처 모의 화면과 시험 서비스, [WPF 설계](../../../docs/work/025-wpf-game-update.md)를 나눈다. [설치 서비스](../../../windows/InstallTrial/Guest.cs)는 별도의 격리 VM 검수가 필요하다. 두 기능을 v7 명령에 포함하지 않는다.
+- 실제 앱의 [Agent 탭 PC 화면](../../../docs/work/README.md#모바일-소스-위치)은 자체 HTTP·WSS 클라이언트다. SDK는 별도로 표시한다. 사용자별 Agent ↔ WPF는 [Named Pipe](../../../windows/Shared/AgentPipe.cs), WPF ↔ 런처 웹은 [WebView2 브리지](../../../docs/integration/launcher.md#설정-화면과-네이티브-연동)를 사용한다. [현장 검수본](../../../docs/work/019-qa-prep.md)과 작업본의 차이를 확인한다.
+- [Agent 배포·복구](../../../docs/work/023-agent-deployments.md#격리-배포-api)는 Windows 업데이트 도구와 서버 정책을 연결한다. [게임 업데이트](../../../docs/work/025-game-download.md#다음-작업)는 모바일·런처 모의 화면과 시험 서비스, [WPF 설계](../../../docs/work/025-wpf-game-update.md)를 나눈다. [설치 서비스](../../../windows/InstallTrial/Guest.cs)는 별도의 격리 VM 검수가 필요하다. 두 기능은 v4~v8 명령과 별도다. [제품별 설치 실기](../../../docs/remote-control.md#게임-완전-자동-설치)와 [공유 게임 제어의 검증 범위](../../../docs/work/026-permissions.md#서울-dev-배포와-복구)를 구분한다.
 - 배포, 로컬·격리 검증, 기획 상태를 색과 글자로 함께 표시한다. 실험용 API는 [내부 계약](../../../docs/api/README.md#공개-명세와-내부-경로)을 확인하고, 서울 적용 여부는 배포 기록으로 확인한다.
 
 ## 필요한 그림의 근거를 추적한다
@@ -23,7 +23,7 @@ description: Uneekor Link의 구조·기술 선택을 설명하거나 팀 공유
 | 설명할 내용 | 대조할 원본과 놓치기 쉬운 구분 |
 | --- | --- |
 | 서비스 개요 | [시작하기](../../../README.md)와 [원격 제어 기획](../../../docs/remote-control.md). 휴대폰에서 누른 동작 하나를 골라 요청부터 실제 관찰까지 설명한다. |
-| 시스템 구성 | [PC 탭 연동](../../../docs/integration/mobile.md), [모바일 SDK](../../../packages/mobile-client/src/index.ts), [공개 경로](../../../deploy/shared/routes.caddy), [서버](../../../crates/server/src/main.rs), [Agent 빌드](../../../windows/Agent/UneekorLinkAgent.csproj), [런처 연결](../../../windows/Agent/LauncherTarget.cs). 앱·Agent의 서버 연결과 PC 내부 통신을 나눈다. [Rust 모의 실행기](../../../crates/windows-agent/src/main.rs)와 배포되는 Agent를 구별한다. |
+| 시스템 구성 | [PC 화면 연동](../../../docs/integration/mobile.md), [모바일 SDK](../../../packages/mobile-client/src/index.ts), [공개 경로](../../../deploy/shared/routes.caddy), [서버](../../../crates/server/src/main.rs), [Agent 빌드](../../../windows/Agent/UneekorLinkAgent.csproj), [런처 연결](../../../windows/Agent/LauncherTarget.cs). 앱·Agent의 서버 연결과 PC 내부 통신을 나눈다. [Rust 모의 실행기](../../../crates/windows-agent/src/main.rs)와 배포되는 Agent를 구별한다. |
 | 명령 시퀀스 | [HTTP](../../../docs/api/openapi.yaml), [WebSocket](../../../docs/api/websocket.md), [실제 메시지 처리](../../../crates/server/src/sockets.rs). 접수와 성공을 구분하고 시작 허가 저장, PC 기록, 관찰, 결과 확인 응답의 순서를 대조한다. HTTP 응답과 앱 구독 도착 순서는 고정되지 않는다. |
 | 등록·권한 | [모바일](../../../docs/integration/mobile.md), [런처](../../../docs/integration/launcher.md), [PC 공유](../../../crates/server/src/shared_pc.rs), [단말 검증](../../../crates/server/src/first_pc.rs). 첫 소유자와 추가 사용자의 승인 주체, 신청 중과 승인 후의 차이를 그린다. |
 | 연결 복구 | [저장·복구](../../../crates/server/src/store.rs)와 [Agent 저널](../../../windows/Agent/Journal.cs), [앱 복구 검증](../../../docs/work/020-pc-readiness.md), [공유 프로토콜](../../../crates/protocol/src/lib.rs). HTTP 재전송의 요청 키와 접수 후 명령 ID를 구분한다. 허가 기록 전후의 단절, 늦게 온 결과, 같은 등록에서의 재접속을 나눈다. |
