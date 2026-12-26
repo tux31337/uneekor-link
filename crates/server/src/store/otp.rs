@@ -30,12 +30,6 @@ pub(super) fn prepare(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-impl From<rusqlite::Error> for ApiError {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::internal()
-    }
-}
-
 pub struct Actor {
     pub account: String,
     pub client: [u8; 32],

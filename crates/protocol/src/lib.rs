@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub mod assistant;
+pub mod chats;
 pub mod game_download;
 #[cfg(debug_assertions)]
 pub mod game_trial;

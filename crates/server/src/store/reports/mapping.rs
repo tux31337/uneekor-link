@@ -23,7 +23,7 @@ const METRICS: &[(&str, &str)] = &[
     ("flightTime", "flight_time"),
 ];
 
-fn club(id: &str) -> Option<(usize, usize, String)> {
+pub(crate) fn club(id: &str) -> Option<(usize, usize, String)> {
     let numbered = |prefix: &str, start: usize, offset: usize| {
         let n = id.strip_prefix(prefix)?.parse::<usize>().ok()?;
         (id == format!("{prefix}{n}") && (start..=9).contains(&n)).then(|| offset + n)
@@ -54,7 +54,7 @@ fn club(id: &str) -> Option<(usize, usize, String)> {
     Some((kind, code, name.into()))
 }
 
-fn date(s: &str) -> bool {
+pub(crate) fn date(s: &str) -> bool {
     if s.len() != 10
         || !s.bytes().enumerate().all(|(i, b)| match i {
             4 | 7 => b == b'-',
@@ -107,7 +107,10 @@ pub(super) struct Plan {
 }
 
 pub(super) fn plan(body: &Value) -> Result<Plan, String> {
-    if !fields(body, &["request_key", "name", "sessions"]) {
+    if !fields(
+        body,
+        &["request_key", "name", "sessions", "report_request_id"],
+    ) {
         return Err("body".into());
     }
     let key = body["request_key"]
@@ -130,7 +133,11 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
     let mut groups: Vec<Value> = vec![];
     for (i, s) in sessions.iter().enumerate() {
         let p = format!("sessions[{i}]");
-        if !fields(s, &["id", "date", "ball", "shots"]) {
+        if !fields(s, &["id", "date", "ball", "shots", "ended_date"])
+            || (s.get("ended_date").is_some() != body.get("report_request_id").is_some())
+            || s.get("ended_date")
+                .is_some_and(|v| !v.as_str().is_some_and(date))
+        {
             return Err(p);
         }
         let sid = id(&s["id"])
@@ -168,7 +175,9 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
                 .ok_or_else(|| format!("{q}.id"))?;
             let c = v["clubId"].as_str().unwrap_or_default();
             let (kind, code, label) = club(c).ok_or_else(|| format!("{q}.clubId"))?;
-            let client = format!("{sid}-{c}");
+            // Both Power-U columns are BIGINT. The source ID is at most 2^53-1 and
+            // the stable club codes occupy two digits, so the pair fits in i64.
+            let client = format!("{sid}{code:02}");
             let shape = v["ballFlightType"].as_str().unwrap_or_default();
             if !matches!(
                 shape,

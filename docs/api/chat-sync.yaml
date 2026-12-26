@@ -1,0 +1,263 @@
+openapi: 3.0.3
+info:
+  title: Uneekor Link · 대화와 휴대폰 요청 (격리 검수)
+  version: 0.2.0
+  description: >
+    shared-pc의 격리 시험용이다. 로그인 응답의 Client-Id로 기기를 판정한다.
+    대화만 켜거나 리포트 수신 경로까지 켤 수 있다. 요청 본문은 최대 256 KiB다.
+servers:
+  - url: http://127.0.0.1:8787
+  - url: https://54.180.163.150/shared/027
+    description: 서울 DEV 지정 검수 계정 전용
+security:
+  - Login: []
+    ClientId: []
+paths:
+  /v1/chats/sync:
+    post:
+      operationId: syncChats
+      summary: 기기에서 동의한 대화의 변경을 반영하고 다음 페이지 받기
+      description: >
+        처음에는 cursor 0, 이후에는 직전 응답의 cursor를 사용한다. 계정 내 같은 변경 ID의 재시도는 같은 본문으로 한다.
+        삭제된 대화에 대한 새 변경은 무시한다. deleted에는 전송한 변경 중 삭제된 대화 ID도 포함된다.
+        reset이면 서버 기록을 처음부터 다시 대조하며 more이면 다음 페이지를 요청한다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cursor, changes]
+              properties:
+                cursor: { type: integer, format: int64, minimum: 0 }
+                changes: { $ref: '#/components/schemas/Changes' }
+            example: { cursor: 0, changes: [] }
+      responses:
+        '200':
+          description: 계정 내 서버 순번에 따른 변경 페이지
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cursor, more, reset, changes, deleted]
+                properties:
+                  cursor: { type: integer, format: int64 }
+                  more: { type: boolean }
+                  reset: { type: boolean }
+                  changes: { $ref: '#/components/schemas/Changes' }
+                  deleted:
+                    type: array
+                    items: { type: string, format: uuid }
+              example: { cursor: 0, more: false, reset: false, changes: [], deleted: [] }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-devices:
+    post:
+      operationId: receiveReports
+      summary: 이 앱의 요청 수신 동의 설정
+      description: 수신 해제 시 이 기기로 온 대기 요청은 거절된다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [receiving]
+              properties:
+                receiving: { type: boolean }
+      responses:
+        '200':
+          description: 등록된 기기와 수신 상태
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-requests:
+    get:
+      operationId: reportRequests
+      summary: 내 기기의 수신 상태, 선택 가능한 다른 기기와 요청 상태 조회
+      responses:
+        '200':
+          description: 이 기기가 보냈거나 받은 최신 요청 최대 100개. 대기 요청 우선.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Device'
+                  - type: object
+                    required: [targets, requests]
+                    properties:
+                      trial_creation:
+                        type: string
+                        enum: [disabled, available, used]
+                        description: 서울 DEV 027 전용. 외부 생성 꺼짐, 한 건 접수 가능, 이미 접수됨. 생성 가능 여부는 접수할 때 다시 검사한다.
+                      targets:
+                        type: array
+                        items: { type: string, format: uuid }
+                      requests:
+                        type: array
+                        items:
+                          type: object
+                          required: [request_id, target_id, chat_id, turn_id, date, state, expires_at_ms]
+                          properties:
+                            request_id: { type: string, format: uuid }
+                            target_id: { type: string, format: uuid }
+                            chat_id: { type: string, format: uuid }
+                            turn_id: { type: string, format: uuid }
+                            date: { type: string, format: date }
+                            club: { type: string }
+                            expires_at_ms: { type: integer, format: int64 }
+                            state: { type: string, enum: [pending, expired, cancelled, declined, no_records, queued, sending, stopping, paused, auth_required, unknown, failed, profile_missing, done] }
+                            job_id: { type: string, format: uuid }
+                            sent: { type: integer }
+                            total: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: requestReport
+      summary: 같은 계정의 다른 기기에 지정일 연습 기록 검토 요청
+      description: >
+        이미 동기화한 대화와 발화당 하나의 요청만 받는다. 유효 기간은 24시간이다.
+        접수 응답이 유실되면 같은 ID와 내용으로 재시도한다. 샷은 포함하지 않는다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id, target_id, chat_id, turn_id, date]
+              properties:
+                request_id: { type: string, format: uuid }
+                target_id: { type: string, format: uuid }
+                chat_id: { type: string, format: uuid }
+                turn_id: { type: string, format: uuid }
+                date: { type: string, format: date, description: 원본 폰의 세션 종료일 }
+                club: { type: string, example: IRON7 }
+      responses:
+        '200':
+          description: 접수된 요청
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id]
+                properties:
+                  request_id: { type: string, format: uuid }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-requests/{id}:
+    post:
+      operationId: resolveReport
+      summary: 송신 기기에서 취소 또는 수신 기기에서 거절·기록 없음 회신
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [cancel, decline, no_records] }
+      responses:
+        '200':
+          description: 요청 종료 상태
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state: { type: string, enum: [cancelled, declined, no_records] }
+        default: { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    Login: { type: http, scheme: bearer }
+    ClientId: { type: apiKey, in: header, name: Client-Id }
+  responses:
+    Error:
+      description: 400 입력 오류, 401 로그인 필요, 404 미지원 또는 접근 불가, 409 ID·상태 충돌, 413 크기 초과, 429 호출 한도
+  schemas:
+    Device:
+      type: object
+      required: [device_id, receiving]
+      properties:
+        device_id: { type: string, format: uuid }
+        receiving: { type: boolean }
+    Changes:
+      type: array
+      maxItems: 32
+      items:
+        oneOf:
+          - type: object
+            additionalProperties: false
+            required: [kind, id, chat_id, turn_id, at, text]
+            properties:
+              kind: { type: string, enum: [add] }
+              id: { type: string, format: uuid }
+              chat_id: { type: string, format: uuid }
+              turn_id: { type: string, format: uuid }
+              at: { type: integer, format: int64, minimum: 1 }
+              text: { type: string, description: UTF-8 최대 4096바이트 }
+          - type: object
+            additionalProperties: false
+            required: [kind, id, chat_id, turn_id, outcome]
+            properties:
+              kind: { type: string, enum: [answer] }
+              id: { type: string, format: uuid }
+              chat_id: { type: string, format: uuid }
+              turn_id: { type: string, format: uuid }
+              outcome: { $ref: '#/components/schemas/Outcome' }
+          - type: object
+            additionalProperties: false
+            required: [kind, id, chat_id]
+            properties:
+              kind: { type: string, enum: [delete] }
+              id: { type: string, format: uuid }
+              chat_id: { type: string, format: uuid }
+    Outcome:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, key]
+          properties:
+            kind: { type: string, enum: [said] }
+            key: { type: string }
+            params:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                product: { type: string }
+                reason: { type: string }
+                day: { type: string }
+                count: { type: string }
+                time: { type: string }
+                duration: { type: string }
+        - type: object
+          additionalProperties: false
+          required: [kind, key, ok]
+          properties:
+            kind: { type: string, enum: [command] }
+            key: { type: string }
+            ok: { type: boolean }
+        - type: object
+          additionalProperties: false
+          required: [kind, text]
+          properties:
+            kind: { type: string, enum: [average] }
+            text: { type: string, description: 당시 화면의 기간·단위·평균·개수. UTF-8 최대 6144바이트 }
+        - type: object
+          additionalProperties: false
+          required: [kind, job_id, name, sessions, shots]
+          properties:
+            kind: { type: string, enum: [report] }
+            job_id: { type: string, format: uuid }
+            name: { type: string }
+            sessions: { type: integer, minimum: 1, maximum: 100 }
+            shots: { type: integer, minimum: 1, maximum: 2000 }

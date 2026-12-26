@@ -6,6 +6,7 @@ use link_protocol::{
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 mod account_reset;
+pub(crate) mod chats;
 mod controllers;
 pub(crate) mod deployments;
 pub(crate) mod game_download;
@@ -48,6 +49,16 @@ fn device_mode(is_launcher: bool) -> AgentMode {
 }
 
 impl Store {
+    pub fn init_assistant(&self, chat_sync: bool, report_jobs: bool) -> Result<()> {
+        if chat_sync {
+            chats::init(&self.0)?;
+        }
+        if report_jobs {
+            reports::init(&self.0)?;
+        }
+        Ok(())
+    }
+
     pub fn set_log(&mut self, log: crate::admin::Log) {
         self.2 = log;
     }

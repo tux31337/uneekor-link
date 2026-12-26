@@ -1,7 +1,6 @@
-mod mapping;
+pub(super) mod mapping;
 #[cfg(test)]
 mod tests;
-use super::Store;
 use crate::{auth, limits, ApiError, ApiResult, App, Group};
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
@@ -10,7 +9,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,14 +17,20 @@ use std::{collections::HashMap, env, fs, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 pub(crate) struct Relay {
+    requests: bool,
     client: reqwest::Client,
     base: String,
     key: String,
 }
 
 impl Relay {
-    pub fn load(auth: &auth::Auth, store: &Store) -> anyhow::Result<Option<Arc<Self>>> {
+    pub fn load(
+        auth: &auth::Auth,
+        restricted: bool,
+        requests: bool,
+    ) -> anyhow::Result<Option<Arc<Self>>> {
         let Some(path) = env::var_os("LINK_REPORT_KEY_FILE") else {
+            anyhow::ensure!(!requests || restricted, "requests require report relay");
             return Ok(None);
         };
         let auth::Auth::Account { endpoint, .. } = auth else {
@@ -34,7 +39,8 @@ impl Relay {
         let local = endpoint.host_str() == Some("127.0.0.1");
         anyhow::ensure!(
             local
-                || (endpoint.origin().ascii_serialization() == "https://api-v2.golfsvc.com"
+                || (restricted
+                    && endpoint.as_str() == auth::COMPANY_ACCOUNT_URL
                     && env::var("LINK_REPORT_LIVE").as_deref() == Ok("1")),
             "unexpected report origin or live relay disabled"
         );
@@ -59,8 +65,8 @@ impl Relay {
             "{}/v2/oldmyuneekor/report",
             endpoint.origin().ascii_serialization()
         );
-        init(&store.0)?;
         Ok(Some(Arc::new(Self {
+            requests,
             client: builder.build()?,
             base,
             key,
@@ -68,7 +74,7 @@ impl Relay {
     }
 }
 
-fn init(db: &Connection) -> anyhow::Result<()> {
+pub(super) fn init(db: &Connection) -> anyhow::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS report_jobs(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, request_key TEXT NOT NULL, digest BLOB NOT NULL,
  status TEXT NOT NULL, progress TEXT NOT NULL, payload TEXT,
@@ -78,7 +84,7 @@ fn init(db: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Progress {
     name: String,
     total: usize,
@@ -119,90 +125,119 @@ impl Report {
     }
 }
 
-fn storage<T, E>(r: Result<T, E>) -> ApiResult<T> {
-    r.map_err(|_| ApiError::internal())
+struct Job {
+    id: String,
+    state: String,
+    progress: Progress,
 }
-fn read(db: &Connection, owner: &str, id: &str) -> ApiResult<(String, Progress)> {
-    let (status, data): (String, String) = storage(
-        db.query_row(
-            "SELECT status,progress FROM report_jobs WHERE owner=? AND id=?",
-            (owner, id),
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional(),
-    )?
-    .ok_or_else(ApiError::not_found)?;
-    Ok((status, storage(serde_json::from_str(&data))?))
-}
-fn view(db: &Connection, owner: &str, id: &str) -> ApiResult<Value> {
-    let (state, p) = read(db, owner, id)?;
-    let phase = if state == "done" {
-        "done"
-    } else if p.result.is_none() {
-        "report"
-    } else if p.sessions.len() == p.group {
-        "session"
-    } else {
-        "shots"
-    };
-    let mut v = json!({"job_id":id,"state":state,"sent":p.sent,"total":p.total,"phase":phase});
-    if state == "done" {
-        v["result"] = json!(p.result);
+
+impl Job {
+    fn from_row(row: &rusqlite::Row<'_>) -> ApiResult<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            state: row.get(1)?,
+            progress: serde_json::from_str(&row.get::<_, String>(2)?)?,
+        })
     }
-    Ok(v)
+
+    fn read(db: &Connection, owner: &str, id: &str) -> ApiResult<Self> {
+        let mut query =
+            db.prepare_cached("SELECT id,status,progress FROM report_jobs WHERE owner=? AND id=?")?;
+        let mut rows = query.query((owner, id))?;
+        Self::from_row(rows.next()?.ok_or_else(ApiError::not_found)?)
+    }
+
+    fn by_key(
+        db: &Connection,
+        owner: &str,
+        key: &str,
+        expected: Option<&[u8]>,
+    ) -> ApiResult<Option<Self>> {
+        let mut query = db.prepare_cached(
+            "SELECT id,status,progress,digest FROM report_jobs WHERE owner=? AND request_key=?",
+        )?;
+        let mut rows = query.query((owner, key))?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        if let Some(digest) = expected {
+            if row.get::<_, Vec<u8>>(3)? != digest {
+                return Err(ApiError::new(StatusCode::CONFLICT, "request_key_conflict"));
+            }
+        }
+        Self::from_row(row).map(Some)
+    }
+
+    fn view(&self) -> Value {
+        let p = &self.progress;
+        let state = &self.state;
+        let phase = if state == "done" {
+            "done"
+        } else if p.result.is_none() {
+            "report"
+        } else if p.sessions.len() == p.group {
+            "session"
+        } else {
+            "shots"
+        };
+        let mut v = json!({
+            "job_id": self.id, "state": state, "sent": p.sent, "total": p.total, "phase": phase
+        });
+        if state == "done" {
+            v["result"] = json!(p.result);
+        }
+        v
+    }
+}
+
+pub(super) fn trial_used(db: &Connection) -> ApiResult<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM report_jobs)", [], |r| r.get(0))?)
 }
 
 fn admit(
     db: &Connection,
     owner: &str,
     plan: mapping::Plan,
-    digest: Vec<u8>,
-) -> ApiResult<(Value, bool)> {
-    let prior: Option<(String, Vec<u8>)> = storage(
-        db.query_row(
-            "SELECT id,digest FROM report_jobs WHERE owner=? AND request_key=?",
-            (owner, &plan.key),
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional(),
-    )?;
-    if let Some((id, old)) = prior {
-        if digest != old {
-            return Err(ApiError::new(StatusCode::CONFLICT, "request_key_conflict"));
-        }
-        return Ok((view(db, owner, &id)?, false));
+    digest: &[u8],
+    single_job: bool,
+) -> ApiResult<(Job, bool)> {
+    if let Some(job) = Job::by_key(db, owner, &plan.key, Some(digest))? {
+        return Ok((job, false));
     }
-    if storage(db.query_row(
+    // The trial allowance survives a restart, chat deletion and an ambiguous external response.
+    if single_job && trial_used(db)? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "report_trial_limit"));
+    }
+    if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM report_jobs WHERE owner=?
          AND status IN ('queued','sending','stopping','paused','auth_required'))",
         [owner],
         |r| r.get::<_, bool>(0),
-    ))? {
+    )? {
         return Err(ApiError::new(StatusCode::CONFLICT, "report_active"));
     }
-    let id = Uuid::new_v4().to_string();
-    let p = Progress {
-        name: plan.name,
-        total: plan.total,
-        sent: 0,
-        group: 0,
-        offset: 0,
-        result: None,
-        sessions: vec![],
-        shots: HashMap::new(),
+    let job = Job {
+        id: Uuid::new_v4().to_string(),
+        state: "queued".into(),
+        progress: Progress {
+            name: plan.name,
+            total: plan.total,
+            ..Progress::default()
+        },
     };
-    storage(db.execute(
-        "INSERT INTO report_jobs VALUES(?,?,?,?,'queued',?,?)",
+    db.execute(
+        "INSERT INTO report_jobs VALUES(?,?,?,?,?,?,?)",
         params![
-            id,
+            job.id,
             owner,
             plan.key,
             digest,
-            storage(serde_json::to_string(&p))?,
-            storage(serde_json::to_string(&plan.groups))?
+            job.state,
+            serde_json::to_string(&job.progress)?,
+            serde_json::to_string(&plan.groups)?
         ],
-    ))?;
-    Ok((view(db, owner, &id)?, true))
+    )?;
+    Ok((job, true))
 }
 
 const BATCH: usize = 100;
@@ -213,17 +248,19 @@ struct Call {
 }
 
 fn prepare(db: &Connection, owner: &str, id: &str) -> ApiResult<Option<Call>> {
-    let (state, p) = read(db, owner, id)?;
+    let Job {
+        state, progress: p, ..
+    } = Job::read(db, owner, id)?;
     if state != "queued" {
         return Ok(None);
     }
     let call = if let Some(result) = p.result {
-        let data: String = storage(db.query_row(
+        let data: String = db.query_row(
             "SELECT json_extract(payload,?) FROM report_jobs WHERE id=?",
             params![format!("$[{}]", p.group), id],
             |r| r.get(0),
-        ))?;
-        let mut group: Value = storage(serde_json::from_str(&data))?;
+        )?;
+        let mut group: Value = serde_json::from_str(&data)?;
         if let Some(session) = p.sessions.get(p.group) {
             let shots = group["shots"].as_array().ok_or_else(ApiError::internal)?;
             let offset = p.offset;
@@ -248,7 +285,7 @@ fn prepare(db: &Connection, owner: &str, id: &str) -> ApiResult<Option<Call>> {
         }
     };
     // A crash from this commit until the response commit must never replay a POST.
-    storage(db.execute("UPDATE report_jobs SET status='sending' WHERE id=?", [id]))?;
+    db.execute("UPDATE report_jobs SET status='sending' WHERE id=?", [id])?;
     Ok(Some(call))
 }
 
@@ -257,13 +294,11 @@ enum Reply {
     Halt(&'static str),
 }
 impl Relay {
-    async fn send(&self, call: &Call, token: &str, client_id: &str) -> Reply {
-        let Ok(mut response) = self
-            .client
-            .post(format!("{}{}", self.base, call.path))
+    async fn send(&self, call: &Call, login: &auth::Login) -> Reply {
+        let request = self.client.post(format!("{}{}", self.base, call.path));
+        let Ok(mut response) = login
+            .authorize(request)
             .header("api-key", &self.key)
-            .header("client-id", client_id)
-            .header("access-token", token)
             .json(&call.body)
             .send()
             .await
@@ -287,7 +322,12 @@ impl Relay {
         let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
         match status {
             201 => Reply::Success(value),
-            404 if value["key"] == "error-oldmyuneekor-member-not-found" => {
+            404 if value
+                .pointer("/data/errors/key")
+                .or_else(|| value.get("key"))
+                .and_then(Value::as_str)
+                == Some("error-oldmyuneekor-member-not-found") =>
+            {
                 Reply::Halt("profile_missing")
             }
             400 | 403 | 404 | 413 | 422 => Reply::Halt("failed"),
@@ -335,7 +375,11 @@ fn apply(p: &mut Progress, call: Call, value: Value) -> Option<()> {
 }
 
 fn finish(db: &Connection, owner: &str, id: &str, call: Call, reply: Reply) -> ApiResult<bool> {
-    let (state, mut p) = read(db, owner, id)?;
+    let Job {
+        state,
+        progress: mut p,
+        ..
+    } = Job::read(db, owner, id)?;
     let next = match reply {
         Reply::Halt(reason) => reason,
         Reply::Success(v) => {
@@ -350,52 +394,48 @@ fn finish(db: &Connection, owner: &str, id: &str, call: Call, reply: Reply) -> A
             }
         }
     };
-    storage(db.execute(
+    let tx = db.unchecked_transaction()?;
+    tx.execute(
         "UPDATE report_jobs SET status=?1,progress=?2,
          payload=CASE WHEN ?1 IN ('done','failed','profile_missing') THEN NULL ELSE payload END
          WHERE id=?3",
-        params![next, storage(serde_json::to_string(&p))?, id],
-    ))?;
+        params![next, serde_json::to_string(&p)?, id],
+    )?;
+    if next == "done" {
+        super::chats::requests::completed(&tx, owner, id, &p.name, p.total)?;
+    }
+    tx.commit()?;
     Ok(next == "queued")
 }
 
-struct Worker {
-    app: App,
+struct ReportSession {
     relay: Arc<Relay>,
     owner: String,
-    token: String,
-    client_id: String,
+    login: auth::Login,
 }
-impl Worker {
-    async fn new(app: App, h: HeaderMap) -> ApiResult<Self> {
+impl ReportSession {
+    async fn open(app: &App, headers: &HeaderMap) -> ApiResult<Self> {
         let relay = app.reports.clone().ok_or_else(ApiError::not_found)?;
-        let owner = app.auth.owner(&h).await?;
-        let token = auth::bearer(&h)?.to_string();
-        let client_id = auth::Login::from_headers(&h, &token)?.client_id;
+        let (owner, login) = app.assistant_login(headers).await?;
         Ok(Self {
-            app,
             relay,
             owner,
-            token,
-            client_id,
+            login,
         })
     }
-    fn start(self, id: String) {
+
+    fn start(self, app: App, id: String) {
         tokio::spawn(async move {
             loop {
                 let (o, i) = (self.owner.clone(), id.clone());
-                let Ok(Some(call)) = self
-                    .app
-                    .with_hub(move |h| prepare(&h.store.0, &o, &i))
-                    .await
+                let Ok(Some(call)) = app.with_hub(move |h| prepare(&h.store.0, &o, &i)).await
                 else {
                     break;
                 };
-                let reply = self.relay.send(&call, &self.token, &self.client_id).await;
+                let reply = self.relay.send(&call, &self.login).await;
                 let (o, i) = (self.owner.clone(), id.clone());
                 if !matches!(
-                    self.app
-                        .with_hub(move |h| finish(&h.store.0, &o, &i, call, reply))
+                    app.with_hub(move |h| finish(&h.store.0, &o, &i, call, reply))
                         .await,
                     Ok(true)
                 ) {
@@ -415,7 +455,7 @@ async fn create(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<Response> {
-    let worker = Worker::new(app.clone(), headers).await?;
+    let session = ReportSession::open(&app, &headers).await?;
     let body: Value = serde_json::from_slice(&body)
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_json"))?;
     let plan = match mapping::plan(&body) {
@@ -427,15 +467,37 @@ async fn create(
             ))
         }
     };
-    let digest = Sha256::digest(storage(serde_json::to_vec(&body))?).to_vec();
-    app.with_hub(move |h| {
-        let (v, start) = admit(&h.store.0, &worker.owner, plan, digest)?;
-        if start {
-            worker.start(v["job_id"].as_str().unwrap().to_owned())
-        }
-        Ok(response(StatusCode::ACCEPTED, v))
-    })
-    .await
+    let digest = Sha256::digest(serde_json::to_vec(&body)?);
+    app.clone()
+        .with_hub(move |h| {
+            let tx = h.store.0.unchecked_transaction()?;
+            let (job, start) = admit(
+                &tx,
+                &session.owner,
+                plan,
+                &digest,
+                app.trial_owner.is_some(),
+            )?;
+            if body.get("report_request_id").is_some() {
+                if !session.relay.requests {
+                    return Err(ApiError::not_found());
+                }
+                super::chats::requests::attach(
+                    &tx,
+                    &session.owner,
+                    &session.login.client_id,
+                    &body,
+                    &job.id,
+                )?;
+            }
+            tx.commit()?;
+            let view = job.view();
+            if start {
+                session.start(app, job.id);
+            }
+            Ok(response(StatusCode::ACCEPTED, view))
+        })
+        .await
 }
 
 async fn status(
@@ -443,28 +505,24 @@ async fn status(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let owner = Worker::new(app.clone(), headers).await?.owner;
-    app.with_hub(move |h| Ok(response(StatusCode::OK, view(&h.store.0, &owner, &id)?)))
-        .await
+    let owner = ReportSession::open(&app, &headers).await?.owner;
+    app.with_hub(move |h| {
+        Ok(response(
+            StatusCode::OK,
+            Job::read(&h.store.0, &owner, &id)?.view(),
+        ))
+    })
+    .await
 }
 async fn lookup(
     State(app): State<App>,
     Path(key): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let owner = Worker::new(app.clone(), headers).await?.owner;
+    let owner = ReportSession::open(&app, &headers).await?.owner;
     app.with_hub(move |h| {
-        let db = &h.store.0;
-        let id: String = storage(
-            db.query_row(
-                "SELECT id FROM report_jobs WHERE owner=? AND request_key=?",
-                (&owner, key),
-                |r| r.get(0),
-            )
-            .optional(),
-        )?
-        .ok_or_else(ApiError::not_found)?;
-        Ok(response(StatusCode::OK, view(db, &owner, &id)?))
+        let job = Job::by_key(&h.store.0, &owner, &key, None)?.ok_or_else(ApiError::not_found)?;
+        Ok(response(StatusCode::OK, job.view()))
     })
     .await
 }
@@ -474,27 +532,26 @@ async fn control(
     Path((id, action)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let worker = Worker::new(app.clone(), headers).await?;
-    app.with_hub(move |h| {
-        let db = &h.store.0;
-        let (state, _) = read(db, &worker.owner, &id)?;
-        let next = match (action.as_str(), state.as_str()) {
-            ("stop", "sending") => "stopping",
-            ("stop", "queued") => "paused",
-            ("resume", "paused" | "auth_required") => "queued",
-            ("stop" | "resume", _) => state.as_str(),
-            _ => return Err(ApiError::not_found()),
-        };
-        if next != state {
-            storage(db.execute("UPDATE report_jobs SET status=? WHERE id=?", (next, &id)))?;
-        }
-        let v = view(db, &worker.owner, &id)?;
-        if next == "queued" && state != next {
-            worker.start(id)
-        }
-        Ok(response(StatusCode::OK, v))
-    })
-    .await
+    let session = ReportSession::open(&app, &headers).await?;
+    app.clone()
+        .with_hub(move |h| {
+            let db = &h.store.0;
+            let mut job = Job::read(db, &session.owner, &id)?;
+            let next = match (action.as_str(), job.state.as_str()) {
+                ("stop", "sending") => "stopping",
+                ("stop", "queued") => "paused",
+                ("resume", "paused" | "auth_required") => "queued",
+                ("stop" | "resume", _) => return Ok(response(StatusCode::OK, job.view())),
+                _ => return Err(ApiError::not_found()),
+            };
+            db.execute("UPDATE report_jobs SET status=? WHERE id=?", (next, &id))?;
+            job.state = next.into();
+            if next == "queued" {
+                session.start(app, id);
+            }
+            Ok(response(StatusCode::OK, job.view()))
+        })
+        .await
 }
 
 pub(crate) fn routes(limits: &Arc<limits::Limits>) -> Router<App> {

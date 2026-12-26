@@ -17,6 +17,7 @@ pub enum Group {
     Revoke,
     Read,
     Assistant,
+    Chat,
     Update,
     Installer,
     Submit,
@@ -30,7 +31,7 @@ impl Group {
             Self::Create | Self::Installer => 4,
             Self::Exchange => 32,
             Self::Approve | Self::Revoke => 10,
-            Self::Read | Self::Update | Self::Assistant => 40,
+            Self::Read | Self::Update | Self::Assistant | Self::Chat => 40,
             Self::Submit => 12,
             Self::AppSocket | Self::AgentSocket => 16,
         }

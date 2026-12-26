@@ -340,6 +340,7 @@ impl Hub {
 #[derive(Clone)]
 struct App {
     reports: Option<Arc<store::reports::Relay>>,
+    trial_owner: Option<[u8; 32]>,
     log: admin::Log,
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
@@ -351,6 +352,18 @@ struct App {
 }
 
 impl App {
+    async fn assistant_login(&self, headers: &HeaderMap) -> ApiResult<(String, auth::Login)> {
+        let login = auth::Login::from_bearer(headers)?;
+        let owner = login.owner(&self.auth).await?;
+        if self
+            .trial_owner
+            .is_some_and(|expected| pairing::digest(&owner) != expected)
+        {
+            return Err(ApiError::not_found());
+        }
+        Ok((owner, login))
+    }
+
     // SQLite operations and the local admission decision are serialized off the async runtime.
     async fn with_hub<R, F>(&self, f: F) -> ApiResult<R>
     where
@@ -633,6 +646,26 @@ impl ApiError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
     }
 }
+
+// Keep stored values and serialized payloads out of responses and error logs.
+impl From<rusqlite::Error> for ApiError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::internal()
+    }
+}
+
+impl From<serde_json::Error> for ApiError {
+    fn from(_: serde_json::Error) -> Self {
+        Self::internal()
+    }
+}
+
+impl From<uuid::Error> for ApiError {
+    fn from(_: uuid::Error) -> Self {
+        Self::internal()
+    }
+}
+
 impl From<anyhow::Error> for ApiError {
     fn from(err: anyhow::Error) -> Self {
         eprintln!("Storage or protocol error: {err}");
@@ -729,7 +762,7 @@ async fn interpret(
         axum::extract::rejection::JsonRejection,
     >,
 ) -> ApiResult<impl IntoResponse> {
-    app.auth.owner(&headers).await?;
+    app.assistant_login(&headers).await?;
     let invalid = || ApiError::new(StatusCode::BAD_REQUEST, "invalid_assistant_request");
     let Json(request) = body.map_err(|_| invalid())?;
     // Calendar boundaries are calculated on the phone. Never log or echo an invalid body.
@@ -999,6 +1032,33 @@ async fn main() -> anyhow::Result<()> {
     if auth.shared_pc() {
         shared.transitions = shared_pc::update_trial::Reservations::restore(&store)?;
     }
+    let chat_sync = env::var("LINK_CHAT_SYNC").as_deref() == Ok("1");
+    let requests = env::var("LINK_REPORT_REQUESTS").as_deref() == Ok("1");
+    let trial_owner = env::var_os("LINK_TRIAL_OWNER_FILE")
+        .map(fs::read)
+        .transpose()?
+        .map(|bytes| {
+            <[u8; 32]>::try_from(bytes).map_err(|_| anyhow::anyhow!("invalid trial owner"))
+        })
+        .transpose()?;
+    ensure!(
+        trial_owner.is_none() || chat_sync,
+        "trial requires chat sync"
+    );
+    if chat_sync || requests {
+        anyhow::ensure!(
+            chat_sync
+                && bind.is_loopback()
+                && auth.shared_pc()
+                && matches!(&auth, auth::Auth::Account { endpoint, .. }
+                    if endpoint.host_str() == Some("127.0.0.1")
+                    || (trial_owner.is_some() && endpoint.as_str() == auth::COMPANY_ACCOUNT_URL)),
+            "chat trials require loopback shared-pc and local or restricted trial accounts"
+        );
+    }
+    let reports = store::reports::Relay::load(&auth, trial_owner.is_some(), requests)?;
+    // The request inbox reads job progress even when the external relay is disabled.
+    store.init_assistant(chat_sync, requests || reports.is_some())?;
     let window_controls_only = match env::var("LINK_WINDOW_CONTROLS_ONLY").as_deref() {
         Ok("1") => true,
         Err(env::VarError::NotPresent) => false,
@@ -1006,7 +1066,8 @@ async fn main() -> anyhow::Result<()> {
     };
     let app = App {
         downloads: shared_pc::game_download::Settings::load(&auth, window_controls_only),
-        reports: store::reports::Relay::load(&auth, &store)?,
+        reports,
+        trial_owner,
         log,
         hub: Arc::new(Mutex::new(Hub {
             store,
@@ -1029,6 +1090,11 @@ async fn main() -> anyhow::Result<()> {
             "/v1/assistant",
             limits.route(Group::Assistant, post(interpret)),
         );
+        let routes = if chat_sync {
+            routes.merge(store::chats::routes(&limits, requests))
+        } else {
+            routes
+        };
         let routes = if app.downloads.catalog {
             routes.merge(shared_pc::game_download::routes(&limits))
         } else {

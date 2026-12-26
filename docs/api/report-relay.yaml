@@ -1,10 +1,15 @@
 openapi: 3.0.3
 info:
-  title: Uneekor Link · 데이터 전용 Power-U 중계 (로컬)
-  version: 0.1.0
-  description: 계정 모드 전용. 실서버 미검증. 소유자가 아닌 경우와 비활성 서버는 404로 응답한다.
+  title: Uneekor Link · 데이터 전용 Power-U 중계 (격리 검수)
+  version: 0.2.0
+  description: >
+    계정 모드 전용. 서울 DEV 027은 지정 계정의 시험 작업 1건만 허용한다.
+    기존 작업은 조회할 수 있고 한도 사용 후 다른 키로 접수하면 409 report_trial_limit을 반환한다.
+    비활성 중계와 본인 작업이 아닌 조회는 404로 응답한다.
 servers:
   - url: http://127.0.0.1:8787
+  - url: https://54.180.163.150/shared/027
+    description: 서울 DEV 검수 계정 전용. 실제 생성 한도 1건 사용 완료.
 security:
   - Login: []
     ClientId: []
@@ -80,7 +85,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Job' }
     Error:
-      description: 400 JSON 오류, 401 인증, 404 없음, 409 키 충돌 또는 진행 중, 413 본문 초과, 422 필드 오류, 429 요청 제한, 5xx 서버 오류
+      description: 400 JSON 오류, 401 인증, 404 없음, 409 키 충돌·진행 중·검수 한도 사용, 413 본문 초과, 422 필드 오류, 429 요청 제한, 5xx 서버 오류
       content:
         application/json:
           schema:
@@ -96,6 +101,7 @@ components:
       required: [request_key, name, sessions]
       properties:
         request_key: { type: string, format: uuid }
+        report_request_id: { type: string, format: uuid, description: 다른 폰의 요청을 수락할 때만 포함한다. 요청을 받은 기기에서만 생성할 수 있다. }
         name: { type: string, minLength: 1, description: 공백만으로 구성할 수 없고 UTF-8 256바이트 이하 }
         sessions:
           type: array
@@ -108,6 +114,7 @@ components:
             properties:
               id: { type: integer, minimum: 1 }
               date: { type: string, format: date }
+              ended_date: { type: string, format: date, description: report_request_id를 보낼 때만 필수. 요청일과 같은 종료일이며 외부 생성일은 date를 사용한다. }
               ball: { type: string, enum: [PREMIUM, MEDIUM] }
               shots:
                 type: array
