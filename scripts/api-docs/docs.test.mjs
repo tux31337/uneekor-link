@@ -244,7 +244,7 @@ test('mobile HTTP examples cover every app route with the right headers, IDs and
     assert.equal(bodies.get('sendCommand').action, accepted.action);
 });
 
-test('authenticated report interpretation matches the local contract and excludes shot transfer', async () => {
+test('Seoul and local interpretation agree on dates, PC proposals and report filters', async () => {
     const local = await SwaggerParser.validate(join(root, 'docs/api/assistant.yaml'), { resolve: { external: false } });
     const route = '/v1/assistant';
     const op = api.paths[route].post;
@@ -253,8 +253,11 @@ test('authenticated report interpretation matches the local contract and exclude
     assert.deepEqual(op.requestBody, source.requestBody);
     const media = op.responses[200].content['application/json'];
     const localSchema = source.responses[200].content['application/json'].schema;
-    // The local branch adds variants. Keep every deployed variant byte-for-byte equivalent.
-    assert.deepEqual(localSchema.oneOf.slice(0, media.schema.oneOf.length), media.schema.oneOf);
+    assert.deepEqual(media.schema, localSchema);
+    assert.deepEqual(op.responses[200].headers, source.responses[200].headers);
+    const proposals = media.schema.oneOf.find(v => v.properties.intent?.enum.includes('pc_command'));
+    assert.deepEqual([...proposals.properties.args.properties.action.enum].sort(),
+        api.components.schemas.Action.enum.filter(action => !action.endsWith('.status')).sort());
     const date = { month: 12, day: 20 };
     const ready = (intent, args) => ({ status: 'ready', intent, args });
     for (const response of [
@@ -264,16 +267,17 @@ test('authenticated report interpretation matches the local contract and exclude
         ready('pc_command', { action: 'view.stop' }),
         ready('get_occupancy', {}),
     ]) {
-        check(localSchema, response);
-        assert.equal(ajv.validate(media.schema, response), false);
+        check(media.schema, response);
     }
     for (const response of [
         ready('create_report', { date, period_days: 1 }),
+        ready('get_report', { date, period_days: 1, aggregation: 'average', club: 'all', metric: 'carry' }),
         ready('create_report', { date: { ...date, month: 13 } }),
+        { status: 'clarify', missing: ['report_kind'], args: { date, period_days: 1 } },
         ready('pc_command', { action: 'view.stop', device_id: 'untrusted' }),
         ready('pc_command', { action: 'software.status' }),
         ready('get_occupancy', { players: [] }),
-    ]) assert.equal(ajv.validate(localSchema, response), false);
+    ]) assert.equal(ajv.validate(media.schema, response), false);
     const mobile = (await read('docs/integration/mobile.md')).split('## 리포트 문장 해석')[1].split('## 게임 실행')[0];
     assert.deepEqual(JSON.parse(blocks(mobile, 'json')[0]), media.examples.average.value);
     assert.match(await file('mobile.html'), /href="http\.html\?op=interpret"/);
@@ -282,6 +286,38 @@ test('authenticated report interpretation matches the local contract and exclude
     assert.equal(ajv.validate(media.schema, { status: 'ready', intent: 'create_report', args: { period_days: 91 } }), false);
     assert.equal(ajv.validate(media.schema, { status: 'unsupported', args: {} }), false);
     assert.doesNotMatch(JSON.stringify(spec), /report-jobs|LINK_REPORT_/);
+});
+
+test('027 chat and report routes stay behind the trial proxy and out of public Swagger', async () => {
+    const proxy = await read('deploy/shared/027-chat.caddy');
+    const allowed = [...proxy.matchAll(/method (GET|POST)\s+path_regexp (\S+)/g)]
+        .map(([, verb, pattern]) => [verb.toLowerCase(), new RegExp(pattern)]);
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    const operations = [];
+    for (const name of ['chat-sync', 'report-relay']) {
+        const trial = await SwaggerParser.validate(join(root, 'docs/api/' + name + '.yaml'), { resolve: { external: false } });
+        assert.ok(trial.servers.some(server => server.url === spec.servers[0].url + '/027'));
+        assert.deepEqual(trial.security, api.security);
+        for (const [path, methods] of Object.entries(trial.paths)) {
+            assert.ok(!api.paths[path]);
+            const concrete = path.replace(/\{(id|key)\}/, uuid);
+            assert.deepEqual(allowed.filter(([, re]) => re.test(concrete)).map(([verb]) => verb).sort(), Object.keys(methods).sort());
+            for (const method of Object.keys(methods)) operations.push(method + ' ' + path);
+        }
+    }
+    const rust = [];
+    for (const file of ['chats', 'chats/requests', 'reports']) {
+        const source = await read('crates/server/src/store/' + file + '.rs');
+        for (const [, path, handlers] of source.matchAll(/\.route\(\s*"(\/v1\/[^"]+)",\s*limits\.route\(Group::\w+, ([^\n]+)/g)) {
+            for (const [, verb] of handlers.matchAll(/(get|post)\(/g)) {
+                for (const action of path.includes('{action}') ? ['stop', 'resume'] : ['']) {
+                    rust.push(verb + ' ' + path.replace('{action}', action));
+                }
+            }
+        }
+    }
+    assert.deepEqual(operations.sort(), rust.sort());
+    assert.ok(allowed.every(([, re]) => !re.test('/v1/commands') && !re.test('/v1/devices')));
 });
 
 test('only game actions accept a revision, v8 stops require it and occupancy contains display names only', () => {

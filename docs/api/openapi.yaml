@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: Uneekor Link · 서울 개발 API
-  version: 1.12.0
+  version: 1.13.0
   x-agent-version: 0.19.2
   x-seoul-status: 서울 DEV v4~v8 · PC별 권한과 게임 종료는 지원 앱과 PC에서 사용합니다. 이메일 OTP는 비활성입니다.
   description: |
-    [한국어 리포트 해석](mobile.html#리포트-문장-해석)은 PC 등록 없이 사용합니다. 연습 평균은 휴대폰에서 계산하고 Power-U는 생성 조건만 반환합니다.
+    [문장 해석](mobile.html#리포트-문장-해석)은 PC 등록 없이 사용합니다. 기간 또는 날짜별 평균과 Power-U 생성 조건, PC 동작과 타석 사용 여부 질문을 구분합니다. 휴대폰이 평균을 계산합니다. 해석만으로 PC 명령을 실행하거나 샷을 전송하지 않습니다.
     서울 DEV에서 Owner는 승인된 Member의 권한을 PC별로 편집합니다. 제어에는 해당 기능을 지원하는 앱과 PC가 필요합니다.
     서울 개발 서버는 계정별 선택 PC와 내 명령 이력 조회를 지원합니다. 구버전 서버가 목록에서 selected_device_id를 생략하면 선택 API를 호출하지 마세요.
     서울 개발 서버의 기본 주소에 /shared가 포함되어 있습니다. [모바일 연동](mobile.html)에서 첫 요청을 확인하세요.
@@ -37,7 +37,7 @@ tags:
   - name: Control
     description: 앱에서 PC 상태와 본인 명령 이력을 조회하고 명령을 제출합니다.
   - name: Assistant
-    description: 한국어 연습 평균과 Power-U 요청의 조건을 해석합니다.
+    description: 연습 리포트 조건과 PC 제어 제안, 사용 여부 질문을 해석합니다.
   - name: Health
     description: 서버 응답 확인
 security:
@@ -886,7 +886,7 @@ paths:
     post:
       tags: [Assistant]
       operationId: interpret
-      summary: 한국어 평균 조회 또는 Power-U 생성 조건 해석
+      summary: 연습 평균과 Power-U 생성 조건, PC 동작과 타석 사용 여부 질문 해석
       description: 4 KiB 이하로 보낸다. PC 등록 없이 사용한다. 메시지와 시간대만 보낸다. 서버는 원문을 저장하지 않으며 샷 조회, 리포트 생성, PC 명령을 실행하지 않는다. 같은 요청을 다시 보낼 수 있다.
       security:
         - Login: []
@@ -904,7 +904,10 @@ paths:
                 time_zone: { type: string, pattern: '^[A-Za-z0-9/_+-]{1,64}$', example: Asia/Seoul }
       responses:
         '200':
-          description: 조건 제안. 날짜 계산과 본인 기록 조회는 모바일에서 처리한다. create_report는 생성 조건이다. 서울 DEV에서는 실제 Power-U 생성과 샷 전송을 지원하지 않는다.
+          description: 앱이 현지 날짜를 계산하고 본인 기록을 조회한다. create_report는 생성 조건만 반환한다. pc_command는 대상·권한·사용자 확인이 필요한 제안이다. get_occupancy에는 실제 사용 상태가 없으므로 앱에서 별도로 확인한다.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
           content:
             application/json:
               schema:
@@ -957,6 +960,61 @@ paths:
                     required: [status]
                     properties:
                       status: { type: string, enum: [unsupported] }
+                  - type: object
+                    additionalProperties: false
+                    required: [status, intent, args]
+                    properties:
+                      status: { type: string, enum: [ready] }
+                      intent: { type: string, enum: [get_report] }
+                      args:
+                        type: object
+                        additionalProperties: false
+                        required: [date, aggregation, club, metric]
+                        properties:
+                          date: { $ref: '#/components/schemas/CalendarDay' }
+                          aggregation: { type: string, enum: [average] }
+                          club: { type: string, description: all 또는 앱의 풀스윙 클럽 ID }
+                          metric: { type: string, enum: [summary, carry, total] }
+                  - type: object
+                    additionalProperties: false
+                    required: [status, intent, args]
+                    properties:
+                      status: { type: string, enum: [ready] }
+                      intent: { type: string, enum: [create_report] }
+                      args: { $ref: '#/components/schemas/DatedReport' }
+                  - type: object
+                    additionalProperties: false
+                    required: [status, missing, args]
+                    properties:
+                      status: { type: string, enum: [clarify] }
+                      missing:
+                        type: array
+                        minItems: 1
+                        maxItems: 1
+                        items: { type: string, enum: [report_kind] }
+                      args: { $ref: '#/components/schemas/DatedReport' }
+                  - type: object
+                    additionalProperties: false
+                    required: [status, intent, args]
+                    properties:
+                      status: { type: string, enum: [ready] }
+                      intent: { type: string, enum: [pc_command] }
+                      args:
+                        type: object
+                        description: 확인 화면용 제안이다. 실행 권한과 대상은 앱에서 다시 확인한다.
+                        additionalProperties: false
+                        required: [action]
+                        properties:
+                          action:
+                            type: string
+                            enum: [launcher.open, launcher.minimize, launcher.maximize, launcher.exit, gameday.start, gameday.stop, view.start, view.stop, refine_plus.start, refine_plus.stop, aimy.start, aimy.stop]
+                  - type: object
+                    additionalProperties: false
+                    required: [status, intent, args]
+                    properties:
+                      status: { type: string, enum: [ready] }
+                      intent: { type: string, enum: [get_occupancy] }
+                      args: { type: object, additionalProperties: false }
               examples:
                 average:
                   summary: 최근 일주일 드라이버 평균 캐리 알려줘
@@ -976,6 +1034,21 @@ paths:
                 filtered:
                   summary: 최근 30일 7번 아이언 Power-U 만들어줘
                   value: { status: ready, intent: create_report, args: { period_days: 30, club: IRON7 } }
+                datedAverage:
+                  summary: 12월 20일 드라이버 캐리
+                  value: { status: ready, intent: get_report, args: { date: { month: 12, day: 20 }, aggregation: average, club: DRIVER, metric: carry } }
+                datedKind:
+                  summary: 12월 20일 리포트
+                  value: { status: clarify, missing: [report_kind], args: { date: { month: 12, day: 20 } } }
+                datedCreate:
+                  summary: 2026-12-20 7번 아이언 파워유 만들어줘
+                  value: { status: ready, intent: create_report, args: { date: { year: 2026, month: 12, day: 20 }, club: IRON7 } }
+                pc:
+                  summary: 게임데이 켜줘
+                  value: { status: ready, intent: pc_command, args: { action: gameday.start } }
+                occupancy:
+                  summary: 지금 시뮬레이터 비어 있어?
+                  value: { status: ready, intent: get_occupancy, args: {} }
                 cancelled:
                   summary: 30일 리포트 만들지 마
                   value: { status: unsupported }
@@ -1151,6 +1224,22 @@ components:
             server: { value: { error: server_busy } }
             account: { value: { error: account_unavailable } }
   schemas:
+    CalendarDay:
+      type: object
+      description: 휴대폰의 현지 날짜다. 연도가 없으면 오늘까지 가장 가까운 해당 일자를 적용한다. 미래 날짜와 존재하지 않는 날짜는 조회하지 않는다.
+      additionalProperties: false
+      required: [month, day]
+      properties:
+        year: { type: integer, minimum: 1970, maximum: 9999 }
+        month: { type: integer, minimum: 1, maximum: 12 }
+        day: { type: integer, minimum: 1, maximum: 31 }
+    DatedReport:
+      type: object
+      additionalProperties: false
+      required: [date]
+      properties:
+        date: { $ref: '#/components/schemas/CalendarDay' }
+        club: { type: string, description: all 또는 앱의 풀스윙 클럽 ID }
     AssistantCreateArgs:
       type: object
       additionalProperties: false

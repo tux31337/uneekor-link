@@ -1,10 +1,10 @@
 # 연습 리포트와 PC 문장 해석, Power-U 로컬 중계
 
-서울 DEV의 [일반 앱 경로](mobile.md#리포트-문장-해석)는 리포트 문장을 해석한다. [027 검수 앱](../work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 전용 경로에서 대화와 휴대폰 요청을 동기화한다. 지정 계정에서 회사 Power-U 1건을 만들었고 두 기기에서 같은 결과를 열 수 있다.
+서울 DEV의 [일반 앱 경로](mobile.md#리포트-문장-해석)는 날짜별 리포트 조건, PC 동작과 사용 여부 질문을 해석한다. [027 검수 앱](../work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 전용 경로에서 대화와 휴대폰 요청을 동기화한다. 지정 계정에서 회사 Power-U 1건을 만들고 두 기기에서 같은 결과를 확인했다.
 
 ## 자연어로 평균 조회
 
-로컬 `shared-pc`의 [해석 계약](../api/assistant.yaml)과 [서울 DEV](../api/openapi.yaml)는 요청 형식과 기존 리포트 응답을 공유한다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 027 전용 앱의 `POST /shared/027/v1/assistant`는 [날짜](#날짜와-pc-문장)를 추가 지원한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
+로컬 `shared-pc`의 [해석 계약 0.3.0](../api/assistant.yaml)과 [서울 DEV 1.13.0](../api/openapi.yaml)은 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 027 전용 앱은 지정 계정으로 `POST /shared/027/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
 
 ~~~http
 POST /v1/assistant HTTP/1.1
@@ -33,13 +33,13 @@ Content-Type: application/json
 | 리포트 만들어줘 | `{"status":"clarify","missing":["report_kind"]}` | 클럽별 평균을 고르면 기간을 묻고, Power-U를 고르면 세션을 고르게 한다. |
 | 리포트를 만들어줘 30일치 평균으로 | `ready` · `get_report` | 휴대폰에서 30일 평균을 조회한다. |
 
-`create_report`에는 문장에 있는 `period_days`(1~90 정수) 또는 로컬의 `date` 중 하나와 `club`(풀스윙 클럽 ID 또는 `all`)을 선택적으로 전달한다. 생성 확인 카드에서 세션과 볼을 고르고 샷 목록을 확인한 후 **리포트 만들기**를 눌러야 [접수](#power-u-리포트-중계)한다. 문장 해석만으로는 접수하지 않는다. 통계 화면은 생성 카드를 열지 않는다.
+`create_report`에는 문장에 있는 `period_days`(1~90 정수) 또는 `date` 중 하나와 `club`(풀스윙 클럽 ID 또는 `all`)을 선택적으로 전달한다. 생성이 허용된 환경에서 세션과 볼을 고르고 샷 목록을 확인한 후 **리포트 만들기**를 눌러야 [접수](#power-u-리포트-중계)한다. 문장 해석만으로는 접수하지 않는다. 통계 화면은 생성 카드를 열지 않는다.
 
 이전 앱은 새 응답을 이해하지 못하면 직접 선택을 유지한다. `unsupported`, 알 수 없는 필드나 조합, 취소, 계정 전환 뒤의 응답으로는 조회·생성·PC 제어를 시작하지 않는다. 400은 입력 확인, 401은 로그인 갱신 후 한 번 재시도, 429는 Retry-After 동안 대기한다. 이전 서버의 404와 통신 실패 시 직접 선택을 제공한다. 앱이 거절된 문장을 다시 해석해 생성하는 경로는 없다.
 
 ## 날짜와 PC 문장
 
-[로컬 0.3.0](../api/assistant.yaml)의 추가 응답이다. 앱이 보내는 본문과 인증은 위와 같다. Link는 문장만 해석한다. 평균 조건이 확정되면 앱이 휴대폰 기록을 읽어 계산한다. Power-U 전송과 PC 조작은 사용자 확인을 거친다.
+[서울 DEV와 로컬 서버](../api/openapi.yaml)의 응답 예시다. 앱이 보내는 본문과 인증은 위와 같다. Link는 문장만 해석한다. 평균 조건이 확정되면 앱이 휴대폰 기록을 읽어 계산한다. Power-U 전송과 PC 조작은 사용자 확인을 거친다.
 
 | 입력 | 해석 응답 | 앱에서 이어지는 동작 |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ Content-Type: application/json
 
 날짜는 `M월 D일`, `YYYY년 M월 D일`, `YYYY-MM-DD`를 받는다. 연도를 생략하면 오늘을 포함해 가장 최근에 해당하는 현지 날짜로 정한다. 명시한 미래 날짜와 유효하지 않은 날짜, 날짜·기간 중복은 조회하지 않는다. 날짜를 지정한 평균에는 최근 30일 연장을 표시하지 않는다.
 
-PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)만 받는다. [모바일 앱](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)은 리포트와 PC 해석을 구분하고, 거절된 문장을 다른 요청으로 바꾸지 않는다. PC 응답의 추가 필드, 입력·계정·대상·권한이 바뀐 뒤의 결과는 폐기한다. 양쪽 로컬일 때만 PC 문장을 보낸다. 서울에서는 기존 앱 규칙을 유지한다.
+PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)만 받는다. [모바일 앱](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)은 리포트와 PC 해석을 구분하고, 거절된 문장을 다른 요청으로 바꾸지 않는다. PC 응답의 추가 필드, 입력·계정·대상·권한이 바뀐 뒤의 결과는 폐기한다. 현재 [앱 설정](../../../uneekor-mobileapp/src/data/client/link.ts)의 `pcInterpretationEnabled`는 두 서비스가 모두 로컬일 때만 켜진다. 서울 서버도 제안을 반환하지만 서울에 연결한 앱은 PC 문장에 기존 앱 규칙을 쓴다.
 
 ## 모바일에서 확인할 데이터
 
