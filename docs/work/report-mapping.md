@@ -12,7 +12,7 @@
 | --- | --- |
 | report_id / session_id | 직전 단계 201에서 받은 문자열. 샷은 session_id와 shots 배열로 배치 |
 | client_created_date | startedAt을 승인 시 폰 현지 날짜 YYYY-MM-DD로 고정. 여행 시 원래 시간대 복원 불가 |
-| client_session_id | 원본 session.id와 clubId 조합. 같은 클럽이라도 원본이 다르면 분리 |
+| client_session_id | [12월 26일 로컬 변경](report-relay.md#현재-앱과의-차이) 이후 새 작업은 session.id 뒤에 아래 두 자리 클럽 코드를 붙인 숫자 문자열. 같은 클럽이라도 원본이 다르면 분리 |
 | name / show / color | 날짜와 클럽명, 1, 앱 세션 팔레트의 # 없는 RGB 6자리 |
 | club_type / club / club_name | clubId 기준 종류·전역 순번 문자열·카탈로그명. 표시용 clubName은 전송하지 않음 |
 | ball_type / ball_name | DB에 없음. 앱 샘플에 있는 0 PREMIUM 또는 3 MEDIUM을 사용자가 선택한 경우에만 사용. 다른 볼 및 혼합 세션 정책 확인 필요 |
