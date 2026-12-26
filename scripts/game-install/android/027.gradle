@@ -1,0 +1,28 @@
+// Only the explicit 027 invocation gets an independent app ID and embedded bundle.
+gradle.beforeProject { project ->
+    if (project.path in [':react-native-reanimated', ':react-native-worklets']) {
+        project.pluginManager.withPlugin('com.android.library') {
+            project.androidComponents.finalizeDsl { android ->
+                android.externalNativeBuild.cmake.version = '3.31.6'
+                android.externalNativeBuild.cmake.buildStagingDirectory = new File(System.getenv('LINK_ANDROID_BUILD'), project.name)
+            }
+        }
+    }
+    if (project.path != ':app' || !new File(project.projectDir, 'src/main/AndroidManifest.xml').isFile()) return
+    def trial = new File(System.getenv('LINK_ANDROID_BUILD'))
+    project.layout.buildDirectory.set(new File(trial, 'app'))
+    // No production Firebase client or native symbol upload for the separate ID.
+    project.tasks.configureEach { task ->
+        if (task.name == 'processReleaseGoogleServices' || task.name.startsWith('uploadCrashlytics')) task.enabled = false
+    }
+    project.pluginManager.withPlugin('com.android.application') {
+        project.androidComponents.finalizeDsl { android ->
+            android.externalNativeBuild.cmake.version = '3.31.6'
+            android.defaultConfig.applicationId = 'com.uneekor.app.link027'
+            android.defaultConfig.resValue 'string', 'build_config_package', 'com.uneekor.app'
+            android.defaultConfig.buildConfigField 'String', 'EXPO_PUBLIC_LINK_API_ENDPOINT', '"https://54.180.163.150/shared/027"'
+            android.buildTypes.release.signingConfig = android.signingConfigs.debug
+            android.sourceSets.main.manifest.srcFile new File(trial, 'AndroidManifest.xml')
+        }
+    }
+}
