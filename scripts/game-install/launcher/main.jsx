@@ -6,6 +6,7 @@ import { HomeTile } from '@/features/home/components/home-tile';
 import { HOME_TILES, getTileKey } from '@/features/home/lib/home-tiles';
 import { DownloadEvents } from '@/features/software';
 import { setLauncherLanguage } from '@/lib/locale/locale-store';
+import { setLaunchMonitorScanData } from '@/queries/device';
 import '@/app/globals.css';
 import './style.css';
 import { Preview } from './action.jsx';
@@ -52,7 +53,7 @@ function Card({ view }) {
     return <main>
         <Preview.Provider value={view}>
             <section aria-label="GameDay" inert={sending}>
-                <HomeTile tile={tile} deviceReadiness={stage === 'completed' ? 'ready' : 'unknown'}
+                <HomeTile tile={tile} deviceReadiness="ready"
                     onResolveSetup={() => {}} />
             </section>
         </Preview.Provider>
@@ -96,6 +97,7 @@ function App({ view }) {
 }
 
 setLauncherLanguage('ko');
+setLaunchMonitorScanData({ launchMonitorInfo: { status: 'activated', serialNumber: 'fixture', model: 'EYEMINI' } });
 const root = createRoot(document.getElementById('root'));
 connect(view => root.render(view.blocked ? <main>이 PC의 일반 브라우저에서 로컬 시험 주소를 열어 주세요.</main>
     : <QueryProvider showDevtools={false}><App view={view} /></QueryProvider>));

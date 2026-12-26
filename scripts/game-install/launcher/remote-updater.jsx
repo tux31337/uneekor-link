@@ -8,6 +8,7 @@ import { UneekorSoftwareRow } from '@/features/software/components/uneekor-softw
 import { LAUNCHER_ENDPOINTS } from '@/api/launcher';
 import { apiInstance } from '@/lib/http';
 import { setLauncherLanguage } from '@/lib/locale/locale-store';
+import { setLaunchMonitorScanData } from '@/queries/device';
 import '@/app/globals.css';
 import './wpf.css';
 
@@ -44,6 +45,7 @@ function Launcher() {
 
 if (location.href === 'https://app.local/launcher/' && window.chrome?.webview) {
     setLauncherLanguage('ko');
+    setLaunchMonitorScanData({ launchMonitorInfo: { status: 'activated', serialNumber: 'fixture', model: 'EYEMINI' } });
     apiInstance.defaults.adapter = async config => {
         if (config.url !== LAUNCHER_ENDPOINTS.featureBadges) throw Error('External API disabled');
         return { config, status: 200, headers: {}, data: [] };

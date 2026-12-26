@@ -78,7 +78,8 @@ export function connect(render) {
     async function request({ module, action, param }) {
         if (action === BridgeAction.GetHomeAdvancedSettings) return { settings: [] };
         if (action === BridgeAction.CommonSettings) return { software: [] };
-        if (action === BridgeAction.RefreshLaunchMonitor) return { launchMonitorInfo: [] };
+        if (action === BridgeAction.RefreshLaunchMonitor)
+            return { launchMonitorInfo: [{ status: 'activated', serialNumber: 'fixture', model: 'EYEMINI' }] };
         if (module === BridgeModule.Software && current && !offline) {
             if (action === BridgeAction.GetSoftwareSettings) return { settings: current.settings };
             if (param?.name === 'Gameday' && param.stage === 'release') {

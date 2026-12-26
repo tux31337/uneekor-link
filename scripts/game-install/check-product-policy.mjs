@@ -34,12 +34,14 @@ const { default: Row } = load('src/features/agent/components/game-install.tsx', 
     '@/data/link/game-install': install,
     '@/data/link/software-policy': appPolicy,
     '@/ui/app-button': component('Button'), '@/ui/app-text': component('Text'), '@/ui/list-row': component('Row'),
+    '@/ui/icon-button': component('IconButton'), '@/ui/tokens': load('src/ui/tokens.ts', {}),
+    '../model/command-message': load('src/features/agent/model/command-message.ts', {}),
 });
 const elements = node => Array.isArray(node) ? node.flatMap(elements) :
     node?.props ? [node, ...elements(node.props.trailing), ...elements(node.props.children)] : [];
 const device = { online: true, role: 'owner', supported_actions: Object.values(START_ACTION) };
 const products = { view: 'View', gameday: 'Gameday', refine: 'Refine', refine_plus: 'RefinePlus', aimy: 'Aimy' };
-const releases = { view: '2026.7.30', gameday: '2026.11.9', refine: '2.3.0', refine_plus: '2.4.3' };
+const releases = { view: '2026.7.30', gameday: '2026.11.9', refine: '2.3.0', refine_plus: '2.4.3', aimy: '1.0.1' };
 let comparisons = 0;
 for (let mask = 0; mask < 16; ++mask) {
     const inputs = [1, 2, 4, 8].map(bit => !!(mask & bit));
@@ -52,7 +54,7 @@ for (const phase of ['downloading', 'paused', 'interrupted', 'verifying', 'insta
 }
 for (const bytes of [0, 1024, 1380713424, 16572093511]) assert.equal(appPolicy.downloadSize(bytes), policy.downloadSize(bytes));
 for (const [id, software] of Object.entries(products)) {
-    const base = { software, license: 'available', hasDualDisplay: true, isInstalled: true,
+    const base = { software, deviceReadiness: 'ready', license: 'available', hasDualDisplay: true, isInstalled: true,
         version: { installed: { version: '1.0.0' }, release: { version: '1.0.0', url: 'release' } } };
     const report = { product: id, state: 'ready', license: 'valid', reason: null };
     assert.equal(resolveSoftwareState(base).canStart, true);
@@ -66,10 +68,6 @@ for (const [id, software] of Object.entries(products)) {
     assert.equal(resolveSoftwareState({ ...base, hasDualDisplay: false }).canStart, id !== 'gameday');
     assert.equal(resolveSoftwareState({ ...base, deviceReadiness: 'notFound' }).canStart, false);
     assert.equal(resolveSoftwareState({ ...base, isInstalled: false }).action.type, 'install');
-    if (id === 'aimy') {
-        assert.equal(linkProducts('aimy-release-setup-1.0.0').length, 0);
-        continue;
-    }
     const version = releases[id];
     for (const locale of ['ko', 'en', 'de', 'fr', 'ja', 'zh']) {
         labels = require('./src/i18n/locales/' + locale + '/translation.json').pc;
@@ -78,13 +76,31 @@ for (const [id, software] of Object.entries(products)) {
             const offer = { product: id, state, release_id, version: release_id || ['downloaded', 'current'].includes(state) ? version : null };
             const data = { operation: 'download', job: null, catalog: { pending: false, products: [offer] }, release_id: null,
                 install_supported: false };
-            const row = () => elements(Row({ product: id, name: software, transfer: { data }, busy: false }))
-                .find(node => node.type === 'Row').props;
+            const sent = [];
+            const row = () => {
+                const entry = Row({ product: id, name: software, transfer: { data, send: (...args) => sent.push(args) }, busy: false });
+                assert.equal(entry.type, 'Row');
+                return entry.props;
+            };
             const action = row().trailing?.props;
             if (release_id) {
                 const input = { ...base, isInstalled: state !== 'setup', updateStatus: 'required',
                     version: { installed: base.version.installed, release: { version, url: 'release' } } };
                 const card = resolveSoftwareState(input);
+                for (const deviceReadiness of ['setupRequired', 'notFound', 'unknown', undefined]) {
+                    for (const isManaging of [true, false]) {
+                        const blocked = resolveSoftwareState({ ...input, deviceReadiness, isManaging });
+                        assert.equal(blocked.canStart, false);
+                        if (id === 'aimy') {
+                            // AIMY has its own PC manual install policy.
+                            assert.equal(blocked.manualInstallBlocked, undefined);
+                            assert.equal(blocked.action?.type, deviceReadiness === 'setupRequired' ? undefined : state === 'setup' ? 'install' : 'update');
+                            continue;
+                        }
+                        assert.equal(blocked.action, undefined);
+                        assert.equal(blocked.manualInstallBlocked, true);
+                    }
+                }
                 assert.equal(card.action.type, state === 'setup' ? 'install' : 'update');
                 assert.equal(card.canStart, false);
                 assert.ok(linkProducts(release_id).includes(software));
@@ -92,15 +108,22 @@ for (const [id, software] of Object.entries(products)) {
                 assert.equal(action.disabled, false);
                 const request = () => install.installControl(install.forProduct(data, id), 'start', 'test');
                 assert.equal(request().action, 'start');
-                if ((id === 'view' && state === 'setup') || (id === 'refine_plus' && state === 'update')) {
+                const help = () => elements(row().children).find(node => node.type === 'Text')?.props.children;
+                assert.equal(help(), labels['install-files-only']);
+                if ((['view', 'gameday'].includes(id) && state === 'setup') || (id === 'refine_plus' && state === 'update')) {
                     data.install_supported = true;
-                    data[state + '_release'] = release_id;
+                    data[id === 'gameday' ? 'gameday_setup_release' : state + '_release'] = release_id;
                     assert.equal(request().action, state);
                     assert.equal(row().trailing.props.label, labels[state === 'setup' ? 'install-now' : 'install-update']);
+                    assert.equal(help(), undefined);
                 }
             } else {
                 assert.equal(install.forProduct(data, id), undefined);
-                if (state === 'downloaded') assert.ok(action.disabled && !action.onPress);
+                if (state === 'check_failed') {
+                    assert.equal(action.label, labels['install-refresh']);
+                    action.onPress();
+                    assert.deepEqual(sent, [[]]);
+                } else if (state === 'downloaded') assert.ok(action.disabled && !action.onPress);
                 else assert.equal(action, undefined);
                 if (state === 'current') assert.ok(row().subtitle.includes(labels['install-current']));
             }

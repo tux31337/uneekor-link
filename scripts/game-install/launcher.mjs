@@ -77,6 +77,29 @@ export async function launcherPreview(readTime) {
     return preview(readTime, await withWebSnapshot(web => buildCard({ web })));
 }
 
+// Both the screen checks and the phone/PC control test use this isolated WebView stand-in.
+export async function openTransferPage() {
+    const { chromium } = createRequire(join(checkout, 'package.json'))('@playwright/test');
+    const assets = await buildCard({ linkTransfer: true });
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.LINK_TEST_CHROMIUM });
+    try {
+        const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        page.setDefaultTimeout(5000);
+        await page.route('**/*', route => {
+            const uri = new URL(route.request().url());
+            const asset = uri.origin === 'https://launcher.test' && assets.get(uri.pathname);
+            if (!asset) return route.abort();
+            return route.fulfill({ contentType: asset.type, body: typeof asset.data === 'string' ? asset.data : Buffer.from(asset.data) });
+        });
+        return { page, errors, browser };
+    } catch (error) {
+        await browser.close();
+        throw error;
+    }
+}
+
 if (import.meta.main) {
     const { origin } = await launcherPreview();
     console.log('GameDay 로컬 모의 업데이트 · Ctrl+C로 종료');
