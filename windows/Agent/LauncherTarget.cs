@@ -143,6 +143,9 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         var product = action.Product();
         timeout.CancelAfter(TimeSpan.FromSeconds(product == null ? 42 : 88));
         var token = timeout.Token;
+        if (software?.GameControl is { } shared && (management != null ||
+            (product != null && instance != shared.instance) || !software.IncludeOccupancy))
+            return new("conditions_changed");
         var request = new WindowRequest(action, deadline, false, instance, software, Management: management);
         try
         {
@@ -151,6 +154,13 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
                 // A missing or ambiguous WPF reply must never trigger a second start or cold launch.
                 if (software == null || !instance.HasValue) return new("conditions_changed");
                 var reply = await CallWindow(request with { ObserveBy = Environment.TickCount64 + 85_000 }, token);
+                if (action.IsStop()) return reply.kind switch
+                {
+                    "game_stopped" when reply.observed_at_ms is > 0 => new(reply.kind, reply.observed_at_ms),
+                    "conditions_changed" or "session_locked" or "stop_failed" or "simulator_busy"
+                        or "occupancy_unknown" or "start_deadline_elapsed" => new(reply.kind),
+                    _ => new("stop_unconfirmed")
+                };
                 if (reply.kind == product + "_running" || reply.kind == product + "_already_running")
                     return reply.observed_at_ms is > 0 ? new(reply.kind, reply.observed_at_ms) : new("start_unconfirmed");
                 return reply.kind switch
@@ -167,7 +177,7 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
                 if (software == null) return new("interrupted");
                 var reply = await CallWindow(request, token);
                 return reply is { kind: "software_checked", observed_at_ms: > 0, products.Length: 4 }
-                    ? new(reply.kind, reply.observed_at_ms, products: reply.products)
+                    ? new(reply.kind, reply.observed_at_ms, products: reply.products, occupancy: software.IncludeOccupancy ? reply.occupancy : null)
                     : new(reply.kind == "start_deadline_elapsed" ? reply.kind : "interrupted");
             }
             var started = false;
@@ -229,6 +239,7 @@ internal sealed class LauncherTarget(AgentPipe pipe, bool allowLaunch)
         }
         catch (Exception) when (!stop.IsCancellationRequested)
         {
+            if (action.IsStop()) return new("stop_unconfirmed");
             if (product != null) return new("start_unconfirmed");
             if (action == LinkAction.Exit) return new("launcher_exit_unconfirmed");
             if (action == LinkAction.Open && !File.Exists(pipe.Launcher)) return new("launcher_not_installed");

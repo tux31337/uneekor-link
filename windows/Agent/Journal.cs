@@ -20,12 +20,12 @@ internal sealed class Journal(string directory) : IDisposable
             yield return (Guid.ParseExact(Path.GetFileNameWithoutExtension(path), "D"), Read(path));
     }
 
-    public WindowResult? Begin(Guid id, bool gameStart = false)
+    public WindowResult? Begin(Guid id, bool gameStart = false, bool gameStop = false)
     {
         if (File.Exists(Done(id))) return Read(Done(id));
         if (File.Exists(Pending(id))) return Read(Pending(id));
         // A crash after this write must never cause the window action to run twice.
-        Save(id, new("interrupted", game_start: gameStart));
+        Save(id, new("interrupted", game_start: gameStart, game_stop: gameStop));
         return null;
     }
 
@@ -35,7 +35,7 @@ internal sealed class Journal(string directory) : IDisposable
         using (var file = File.Create(temp))
         {
             // A new socket can recover the command, never a previous login's entitlements.
-            JsonSerializer.Serialize(file, result with { products = null });
+            JsonSerializer.Serialize(file, result with { products = null, occupancy = null });
             file.Flush(flushToDisk: true);
         }
         File.Move(temp, Pending(id), overwrite: true);

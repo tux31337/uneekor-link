@@ -65,6 +65,7 @@ internal static class Program
             try
             {
                 using var timeout = new CancellationTokenSource(phone || Environment.GetEnvironmentVariable("LINK_TEST_GAME_UPDATE") == "1"
+                    || Environment.GetEnvironmentVariable("LINK_TEST_PHONE_PAIR") == "1"
                     ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(3));
                 await Run(app, folder, phone, focus, timeout.Token);
                 app.Shutdown(0);
@@ -285,8 +286,11 @@ internal static class Program
                     await OpenSettings(offline: true);
                     break;
                 case "switchAccount":
-                    const string nextAccount = "two";
+                case "otherLauncher":
+                case "originalLauncher":
+                    string nextAccount = step switch { "otherLauncher" => "four", "originalLauncher" => "three", _ => "two" };
                     await SignIn(nextAccount);
+                    if (step != "switchAccount") StartInterface();
                     await page.SwitchAccount(nextAccount);
                     break;
                 case "sameAccount":

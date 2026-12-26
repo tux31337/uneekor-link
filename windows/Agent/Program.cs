@@ -256,12 +256,14 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
     internal sealed record Status(
         [property: JsonRequired] Guid? device_id, [property: JsonRequired] string? name,
         [property: JsonRequired] string? owner_hint, [property: JsonRequired] bool qr_active,
-        [property: JsonRequired] Guid? claim_id, [property: JsonRequired] string? applicant_hint, bool setup_complete = false, string? management = null);
+        [property: JsonRequired] Guid? claim_id, [property: JsonRequired] string? applicant_hint, bool setup_complete = false, string? management = null,
+        string? game_control = null, string? member_management = null,
+        string? member_download = null, string? member_install = null, string? member_exit = null);
     private sealed record Issue(string qr, int expires_in);
     private sealed record Active(Guid View, Guid? Device, string Qr, long Expires, Guid? Claim = null);
     private Active? active;
     private (Guid View, Guid? Device)? displayed;
-    private (Guid View, Guid Device, Guid Login, string State)? managementView;
+    private (Guid View, Guid Device, Guid Login, Status Sample)? managementView;
     private volatile string? commandDevice;
 
     internal async Task<Status> Read(CancellationToken stop, Guid? login = null)
@@ -358,17 +360,32 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
         if (active != null && active.View != view) return new("busy", name, online, state.owner_hint);
         switch (request.Operation)
         {
-            case "approveManagement" or "revokeManagement" when active == null:
-                bool approve = request.Operation == "approveManagement";
+            case "approveManagement" or "revokeManagement" or "approveGameControl" or "revokeGameControl"
+                or "approveMemberManagement" or "revokeMemberManagement"
+                or "approveMemberDownload" or "revokeMemberDownload" or "approveMemberInstall" or "revokeMemberInstall"
+                or "approveMemberExit" or "revokeMemberExit" when active == null:
+                bool approve = request.Operation.StartsWith("approve", StringComparison.Ordinal);
+                var (permission, current) = request.Operation switch
+                {
+                    "approveManagement" or "revokeManagement" => ("management", state.management),
+                    "approveGameControl" or "revokeGameControl" => ("game_control", state.game_control),
+                    "approveMemberManagement" or "revokeMemberManagement" => ("member_management", state.member_management),
+                    "approveMemberDownload" or "revokeMemberDownload" => ("member_download", state.member_download),
+                    "approveMemberInstall" or "revokeMemberInstall" => ("member_install", state.member_install),
+                    "approveMemberExit" or "revokeMemberExit" => ("member_exit", state.member_exit),
+                    _ => throw new InvalidDataException()
+                };
                 if (!online || state.device_id is not Guid deviceId || request.Login is not Guid login ||
-                    (approve ? state.management != "required" : state.management is not ("approved" or "inactive")) ||
-                    managementView != (view, deviceId, login, state.management))
+                    (approve ? current != "required" : current is not ("approved" or "inactive")) ||
+                    managementView != (view, deviceId, login, state))
                     throw new InvalidDataException();
                 managementView = null;
                 using (var change = new HttpRequestMessage(HttpMethod.Post, "v1/pc/management"))
                 {
                     change.Headers.Add("Link-Management", "1");
-                    change.Content = JsonContent.Create(new { device_id = deviceId, login, approve });
+                    change.Content = permission != "management"
+                        ? JsonContent.Create(new { device_id = deviceId, login, approve, scope = permission })
+                        : JsonContent.Create(new { device_id = deviceId, login, approve });
                     using var response = await http.SendAsync(change, stop);
                     response.EnsureSuccessStatusCode();
                     return new("checking", name, online);
@@ -394,8 +411,8 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
             case "status":
                 displayed = (view, state.device_id);
                 managementView = active == null && online && state.device_id is Guid registered &&
-                    request.Login is Guid scope && state.management is "required" or "approved" or "inactive"
-                    ? (view, registered, scope, state.management) : null;
+                    request.Login is Guid scope
+                    ? (view, registered, scope, state) : null;
                 if (active != null)
                 {
                     if (state.claim_id != null && state.applicant_hint != null)
@@ -406,7 +423,10 @@ internal sealed class RegistrationPanel(HttpClient http, LinkClient connection, 
                     if (state.qr_active)
                         return new("pending", name, online, state.owner_hint, Qr: active.Qr, Expires: active.Expires);
                 }
-                return new(state.device_id == null ? "ready" : "registered", name, online, state.owner_hint, Management: managementView?.State);
+                return new(state.device_id == null ? "ready" : "registered", name, online, state.owner_hint, Management: managementView?.Sample.management,
+                    GameControl: managementView?.Sample.game_control, MemberManagement: managementView?.Sample.member_management,
+                    MemberDownload: managementView?.Sample.member_download, MemberInstall: managementView?.Sample.member_install,
+                    MemberExit: managementView?.Sample.member_exit);
             default: throw new InvalidDataException();
         }
     }

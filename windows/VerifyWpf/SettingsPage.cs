@@ -253,6 +253,8 @@ internal sealed class SettingsPage(MainWebViewModel bridge, string folder, Cance
 
     internal async Task<string> Step(string step)
     {
+        // Select the scope by heading because several rows use the same button label.
+        const string games = "Array.from(document.querySelectorAll('main h3')).find(h=>h.innerText.trim()==='게임 제어 공유')?.parentElement.parentElement.querySelector('button')";
         switch (step)
         {
             case "settingsGuards":
@@ -275,12 +277,41 @@ internal sealed class SettingsPage(MainWebViewModel bridge, string folder, Cance
                 break;
             case "share":
                 await Wait(Registered);
-                await view.ExecuteScriptAsync("document.querySelector('main section button').click()");
+                await ClickButton("QR 코드 만들기");
                 return await Scan(true);
+            case "allowOwnerManagement":
+                await ClickButton("원격 관리 승인");
+                await Wait("document.body.innerText.includes('원격 관리 승인됨')");
+                break;
+            case "allowDownload" or "revokeDownload" or "allowInstall" or "revokeInstall" or "allowExit" or "revokeExit":
+                var heading = step.EndsWith("Download") ? "Member 게임 다운로드" :
+                    step.EndsWith("Install") ? "Member 설치·업데이트" : "Member 런처 완전 종료";
+                var control = games.Replace("게임 제어 공유", heading);
+                var prior = step.StartsWith("allow") ? "공유 승인" : "공유 회수";
+                var expected = step.StartsWith("allow") ? "공유 회수" : "공유 승인";
+                await Wait($"({control})?.innerText.trim()==='{prior}' && !({control}).disabled");
+                await view.ExecuteScriptAsync($"({control}).click()");
+                await Wait($"({control})?.innerText.trim()==='{expected}'");
+                break;
+            case "allowGames":
+            case "revokeGames":
+                var before = step == "allowGames" ? "공유 승인" : "공유 회수";
+                var after = step == "allowGames" ? "공유 회수" : "공유 승인";
+                await Wait($"({games})?.innerText.trim()==='{before}' && !({games}).disabled");
+                await view.ExecuteScriptAsync($"({games}).click()");
+                await Wait($"({games})?.innerText.trim()==='{after}'");
+                break;
             case "registered": await Wait(Registered); break;
             default: throw new InvalidDataException();
         }
         return "ok";
+    }
+
+    private async Task ClickButton(string label)
+    {
+        var button = $"Array.from(document.querySelectorAll('main button')).find(b=>b.innerText.trim()==='{label}'&&!b.disabled)";
+        await Wait($"Boolean({button})");
+        await view.ExecuteScriptAsync($"({button}).click()");
     }
 
     private async Task<string> Scan(bool shared)

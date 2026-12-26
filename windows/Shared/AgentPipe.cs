@@ -15,7 +15,9 @@ namespace UneekorLauncher.Link;
 
 internal sealed record SettingsRequest(Guid View, string Operation, string? Name = null, Guid? Login = null);
 internal sealed record SettingsReply(string State, string Name, bool Online, string? Owner = null,
-    string? Applicant = null, string? Qr = null, long? Expires = null, string? Management = null);
+    string? Applicant = null, string? Qr = null, long? Expires = null, string? Management = null,
+    string? GameControl = null, string? MemberManagement = null,
+    string? MemberDownload = null, string? MemberInstall = null, string? MemberExit = null);
 internal sealed record WindowRequest(LinkAction Action, long Deadline, bool Sample, Guid? Instance = null,
     SoftwareRequest? Software = null, bool WatchSoftware = false, long ObserveBy = 0,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

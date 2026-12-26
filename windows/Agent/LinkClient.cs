@@ -11,7 +11,9 @@ internal sealed record LauncherControl(bool allow_launch, bool installed, Guid? 
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     Guid? software_revision = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool game_start = false);
+    bool game_start = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool game_stop = false);
 
 internal sealed class LinkClient(LauncherTarget launcher)
 {
@@ -19,6 +21,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
 
     // Older servers omit the header. Re-evaluate it on every connection, including a downgrade.
     internal static int Protocol(IEnumerable<string>? values) =>
+        values?.Contains("8") == true ? 8 :
         values?.Contains("7") == true ? 7 :
         values?.Contains("6") == true ? 6 :
         values?.Contains("5") == true ? 5 : 4;
@@ -35,10 +38,15 @@ internal sealed class LinkClient(LauncherTarget launcher)
             ws.Options.CollectHttpResponseDetails = true;
             ws.Options.SetRequestHeader("Link-Protocol", "6");
             ws.Options.SetRequestHeader("Link-Game-Start", "7");
+            ws.Options.SetRequestHeader("Link-Game-Stop", "8");
             ws.Options.SetRequestHeader("Link-Policy-Notifications", "1");
             ws.Options.SetRequestHeader("Link-Game-Download", "1");
             ws.Options.SetRequestHeader("Link-Product-Catalog", "1");
-            if (device != null) ws.Options.SetRequestHeader("Link-Management", "1");
+            if (device != null)
+            {
+                ws.Options.SetRequestHeader("Link-Management", "1");
+                ws.Options.SetRequestHeader("Link-Game-Control", "1");
+            }
             if (ViewSetup) ws.Options.SetRequestHeader("Link-View-Setup", "1");
 #if LINK_GAME_SERVICE
             ws.Options.SetRequestHeader("Link-GameDay-Setup", "1");
@@ -60,7 +68,10 @@ internal sealed class LinkClient(LauncherTarget launcher)
                 var header = ws.HttpResponseHeaders?.TryGetValue("Link-Protocol", out var values) == true ? values : null;
                 var management = ws.HttpResponseHeaders?.TryGetValue("Link-Management", out var support) == true &&
                     support.SequenceEqual(new[] { "1" }) && Protocol(header) >= 6;
-                await SessionAsync(ws, journal, Protocol(header), stop, management ? device : null);
+                var games = management && Protocol(header) == 8 &&
+                    ws.HttpResponseHeaders?.TryGetValue("Link-Game-Control", out var gamesHeader) == true &&
+                    gamesHeader.SequenceEqual(new[] { "1" });
+                await SessionAsync(ws, journal, Protocol(header), stop, management ? device : null, games);
             }
             catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.Unauthorized)
             {
@@ -96,7 +107,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
         throw new InvalidDataException("Oversized Link frame");
     }
 
-    private async Task SessionAsync(ClientWebSocket ws, Journal journal, int version, CancellationToken login, Guid? device)
+    private async Task SessionAsync(ClientWebSocket ws, Journal journal, int version, CancellationToken login, Guid? device, bool games)
     {
         using var session = CancellationTokenSource.CreateLinkedTokenSource(login);
         var stop = session.Token;
@@ -117,8 +128,8 @@ internal sealed class LinkClient(LauncherTarget launcher)
         await Send(new { type = "hello", version, mode = "launcher" });
         IsConnected = true;
         // A slow command must not suspend monitoring. Retire all three loops on reconnect.
-        var loops = new[] { CommandsAsync(ws, journal, version, Send, stop, device),
-            WatchMonitorAsync(Send, stop), WatchWindowAsync(version, Send, stop, device) };
+        var loops = new[] { CommandsAsync(ws, journal, version, Send, stop, device, games),
+            WatchMonitorAsync(Send, stop), WatchWindowAsync(version, Send, stop, device, games) };
         await Task.WhenAny(loops);
         session.Cancel();
         await Task.WhenAll(loops);
@@ -168,7 +179,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
 #endif
 #endif
 
-    private async Task WatchWindowAsync(int version, Func<object, Task> send, CancellationToken stop, Guid? device)
+    private async Task WatchWindowAsync(int version, Func<object, Task> send, CancellationToken stop, Guid? device, bool games)
     {
         string? previous = null;
         LauncherControl? previousControl = null;
@@ -185,6 +196,13 @@ internal sealed class LinkClient(LauncherTarget launcher)
             if (device != null)
             {
                 JsonElement? context = result.management?.GetProperty("context");
+                // Older agents only forward context. Never send the new field to a legacy server.
+                if (games && result.management is { } sample && context is { } current &&
+                    sample.TryGetProperty("game_control", out var supported) && supported.ValueKind == JsonValueKind.True)
+                    context = JsonSerializer.SerializeToElement(new {
+                        instance = current.GetProperty("instance"), login = current.GetProperty("login"),
+                        account_tag = current.GetProperty("account_tag"), game_control = true
+                    });
                 Guid? job = result.management?.GetProperty("job").Deserialize<Guid?>();
                 // On reconnect the first launcher_status must reach the server
                 // before renewing a transfer against that instance.
@@ -232,7 +250,8 @@ internal sealed class LinkClient(LauncherTarget launcher)
             };
             var control = version >= 5 ? launcher.Control(result.instance) with {
                 software_revision = version >= 6 ? result.software_revision : null,
-                game_start = version == 7 && result.game_start && result.software_revision.HasValue && result.instance.HasValue
+                game_start = version >= 7 && result.game_start && result.software_revision.HasValue && result.instance.HasValue,
+                game_stop = version >= 8 && result.game_stop && result.game_start && result.software_revision.HasValue && result.instance.HasValue
             } : null;
             if (previous == state && previousControl == control && renewal.Elapsed < TimeSpan.FromSeconds(10)) continue;
             var observed_at_ms = Math.Max(result.observed_at_ms ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), lastSent + 1);
@@ -246,11 +265,16 @@ internal sealed class LinkClient(LauncherTarget launcher)
     }
 
     private async Task CommandsAsync(ClientWebSocket ws, Journal journal, int version,
-        Func<object, Task> Send, CancellationToken stop, Guid? device)
+        Func<object, Task> Send, CancellationToken stop, Guid? device, bool games)
     {
         Task Report(Guid id, WindowResult result)
         {
-            // A downgraded peer cannot decode v7 results. Keep them pending for a compatible connection.
+            // A downgraded peer cannot decode newer results. Keep them pending for a compatible connection.
+            if (result.game_stop)
+            {
+                if (version < 8) return Task.CompletedTask;
+                result = result with { game_stop = false };
+            }
             if (result.game_start)
             {
                 if (version < 7) return Task.CompletedTask;
@@ -265,7 +289,9 @@ internal sealed class LinkClient(LauncherTarget launcher)
                     result = new("occupancy_unknown");
                 if (result.kind == "launcher_stopped") result = new("window_state_unconfirmed");
             }
-            return Send(new { type = "finished", command_id = id, result });
+            if (version >= 8 && result.kind == "software_checked" && result.occupancy is { } occupancy)
+                return Send(new { type = "finished", command_id = id, result = result with { occupancy = null }, occupancy });
+            return Send(new { type = "finished", command_id = id, result = result with { occupancy = null } });
         }
         foreach (var (id, result) in journal.Unconfirmed()) await Report(id, result);
 
@@ -340,27 +366,40 @@ internal sealed class LinkClient(LauncherTarget launcher)
                         "launcher.status" => LinkAction.LauncherStatus,
                         "launcher.exit" when version >= 5 => LinkAction.Exit,
                         "software.status" when version >= 6 => LinkAction.SoftwareStatus,
-                        "gameday.start" when version == 7 => LinkAction.GamedayStart,
-                        "view.start" when version == 7 => LinkAction.ViewStart,
-                        "refine_plus.start" when version == 7 => LinkAction.RefinePlusStart,
-                        "aimy.start" when version == 7 => LinkAction.AimyStart,
+                        "gameday.start" when version >= 7 => LinkAction.GamedayStart,
+                        "view.start" when version >= 7 => LinkAction.ViewStart,
+                        "refine_plus.start" when version >= 7 => LinkAction.RefinePlusStart,
+                        "aimy.start" when version >= 7 => LinkAction.AimyStart,
+                        "gameday.stop" when version >= 8 => LinkAction.GamedayStop,
+                        "view.stop" when version >= 8 => LinkAction.ViewStop,
+                        "refine_plus.stop" when version >= 8 => LinkAction.RefinePlusStop,
+                        "aimy.stop" when version >= 8 => LinkAction.AimyStop,
                         "device.status" => LinkAction.DeviceStatus,
                         _ => throw new InvalidDataException("Unsupported Link action")
                     };
                     SoftwareRequest? software = null;
-                    var game = version == 7 && action.Product() != null;
+                    var game = version >= 7 && action.Product() != null;
                     Guid? target = null;
                     if (action == LinkAction.SoftwareStatus || game)
                     {
                         var query = frame.GetProperty("software");
                         if (game) target = query.GetProperty("instance").GetGuid();
+                        GameControlPermit? shared = null;
+                        if (query.TryGetProperty("game_control", out var proof))
+                        {
+                            shared = proof.Deserialize<GameControlPermit>();
+                            if (!games || shared is not { version: 1 } || shared.device_id != device ||
+                                shared.grant_id == Guid.Empty || shared.action != frame.GetProperty("action").GetString() ||
+                                (game && shared.instance != target))
+                                throw new WebSocketException("Invalid game permit");
+                        }
                         software = new(command_id, query.GetProperty("revision").GetGuid(),
-                            query.GetProperty("requester_tag").GetString() ?? throw new InvalidDataException());
+                            query.GetProperty("requester_tag").GetString() ?? throw new InvalidDataException(), version >= 8, shared);
                     }
                     if (action == LinkAction.Exit && frame.TryGetProperty("exit_instance", out var instance))
                         target = instance.GetGuid();
                     JsonElement? permit = frame.TryGetProperty("management", out var grant) ? grant : null;
-                    if (permit is { } authorization && (authorization.GetProperty("version").GetInt32() != 1 ||
+                    if (permit is { } authorization && (software != null || authorization.GetProperty("version").GetInt32() != 1 ||
                         authorization.GetProperty("device_id").GetGuid() != device))
                         throw new WebSocketException("Invalid management permit");
                     offered = (command_id, action, target, software, permit);
@@ -373,8 +412,9 @@ internal sealed class LinkClient(LauncherTarget launcher)
                     long remaining = frame.GetProperty("remaining_ms").GetInt64();
                     bool CanStart() => !stop.IsCancellationRequested && elapsed.ElapsedMilliseconds < remaining
                         && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < deadline;
-                    var isGame = version == 7 && accepted.Action.Product() != null;
-                    var result = journal.Begin(command_id, isGame);
+                    var isStop = accepted.Action.IsStop();
+                    var isStart = accepted.Action.Product() != null && !isStop;
+                    var result = journal.Begin(command_id, isStart, isStop);
                     if (result is null)
                     {
                         result = new("start_deadline_elapsed");
@@ -396,7 +436,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
                                 result = await execution;
                             }
                         }
-                        journal.Save(command_id, result with { game_start = isGame });
+                        journal.Save(command_id, result with { game_start = isStart, game_stop = isStop });
                     }
                     await Report(command_id, result);
                     break;

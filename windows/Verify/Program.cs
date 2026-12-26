@@ -42,14 +42,21 @@ if (args is ["--pending"])
 var instance = Guid.NewGuid();
 var revision = Guid.NewGuid();
 var changedRevision = Guid.NewGuid();
+string? runningGame = null;
 var exitTest = Path.Combine(folder, "test-exit");
 var management = File.Exists(Path.Combine(folder, "test-management")) ? new RemoteManagement(instance) : null;
+var sharedGames = File.Exists(Path.Combine(folder, "test-management-games"));
+var pairedPhones = sharedGames && countActions && args is ["--registered-launcher"];
+// Two cold emulators also exercise the permissions editor after the game races.
+if (pairedPhones) stop.CancelAfter(TimeSpan.FromMinutes(10));
+bool KnownController(SoftwareRequest software) => software.Matches("one") || (pairedPhones && software.Matches("two"));
 if (cold) Check(management != null, "management fixture");
 if (management != null)
 {
-    Check(owner && new Uri(Required("LINK_TEST_ORIGIN")).IsLoopback &&
+    Check((owner || pairedPhones) && new Uri(Required("LINK_TEST_ORIGIN")).IsLoopback &&
         Required("UNEEKOR_LINK_AGENT_CONFIG") == AgentPipe.Config, "isolated management PC");
-    if (!cold) await session.BeforeTokenUpdateAsync("player", "", true);
+    // Keep the same launcher account as the WebView2 approval when substituting only the game.
+    if (!cold) await session.BeforeTokenUpdateAsync(pairedPhones ? "three" : "player", "", true);
 }
 _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, cancellation) =>
 {
@@ -57,7 +64,20 @@ _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, canc
     {
         if (request.Sample && request.Action == LinkAction.LauncherStatus && request.ManagementDevice is Guid device)
             return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance,
+                sharedGames ? revision : null, game_start: sharedGames, game_stop: sharedGames,
                 management: management.Sample(device, session.Login, true, null));
+        if (sharedGames && (request.Action == LinkAction.SoftwareStatus || request.Action.Product() != null))
+        {
+            var software = request.Software ?? throw new InvalidOperationException("missing software");
+            var proof = software.GameControl ?? throw new InvalidOperationException("missing game permit");
+            bool Allowed(GameControlPermit? value) =>
+                management.AllowsGame(software with { GameControl = value }, request.Action, session.Login);
+            Check(request.Management == null && !software.Matches(session.Login.Uid!) && Allowed(proof), "delegated game");
+            Check(!Allowed(null) && !Allowed(proof with { login = Guid.NewGuid() }) &&
+                !Allowed(proof with { device_id = Guid.NewGuid() }) && !Allowed(proof with { instance = Guid.NewGuid() }) &&
+                !Allowed(proof with { action = "launcher.exit" }) && !Allowed(proof with { account_tag = "" }) &&
+                !Allowed(proof with { grant_id = Guid.Empty }), "wrong game permit");
+        }
         if (request.Action == LinkAction.Open)
             Check(request.Management is { } permit && management.AllowsWindow(permit, session.Login, true), "open permit");
         if (request.Action == LinkAction.Exit)
@@ -77,22 +97,36 @@ _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, canc
     }
     if (!request.Sample && countActions)
         await File.AppendAllTextAsync(Path.Combine(folder, "actions"), request.Action + "\n", cancellation);
-    if (File.Exists(Path.Combine(folder, "test-games")))
+    if (sharedGames || File.Exists(Path.Combine(folder, "test-games")))
     {
         if (request.Sample && request.Action == LinkAction.LauncherStatus)
-            return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance, revision, game_start: true);
+            return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance, revision, game_start: true, game_stop: true);
         if (request.Action == LinkAction.SoftwareStatus)
         {
-            Check(request.Software?.Revision == revision && request.Software.Matches("one"), "owner check");
+            Check(request.Software?.Revision == revision && KnownController(request.Software), "controller check");
+            Check(request.Software?.IncludeOccupancy == true, "private v8 observation");
             return new("software_checked", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), products:
                 new[] { "gameday", "view", "refine_plus", "aimy" }
-                    .Select(name => new SoftwareProduct(name, "valid", "ready", null)).ToArray());
+                    .Select(name => new SoftwareProduct(name, "valid", name == runningGame ? "running" : "ready", null)).ToArray(),
+                occupancy: runningGame == null ? JsonSerializer.SerializeToElement(new { state = "free" }) :
+                    JsonSerializer.SerializeToElement(new { state = "busy", product = runningGame,
+                        players = new[] { "Selected player" }, stoppable = true }));
         }
         if (request.Action.Product() is { } product)
         {
             Check(!request.Sample && request.Instance == instance && request.Software?.Revision == revision
-                && request.Software.Matches("one") && request.ObserveBy > request.Deadline, "game binding");
+                && KnownController(request.Software) && request.ObserveBy > request.Deadline, "game binding");
+            if (sharedGames) revision = Guid.NewGuid();
+            if (request.Action.IsStop())
+            {
+                Check(product == runningGame, "close only the confirmed game");
+                await File.AppendAllTextAsync(Path.Combine(folder, "stops"), product + "\n", cancellation);
+                runningGame = null;
+                return new("game_stopped", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            }
+            Check(runningGame == null, "no other game");
             await File.AppendAllTextAsync(Path.Combine(folder, "starts"), product + "\n", cancellation);
+            runningGame = product;
             return new(product + "_running", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
     }
@@ -244,6 +278,16 @@ if (management != null)
         Check((await Wait("registered")).management == state, state);
         Check(await session.SharedSettingsAsync(Guid.NewGuid(), operation) == null, "unseen settings view");
         Check(await session.SharedSettingsAsync(view, operation) != null, operation);
+    }
+    if (sharedGames)
+    {
+        foreach (var (state, operation) in new[] { ("required", "approveGameControl"), ("approved", "revokeGameControl") })
+        {
+            while (!File.Exists(Path.Combine(folder, operation))) await Task.Delay(50, token);
+            Check((await Wait("registered")).gameControl == state, state);
+            Check(await session.SharedSettingsAsync(Guid.NewGuid(), operation) == null, "unseen game settings");
+            Check(await session.SharedSettingsAsync(view, operation) != null, operation);
+        }
     }
 }
 await Task.Delay(Timeout.Infinite, token);
