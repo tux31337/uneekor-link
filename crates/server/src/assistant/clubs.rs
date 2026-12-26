@@ -23,7 +23,7 @@ const NUMBERED: &[(&str, &[&str], &str)] = &[
 fn numbered_id(kind: &str, n: u32) -> Option<String> {
     match (kind, n) {
         ("IRON" | "HYBRID", 1..=9) | ("WOOD", 2..=9 | 11) => Some(format!("{kind}{n}")),
-        ("WEDGE", 46..=60) if n % 2 == 0 => Some(format!("WEDGE_{n}")),
+        ("WEDGE", 46..=60) if n.is_multiple_of(2) => Some(format!("WEDGE_{n}")),
         _ => None,
     }
 }

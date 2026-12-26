@@ -1,4 +1,4 @@
-//! Report interpretation only. A match grants no permission to run a PC action or upload shots.
+//! A match grants no permission to run a PC action or upload shots.
 use serde::{Deserialize, Serialize};
 
 pub const MAX_PERIOD_DAYS: u8 = 90;
@@ -17,7 +17,7 @@ pub enum Interpretation {
     Clarify {
         missing: [Missing; 1],
         #[serde(skip_serializing_if = "Option::is_none")]
-        args: Option<ReportFilters>,
+        args: Option<PromptArgs>,
     },
     /// "A 말고 B". Nothing is queried until the user confirms the candidate.
     #[serde(rename = "clarify")]
@@ -34,11 +34,43 @@ pub enum Intent {
     GetReport(ReportArgs),
     /// Omitted filters leave the selection to the phone. No shots are authorized.
     CreateReport {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        period_days: Option<u8>,
+        #[serde(flatten)]
+        period: Option<ReportPeriod>,
         #[serde(skip_serializing_if = "Option::is_none")]
         club: Option<String>,
     },
+    /// A proposal for the existing confirmation screen. Never includes a PC or a credential.
+    PcCommand {
+        action: crate::Action,
+    },
+    GetOccupancy {},
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum PromptArgs {
+    Filters(ReportFilters),
+    OnDate {
+        date: CalendarDate,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        club: Option<String>,
+    },
+}
+
+/// The phone resolves an omitted year against its own calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CalendarDate {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<u16>,
+    pub month: u8,
+    pub day: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ReportPeriod {
+    Days { period_days: u8 },
+    Date { date: CalendarDate },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -56,7 +88,8 @@ pub enum Reason {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ReportArgs {
-    pub period_days: u8,
+    #[serde(flatten)]
+    pub period: ReportPeriod,
     #[serde(flatten)]
     pub filters: ReportFilters,
 }

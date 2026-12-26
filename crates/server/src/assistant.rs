@@ -1,12 +1,14 @@
-//! Local Korean report requests. Interpret the entire sentence before returning any arguments.
+//! Interpret the entire sentence before returning any arguments.
 mod block;
+mod calendar;
 mod clubs;
+mod pc;
 mod request;
 
 use self::request::Request;
 use link_protocol::assistant::{
-    Aggregation, Intent, Interpretation, Metric, Missing, Reason, ReportArgs, ReportFilters,
-    MAX_PERIOD_DAYS,
+    Aggregation, CalendarDate, Intent, Interpretation, Metric, Missing, PromptArgs, Reason,
+    ReportArgs, ReportFilters, ReportPeriod, MAX_PERIOD_DAYS,
 };
 
 /// Why a sentence was refused. The app sees `unsupported` for both.
@@ -166,6 +168,7 @@ enum Kind {
 }
 
 enum Term {
+    Date(CalendarDate),
     Days {
         days: u8,
         per_day: bool,
@@ -191,6 +194,9 @@ enum Term {
 }
 
 fn read_term(text: &str) -> Option<(Term, &str)> {
+    if let Some((date, rest)) = calendar::read(text) {
+        return Some((Term::Date(date), rest));
+    }
     if let Some(found) = period(text) {
         return Some(found);
     }
@@ -317,12 +323,18 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
     if message.chars().nth(256).is_some() {
         return Err(Refusal::Blocked);
     }
+    // Only complete, single PC phrases may bypass the report-specific block list.
+    if let Some(intent) = pc::read(message) {
+        return Ok(Interpretation::Ready(intent));
+    }
     let normalized = normalize(message);
     if block::stops(message, &normalized) {
         return Err(Refusal::Blocked);
     }
     let (mut text, thanked) = trim_ends(&normalized);
     let mut days = None;
+    let mut date = None;
+    let mut relative = false;
     let mut per_day = false;
     let mut club = None;
     let mut metric = None;
@@ -353,7 +365,7 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
             Term::Particle | Term::Request(_) | Term::Action | Term::Change
         );
         let kind = match term {
-            Term::Days { .. } => Some(Kind::Period),
+            Term::Days { .. } | Term::Date(_) => Some(Kind::Period),
             Term::Club(_) => Some(Kind::Club),
             Term::Metric(_) | Term::Distance => Some(Kind::Metric),
             Term::Particle => previous,
@@ -376,9 +388,12 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
             Term::Days {
                 days: n,
                 per_day: rate,
-            } if days.is_none() => {
+            } if days.is_none() && date.is_none() => {
                 days = Some(n);
                 per_day = rate && !(recent && text.starts_with('1'));
+            }
+            Term::Date(value) if date.is_none() && days.is_none() && !changed && !relative => {
+                date = Some(value);
             }
             Term::Club(id) if club.is_none() => club = Some(id),
             Term::Metric(value) if metric.is_none() => metric = Some(value),
@@ -392,7 +407,7 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
                 action = Some(Request::Other);
                 unknown = true;
             }
-            Term::Change if !changed => {
+            Term::Change if !changed && date.is_none() => {
                 replaced = match previous {
                     Some(Kind::Period) => (days.take(), None),
                     Some(Kind::Club) => (None, club.take()),
@@ -402,7 +417,8 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
                 expected = previous.map(|kind| (kind, Refusal::Blocked));
             }
             Term::Label(kind) => expected = Some((kind, Refusal::Unknown)),
-            Term::Recent | Term::Context => (),
+            Term::Recent if date.is_none() => relative = true,
+            Term::Context => (),
             Term::Particle => unknown |= !allow_particle,
             // A second period, club, metric, report or action, or a known exclusion.
             _ => return Err(Refusal::Blocked),
@@ -436,30 +452,31 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
     if unknown || (thanked && action.is_none()) {
         return Err(Refusal::Unknown);
     }
+    let period = date
+        .map(|date| ReportPeriod::Date { date })
+        .or_else(|| days.map(|period_days| ReportPeriod::Days { period_days }));
     if power_u {
         // Never turn a lookup, correction or mixed request into an upload proposal.
         if action != Some(Request::Create) || changed || average || metric.is_some() {
             return Err(Refusal::Blocked);
         }
-        return Ok(Interpretation::Ready(Intent::CreateReport {
-            period_days: days,
-            club,
-        }));
+        return Ok(Interpretation::Ready(Intent::CreateReport { period, club }));
     }
-    let enough = report || metric.is_some() || (average && (days.is_some() || club.is_some()));
+    let enough = report || metric.is_some() || (average && (period.is_some() || club.is_some()));
     if !enough {
         return Err(Refusal::Unknown);
     }
     let explicit_filter = club.is_some() || metric.is_some();
     if report
         && !average
-        && !explicit_filter
+        && metric.is_none()
+        && (club.is_none() || date.is_some())
         && days.is_none()
         && matches!(action, None | Some(Request::Create))
     {
         return Ok(Interpretation::Clarify {
             missing: [Missing::ReportKind],
-            args: None,
+            args: date.map(|date| PromptArgs::OnDate { date, club }),
         });
     }
     let filters = ReportFilters {
@@ -467,16 +484,13 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
         club: club.unwrap_or_else(|| "all".into()),
         metric: metric.unwrap_or(Metric::Summary),
     };
-    let Some(period_days) = days else {
+    let Some(period) = period else {
         return Ok(Interpretation::Clarify {
             missing: [Missing::PeriodDays],
-            args: explicit_filter.then_some(filters),
+            args: explicit_filter.then_some(PromptArgs::Filters(filters)),
         });
     };
-    let args = ReportArgs {
-        period_days,
-        filters,
-    };
+    let args = ReportArgs { period, filters };
     Ok(if changed {
         Interpretation::ConfirmChange {
             reason: Reason::ConfirmChange,

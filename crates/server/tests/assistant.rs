@@ -1,4 +1,4 @@
-use link_protocol::assistant::{Intent, Interpretation, Metric, MAX_PERIOD_DAYS};
+use link_protocol::assistant::{Intent, Interpretation, Metric, ReportPeriod, MAX_PERIOD_DAYS};
 use link_server::assistant::{interpret, try_interpret, Refusal};
 use serde::Deserialize;
 use serde_json::Value;
@@ -467,7 +467,11 @@ fn neighbouring_words_are_not_read_as_another_word() {
         let Interpretation::Ready(Intent::GetReport(args)) = interpret(message) else {
             panic!("{message}");
         };
-        assert_eq!(args.period_days, days, "{message}");
+        assert_eq!(
+            args.period,
+            ReportPeriod::Days { period_days: days },
+            "{message}"
+        );
         assert_eq!(args.filters.club, club, "{message}");
         assert_eq!(args.filters.metric, Metric::Carry, "{message}");
     }
@@ -475,9 +479,9 @@ fn neighbouring_words_are_not_read_as_another_word() {
 
 #[test]
 fn power_u_needs_one_explicit_creation_request_and_only_supported_filters() {
-    let create = |period_days, club: Option<&str>| {
+    let create = |period_days: Option<u8>, club: Option<&str>| {
         Interpretation::Ready(Intent::CreateReport {
-            period_days,
+            period: period_days.map(|period_days| ReportPeriod::Days { period_days }),
             club: club.map(str::to_owned),
         })
     };
@@ -519,6 +523,139 @@ fn power_u_needs_one_explicit_creation_request_and_only_supported_filters() {
 }
 
 #[test]
+fn a_calendar_day_is_not_a_duration_and_survives_report_choice() {
+    for (message, expected) in [
+        (
+            "12월 20일 리포트",
+            serde_json::json!({"status":"clarify","missing":["report_kind"],"args":{"date":{"month":12,"day":20}}}),
+        ),
+        (
+            "2026년 12월 20일 드라이버 리포트 만들어줘",
+            serde_json::json!({"status":"clarify","missing":["report_kind"],"args":{"date":{"year":2026,"month":12,"day":20},"club":"DRIVER"}}),
+        ),
+        (
+            "12월 20일 세션으로 파워유 만들어줘",
+            serde_json::json!({"status":"ready","intent":"create_report","args":{"date":{"month":12,"day":20}}}),
+        ),
+        (
+            "2024-02-29 7번 아이언 Power-U 생성해줘",
+            serde_json::json!({"status":"ready","intent":"create_report","args":{"date":{"year":2024,"month":2,"day":29},"club":"IRON7"}}),
+        ),
+        (
+            "2026년 1월 2일 드라이버 평균",
+            serde_json::json!({"status":"ready","intent":"get_report","args":{"date":{"year":2026,"month":1,"day":2},"aggregation":"average","metric":"summary","club":"DRIVER"}}),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(interpret(message)).unwrap(),
+            expected,
+            "{message}"
+        );
+    }
+    for invalid in [
+        "2025년 2월 29일",
+        "2100-02-29",
+        "13월 1일",
+        "2월 30일",
+        "4월 31일",
+        "0월 2일",
+        "12월 0일",
+        "1 2월 20일",
+        "12월 2 0일",
+        "2026-12-2",
+        "2026-12-20일",
+        "12월 20일부터",
+        "12월 20일~22일",
+        "12월 20일 12월 21일",
+        "최근 12월 20일",
+        "12월 20일 7일",
+        "7일 12월 20일",
+        "12월 20일 말고 7일",
+        "7일 말고 12월 20일",
+        "12월 20일 취소",
+        "12월 20일 게임데이 켜줘",
+    ] {
+        for suffix in ["리포트", "Power-U 만들어줘", "드라이버 평균"] {
+            let message = format!("{invalid} {suffix}");
+            assert_eq!(
+                interpret(&message),
+                Interpretation::Unsupported,
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pc_phrases_only_propose_one_known_action_or_an_occupancy_check() {
+    for (sentence, action) in [
+        ("런처 열어줘", "launcher.open"),
+        ("Minimize the launcher", "launcher.minimize"),
+        ("런처 최대화", "launcher.maximize"),
+        ("turn off the launcher", "launcher.exit"),
+        ("Start GameDay", "gameday.start"),
+        ("런처에서 게임데이 종료", "gameday.stop"),
+        ("VIEW 실행해 줘", "view.start"),
+        ("Ferme VIEW", "view.stop"),
+        ("Refine+ を起動して", "refine_plus.start"),
+        ("리파인 플러스 꺼 줘", "refine_plus.stop"),
+        ("启动 AIMY", "aimy.start"),
+        ("Beende AIMY", "aimy.stop"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(interpret(sentence)).unwrap(),
+            serde_json::json!({"status":"ready","intent":"pc_command","args":{"action":action}}),
+            "{sentence}"
+        );
+        for extra in [
+            " 취소",
+            " 하지마",
+            " 그리고 게임데이 실행",
+            " and open VIEW",
+            " 7일 평균",
+            " https://example.invalid",
+        ] {
+            assert_eq!(
+                interpret(&format!("{sentence}{extra}")),
+                Interpretation::Unsupported
+            );
+        }
+    }
+    for sentence in [
+        "지금 누가 시뮬레이터를 쓰고 있어?",
+        "지금 시뮬레이터 비어 있어?",
+        "Is anyone using the simulator?",
+        "今だれかシミュレーターを使ってる?",
+        "Quelqu’un utilise-t-il le simulateur ?",
+        "Nutzt gerade jemand den Simulator?",
+        "现在有人在用模拟器吗?",
+    ] {
+        assert_eq!(
+            serde_json::to_value(interpret(sentence)).unwrap(),
+            serde_json::json!({"status":"ready","intent":"get_occupancy","args":{}}),
+            "{sentence}"
+        );
+    }
+    for sentence in [
+        "게임데이 켜지 마",
+        "런처 종료하지 마",
+        "게임데이와 뷰 켜줘",
+        "stop",
+        "don't open launcher",
+        "do not stop VIEW",
+        "집 PC에서 게임데이 켜줘",
+        "시뮬레이터 비어 있어? 런처 열어줘",
+        "게임데이 실행하고 리포트 만들어줘",
+    ] {
+        assert_eq!(
+            interpret(sentence),
+            Interpretation::Unsupported,
+            "{sentence}"
+        );
+    }
+}
+
+#[test]
 fn a_distance_question_needs_a_club() {
     for (message, days, club) in [
         ("7번 아이언 한 달 동안 몇 미터 나가?", 30, "IRON7"),
@@ -528,7 +665,11 @@ fn a_distance_question_needs_a_club() {
         let Interpretation::Ready(Intent::GetReport(args)) = interpret(message) else {
             panic!("{message}");
         };
-        assert_eq!(args.period_days, days, "{message}");
+        assert_eq!(
+            args.period,
+            ReportPeriod::Days { period_days: days },
+            "{message}"
+        );
         assert_eq!(args.filters.club, club, "{message}");
         assert_eq!(args.filters.metric, Metric::Summary, "{message}");
     }
@@ -604,7 +745,11 @@ fn a_possible_value_per_day_is_not_read_as_one_day() {
         let Interpretation::Ready(Intent::GetReport(args)) = interpret(message) else {
             panic!("{message}");
         };
-        assert_eq!(args.period_days, 1, "{message}");
+        assert_eq!(
+            args.period,
+            ReportPeriod::Days { period_days: 1 },
+            "{message}"
+        );
     }
 }
 
@@ -621,7 +766,11 @@ fn one_change_of_period_or_club_waits_for_confirmation() {
         let Interpretation::ConfirmChange { candidate, .. } = interpret(message) else {
             panic!("{message}");
         };
-        assert_eq!(candidate.period_days, days, "{message}");
+        assert_eq!(
+            candidate.period,
+            ReportPeriod::Days { period_days: days },
+            "{message}"
+        );
         assert_eq!(candidate.filters.club, club, "{message}");
         assert_eq!(candidate.filters.metric, Metric::Carry, "{message}");
     }
@@ -656,7 +805,7 @@ fn days_never_turn_into_a_club_number() {
         else {
             panic!("{n}일");
         };
-        assert_eq!(args.period_days, n);
+        assert_eq!(args.period, ReportPeriod::Days { period_days: n });
         assert_eq!(args.filters.club, "all");
         assert_eq!(args.filters.metric, Metric::Carry);
     }
