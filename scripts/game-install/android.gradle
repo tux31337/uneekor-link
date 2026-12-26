@@ -1,0 +1,14 @@
+// Only this invocation of :app:assembleDebug uses the disposable trust store.
+gradle.beforeProject { project ->
+    if (project.path != ':app' || !new File(project.projectDir, 'src/debug/AndroidManifest.xml').isFile()) return
+    def trial = new File(System.getenv('LINK_ANDROID_BUILD'))
+    project.layout.buildDirectory.set(new File(trial, 'app'))
+    project.pluginManager.withPlugin('com.android.application') {
+        // The older Windows Ninja fails on generated React Native paths over 260 characters.
+        project.android.externalNativeBuild.cmake.version = '3.31.6'
+        project.android.sourceSets.debug {
+            manifest.srcFile new File(trial, 'AndroidManifest.xml')
+            res.srcDir new File(trial, 'res')
+        }
+    }
+}
