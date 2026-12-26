@@ -11,7 +11,7 @@
 ## 접근과 비용 결정
 
 1. **공인 IP 제한** · 2026-12-16 사용자 결정에 따라 WAF가 확인하는 공인 IPv4 한 개만 허용한다. Git에서 제외한 `state/docs-aws/office-ip.txt`의 `/32` 한 개를 [현재 공인 IP](https://checkip.amazonaws.com/)와 대조했다. 게스트 Wi-Fi·VPN 등도 같은 공인 IP를 쓰면 같은 범위로 접근한다. 고정 여부와 유선 출구는 확인하지 못해 주소가 변경되면 이전 IP를 회수해야 한다.
-2. **계정과 비용** · 전용 프로필로 개인 AWS에 다시 로그인하고 `us-east-1`의 `uneekor-link-docs` 스택만 대상으로 삼았다. [CloudFront Free 정액 플랜](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html), [문서 전용 비용 차단](../../deploy/docs/README.md#월-비용과-자동-차단)과 [계정 이메일 경고](001-aws-guardrails.md#진행-순서와-결정할-내용)를 선택했다. 서울 Lightsail과 그 방화벽은 변경하지 않았다.
+2. **계정과 비용** · 전용 프로필로 개인 AWS에 다시 로그인하고 `us-east-1`의 `uneekor-link-docs` 스택만 대상으로 삼았다. [CloudFront Free 정액 플랜](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html), [문서 전용 비용 차단](../../deploy/docs/README.md#월-비용과-자동-차단)과 [계정 이메일 경고](../work/001-aws-guardrails.md#진행-순서와-결정할-내용)를 선택했다. 서울 Lightsail과 그 방화벽은 변경하지 않았다.
 3. **문서 로그인** · 실제 자격이 없는 정적 문서에는 별도 로그인을 요구하지 않는다. 지정한 공인 IP를 공유하는 사람은 누구나 읽을 수 있다. 실사용 키나 세션이 발견되면 게시를 중단하고 해당 값을 제거한다. GitHub 자동 게시와 OIDC 역할은 꺼져 있다.
 
 ## 구현과 검수 기준

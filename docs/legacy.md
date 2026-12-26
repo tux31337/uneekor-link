@@ -44,7 +44,7 @@ node scripts/smoke-account.mjs --shared-agent
 
 ### PC 공유 WPF와 WebView2 검증
 
-**019 1~3차**에서는 설치된 런처와 별도 이름을 쓰는 시험용 Agent와 `VerifyWpf.exe`로 실행한다. 위의 로컬 TLS와 서버 빌드, .NET 8 Windows Desktop, WebView2, [런처 빌드 환경](work/006-wpf-integration.md#새-대화에서-시작할-곳)과 의존성이 준비된 형제 폴더 `uneekor-launcher-web`이 필요하다. 잠금 해제 상태의 시험 PC에서 별도 PowerShell 창을 사용한다. 아래의 `VERIFY_WPF` 빌드는 이 시험 전용이며 설치하거나 전달하지 않는다.
+**019 1~3차**에서는 설치된 런처와 별도 이름을 쓰는 시험용 Agent와 `VerifyWpf.exe`로 실행한다. 위의 로컬 TLS와 서버 빌드, .NET 8 Windows Desktop, WebView2, [런처 빌드 환경](archive/006-wpf-integration.md#새-대화에서-시작할-곳)과 의존성이 준비된 형제 폴더 `uneekor-launcher-web`이 필요하다. 잠금 해제 상태의 시험 PC에서 별도 PowerShell 창을 사용한다. 아래의 `VERIFY_WPF` 빌드는 이 시험 전용이며 설치하거나 전달하지 않는다.
 
 ```powershell
 $artifacts = 'target/start-019-3'
@@ -71,7 +71,7 @@ Agent 시험은 구버전 런처, 잠금 응답, 파이프 단절, 트레이 응
 
 **기존 시험 환경**은 `LINK_TEST_ARTIFACTS`를 지정하지 않은 새 PowerShell 창에서 아래 절차를 사용한다.
 
-위의 서버 빌드와 TLS 도구, WebView2 런타임, [런처 빌드 환경](work/006-wpf-integration.md#새-대화에서-시작할-곳)과 의존성이 설치된 형제 폴더 `uneekor-launcher-web`이 필요하다. 로그인 전후의 점유 검사와 Agent의 [WindowsSession](../windows/Shared/WindowsSession.cs) 기준을 대조한 뒤 두 프로젝트를 각각 빌드한다. 다른 런처나 게임이 실행 중이지 않은 잠금 해제된 Windows 세션에서 아래 명령을 실행한다. 시험 창이 잠시 열리고 최대화된다.
+위의 서버 빌드와 TLS 도구, WebView2 런타임, [런처 빌드 환경](archive/006-wpf-integration.md#새-대화에서-시작할-곳)과 의존성이 설치된 형제 폴더 `uneekor-launcher-web`이 필요하다. 로그인 전후의 점유 검사와 Agent의 [WindowsSession](../windows/Shared/WindowsSession.cs) 기준을 대조한 뒤 두 프로젝트를 각각 빌드한다. 다른 런처나 게임이 실행 중이지 않은 잠금 해제된 Windows 세션에서 아래 명령을 실행한다. 시험 창이 잠시 열리고 최대화된다.
 
 ```powershell
 $build = .\scripts\wpf-pilot\Build.ps1 -Configuration Debug
@@ -118,7 +118,7 @@ node scripts/smoke-account.mjs --shared-wpf
 #### 서버와 Agent 개별 구성
 
 1. 서버는 `LINK_MODE=shared-pc`와 전용 DB를 사용한다. 기본 DB는 `state/shared-pc.sqlite3`이다. 계정 확인은 `LINK_ACCOUNT_URL`, `LINK_API_KEY_FILE`, 시험 CA가 필요하면 `LINK_ACCOUNT_CA`로 구성한다. 개발용 앱·실행기 토큰은 제거한다. 별도 HTTPS 원점에서 루프백 서버로 연결한다. **설치 자격 발급은 초기 검증용이므로 접근을 제한한 시험 환경에서만 사용한다.** 기존 서울 서버는 이 경로를 제공하지 않는다.
-2. [WPF 빌드 주의사항](work/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인하고 로컬 Agent 연동이 들어간 런처와 런처 웹을 준비한다. 시험 PC에서 런처를 종료한 상태로 새 구성을 적용한다. `windows/Verify`와 `windows/VerifyWpf`의 실행 파일은 격리 시험 전용이다.
+2. [WPF 빌드 주의사항](archive/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인하고 로컬 Agent 연동이 들어간 런처와 런처 웹을 준비한다. 시험 PC에서 런처를 종료한 상태로 새 구성을 적용한다. `windows/Verify`와 `windows/VerifyWpf`의 실행 파일은 격리 시험 전용이다.
 3. Agent를 배포 폴더에 게시한다. 아래 원점과 실제 런처 경로를 시험 환경에 맞게 바꾼다. `-WhatIf`는 설정만 미리 확인한다. 적용하려면 이 옵션을 빼고 실행한다.
 
 ```powershell
@@ -133,7 +133,7 @@ dotnet publish windows/Agent/UneekorLinkAgent.csproj -c Release -o target/agent0
 
 ## 서울 시험 서버와 Windows 런처
 
-[실행 안내](integration/pilot.md) · [배포 기록과 원복](work/011-internal-handoff.md#서울-시험-서버와-런처-v4)
+[실행 안내](integration/pilot.md) · [배포 기록과 원복](archive/011-internal-handoff.md#서울-시험-서버와-런처-v4)
 
 서울 Lightsail의 `/pilot`과 Windows x64 v4를 사용한다. 런처 개발자는 [PC 시험 세션을 한 번 설정](integration/pilot.md#일반-debug-f5)한 뒤 일반 Debug F5로 시작한다. 프론트 개발자는 [전용 ZIP 실행 안내](../scripts/wpf-pilot/frontend.md)를 따른다. 양쪽 모두 같은 PC에서 Link 변경이 포함된 런처 웹을 `pnpm dev`로 실행한다. 정적 웹 빌드는 필요 없다. 창 열기·최소화·최대화와 런처·장비 상태를 제공한다. GameDay는 제외했다.
 
@@ -148,7 +148,7 @@ dotnet publish windows/Agent/UneekorLinkAgent.csproj -c Release -o target/agent0
 
 기존 시험 구성은 [런처 직접 연결](#런처-직접-연결-시험)을 사용한다. 개인 AWS 테스트 서버는 모의 계정에서 [WPF 런처 시험](#wpf-런처-시험), 모의 기기와 C# 콘솔 예제를 지원한다. 기본 개발 모드는 [별도 EXE](../crates/windows-agent/src/main.rs)를 `--simulate`로 시작하는 모의 PC다. [C# DLL 예제](#pc-연결-방식-전환-시험)도 모의 전용이다. 개발 모드는 루프백 PC 한 대, 계정 모드는 계정별로 등록한 PC를 지원한다.
 
-모바일 앱 없이 AWS에서 등록한 PC까지 확인하려면 [HTML 테스트 페이지](#html-테스트-페이지) 또는 [PC 지정 CLI](#모바일-앱-없이-특정-pc로-명령-보내기)를 사용한다. 모의 계정의 코드 승인 방식은 [직접 연결 명세 v1](work/004-launcher-direct.md)을 참고한다.
+모바일 앱 없이 AWS에서 등록한 PC까지 확인하려면 [HTML 테스트 페이지](#html-테스트-페이지) 또는 [PC 지정 CLI](#모바일-앱-없이-특정-pc로-명령-보내기)를 사용한다. 모의 계정의 코드 승인 방식은 [직접 연결 명세 v1](archive/004-launcher-direct.md)을 참고한다.
 
 ## HTML 테스트 페이지
 
@@ -177,7 +177,7 @@ node scripts/console/test-pc.mjs launcher --personal --once
 
 [임시 PC 도구](../scripts/console/test-pc.mjs)는 등록 요청과 교환을 맡고, 발급받은 기기 자격으로 예제를 실행한다. `--once`는 첫 명령 저장 확인 45초 후 등록을 해제한다. 여러 번 시험할 때는 생략한다. Ctrl+C 또는 등록 후 10분 경과 시에도 해당 기기만 해제한다. 강제 종료 시 해제가 누락될 수 있으므로 터미널의 해제 확인 메시지와 PC 목록을 확인한다.
 
-2026-12-15 [AWS 브라우저 검증](work/004-launcher-direct.md#005-html-테스트-페이지)에서 모의 PC는 `succeeded / simulated_window_visible`과 관찰 시각을, C# 예제는 `failed / occupancy_unknown`과 빈 관찰 시각을 반환했다. [격리 WPF 검증](work/006-wpf-integration.md#검증-기록)에서는 실제 메인 창의 `window_visible`과 관찰 시각을 확인했다.
+2026-12-15 [AWS 브라우저 검증](archive/004-launcher-direct.md#005-html-테스트-페이지)에서 모의 PC는 `succeeded / simulated_window_visible`과 관찰 시각을, C# 예제는 `failed / occupancy_unknown`과 빈 관찰 시각을 반환했다. [격리 WPF 검증](archive/006-wpf-integration.md#검증-기록)에서는 실제 메인 창의 `window_visible`과 관찰 시각을 확인했다.
 
 ### 첫 PC와 휴대폰 등록 시험
 
@@ -191,7 +191,7 @@ node scripts/smoke-account.mjs --first-pc
 
 첫 검사는 QR 발급·취소·다시 발급, 스캔 후 명시적 등록, 동시 확정과 서버 재시작 뒤 양쪽 기기 자격을 확인한다. 이후 모의 런처와 앱 클라이언트로 장비 상태의 조회·자동 갱신·만료·재구독, 이전 명령 결과와의 분리, 명령 재시도와 실행 허가 전 로그아웃을 확인한다. QR 문자열을 직접 전달하며 실제 카메라와 창 표시는 검증하지 않는다.
 
-별도 서버에서 이 계약을 사용할 때만 `LINK_MODE=first-pc`로 시작한다. 계정 모드의 `LINK_ACCOUNT_URL`, `LINK_API_KEY_FILE` 설정을 사용하고 기본 DB는 `state/first-pc.sqlite3`다. 기존 코드 승인과 등록 해제 경로는 열리지 않는다. 첫 등록만 지원하며 추가·교체·해제는 개발 전이다. 기존 DB와 구버전 서버를 섞지 않는다. [등록 API와 원복](work/008-device-registration.md#첫-등록-시험-api)을 참고한다.
+별도 서버에서 이 계약을 사용할 때만 `LINK_MODE=first-pc`로 시작한다. 계정 모드의 `LINK_ACCOUNT_URL`, `LINK_API_KEY_FILE` 설정을 사용하고 기본 DB는 `state/first-pc.sqlite3`다. 기존 코드 승인과 등록 해제 경로는 열리지 않는다. 첫 등록만 지원하며 추가·교체·해제는 개발 전이다. 기존 DB와 구버전 서버를 섞지 않는다. [등록 API와 원복](archive/008-device-registration.md#첫-등록-시험-api)을 참고한다.
 
 앱은 로그인한 계정의 `createLinkClient`로 다음 순서를 따른다.
 
@@ -213,7 +213,7 @@ QR 취소·확정, 재시작 전 미확정 QR 거절과 등록 복원, 권한 �
 
 #### 첫 등록용 Linux 패키지
 
-[외부 시험 계획](work/011-internal-handoff.md#서버-배포안)의 모의 계정 전용 패키지다. Windows에서 Rust의 `x86_64-unknown-linux-musl` 타깃, cargo-zigbuild, Zig, Python 3.10 이상과 curl을 준비한다.
+[외부 시험 계획](archive/011-internal-handoff.md#서버-배포안)의 모의 계정 전용 패키지다. Windows에서 Rust의 `x86_64-unknown-linux-musl` 타깃, cargo-zigbuild, Zig, Python 3.10 이상과 curl을 준비한다.
 
 ```powershell
 python scripts/package-first-pc.py
@@ -221,12 +221,12 @@ python scripts/package-first-pc.py
 
 [패키지 생성기](../scripts/package-first-pc.py)는 Linux 서버를 빌드하고 Caddy 배포본의 [SHA-512](../deploy/first-pc/caddy.sha512)를 확인한다. `target/link-first-pc-linux-amd64.tar.gz`에는 두 실행 파일과 설치에 필요한 파일만 포함한다. DB와 자격은 포함하지 않는다. 출력된 SHA-256을 전송 후 다시 확인한다.
 
-1. 배포가 결정되면 전용 Ubuntu 24.04 x86_64 호스트에서 소유자만 접근하는 빈 폴더에 압축을 푼다. 시험용 DNS 이름을 `LINK_DOMAIN`에 지정한다. 소문자 호스트 이름만 입력한다. 기존 서버 전환 시 [백업과 원복](work/011-internal-handoff.md#전환과-복구)을 먼저 준비한다.
+1. 배포가 결정되면 전용 Ubuntu 24.04 x86_64 호스트에서 소유자만 접근하는 빈 폴더에 압축을 푼다. 시험용 DNS 이름을 `LINK_DOMAIN`에 지정한다. 소문자 호스트 이름만 입력한다. 기존 서버 전환 시 [백업과 원복](archive/011-internal-handoff.md#전환과-복구)을 먼저 준비한다.
 2. `sudo bash install.sh "$LINK_DOMAIN"`으로 [설치](../deploy/first-pc/install.sh)하고 서비스 설정을 검사한다. 설치만으로 서비스를 시작하거나 자동 시작을 설정하지 않는다. 최초 설치 시 `/etc/link-first-pc/mock/`에 만든 모의 자격을 재설치 때 유지한다. 도메인이 다르거나 첫 등록 서비스가 실행 중이면 설치가 중단된다. 자격 파일과 변환된 Caddy 설정을 출력하지 않는다.
 3. 기존 `link-proxy`와 `link-server`가 같은 포트를 사용한다. 두 조합이 동시에 기동하지 않도록 기존 서비스와 자동 시작 설정, TCP 80·443·8787·9443 점유 여부를 확인한다. 22·443은 우선 관리망으로 제한하고 80은 인증서 발급·갱신에 사용한다. 8787·9443은 루프백에만 둔다.
 4. `sudo systemctl start link-first-pc`로 [프록시](../deploy/first-pc/link-first-pc-proxy.service)와 서버를 기동한다. `systemctl is-active link-first-pc-proxy link-first-pc`, `ss -ltn`으로 상태와 주소를 확인한다. 관리망에서 시험 도메인의 공인 TLS, `/healthz` 204, 미인증 `/v1/devices` 401, `/accounts/info`와 문서 경로 404를 확인한다. 시험 종료 시 `sudo systemctl stop link-first-pc link-first-pc-proxy`로 함께 중지한다.
 
-등록과 명령은 `/var/lib/link-first-pc/first-pc.sqlite3`에 유지된다. 재시작 시험은 `sudo systemctl restart link-first-pc`로 진행한다. 기존 `account` DB나 실계정 자격을 사용하지 않는다. 외부 공개와 시험 계정 연동은 [별도 결정 사항](work/011-internal-handoff.md#계정-정보와-외부-시험-조건)이다.
+등록과 명령은 `/var/lib/link-first-pc/first-pc.sqlite3`에 유지된다. 재시작 시험은 `sudo systemctl restart link-first-pc`로 진행한다. 기존 `account` DB나 실계정 자격을 사용하지 않는다. 외부 공개와 시험 계정 연동은 [별도 결정 사항](archive/011-internal-handoff.md#계정-정보와-외부-시험-조건)이다.
 
 #### WPF 첫 등록 자동 시험
 
@@ -241,7 +241,7 @@ node scripts/smoke-account.mjs --wpf-first-pc
 
 #### 런처 설정에서 첫 PC 등록
 
-1. 같은 PC의 `uneekor-launcher-web`에서 `pnpm dev`를 실행한다. 3004번 포트에 이 개발 서버가 이미 실행 중이면 그대로 사용한다. [Debug 런처](../../uneekor-launcher/UneekorLauncher/WebViewModule/WebViewStaticHost.cs)는 시작할 때 `http://localhost:3004`를 확인한다. [새 설정 메시지](integration/launcher.md#설정-화면과-네이티브-연동)를 지원하는 Debug 빌드로 시험하며 웹 정적 빌드는 필요 없다. [빌드 주의사항](work/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인한다.
+1. 같은 PC의 `uneekor-launcher-web`에서 `pnpm dev`를 실행한다. 3004번 포트에 이 개발 서버가 이미 실행 중이면 그대로 사용한다. [Debug 런처](../../uneekor-launcher/UneekorLauncher/WebViewModule/WebViewStaticHost.cs)는 시작할 때 `http://localhost:3004`를 확인한다. [새 설정 메시지](integration/launcher.md#설정-화면과-네이티브-연동)를 지원하는 Debug 빌드로 시험하며 웹 정적 빌드는 필요 없다. [빌드 주의사항](archive/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인한다.
 2. 아래 실계정 시험과 같은 환경에서 Link 루트의 `node scripts/wpf-first-pc/local.mjs --launcher-web`를 실행한다. 출력된 주소와 CA를 **런처 전용 셸에만** 설정하고 그 셸에서 새 Debug 런처를 시작한다. 실행 중인 구버전 런처에는 적용되지 않는다.
 3. 오너로 로그인한 뒤 **Settings → Uneekor Link**에서 PC 이름을 확인하고 **QR 코드 만들기**를 누른다. 같은 계정의 앱에서 5분 내에 확정한다. 등록과 연결을 각각 확인한다. 화면을 나가면 발급한 QR의 취소를 시도한다.
 
@@ -249,7 +249,7 @@ node scripts/smoke-account.mjs --wpf-first-pc
 
 #### WPF 실계정 첫 등록 시험
 
-일반 Debug 런처에서 [실계정 첫 등록과 창 표시](work/009-team-pilot.md#실계정-첫-등록과-창-표시)를 재현한다. 위 자동 시험의 빌드와 [공유 API 및 QR 로그인 설정](#qr로-시험-세션-확인)을 준비한다. Windows PowerShell 5.1에서 같은 상위 폴더의 `uneekor-launcher\Build\Debug\UneekorLauncher.exe`를 사용한다. [빌드와 시작 주의사항](work/006-wpf-integration.md#새-대화에서-시작할-곳)을 먼저 확인한다. 실제 앱의 Link 등록 화면이 연결되기 전까지 PC에서 TypeScript로 제어 기기를 대신한다.
+일반 Debug 런처에서 [실계정 첫 등록과 창 표시](archive/009-team-pilot.md#실계정-첫-등록과-창-표시)를 재현한다. 위 자동 시험의 빌드와 [공유 API 및 QR 로그인 설정](#qr로-시험-세션-확인)을 준비한다. Windows PowerShell 5.1에서 같은 상위 폴더의 `uneekor-launcher\Build\Debug\UneekorLauncher.exe`를 사용한다. [빌드와 시작 주의사항](archive/006-wpf-integration.md#새-대화에서-시작할-곳)을 먼저 확인한다. 실제 앱의 Link 등록 화면이 연결되기 전까지 PC에서 TypeScript로 제어 기기를 대신한다.
 
 ```powershell
 node scripts/wpf-first-pc/local.mjs --launcher-web --controller
@@ -269,12 +269,12 @@ node scripts/wpf-first-pc/local.mjs --launcher-web --controller
 
 ### WPF 런처 시험
 
-수정된 `uneekor-launcher` 소스로 빌드한 시험 PC에서만 사용한다. 배포본에는 반영하지 않았다. 빌드 전 [출력 폴더 삭제와 프로세스 종료 주의사항](work/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인한다. 현재 모의 계정은 런처에 로그인한 사용자와 요청자가 같은 사람인지 확인하지 않는다.
+수정된 `uneekor-launcher` 소스로 빌드한 시험 PC에서만 사용한다. 배포본에는 반영하지 않았다. 빌드 전 [출력 폴더 삭제와 프로세스 종료 주의사항](archive/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인한다. 현재 모의 계정은 런처에 로그인한 사용자와 요청자가 같은 사람인지 확인하지 않는다.
 
 1. 관리 PC에서 위 HTML 페이지를 실행한다. 시험 런처를 시작할 PowerShell에만 `$env:UNEEKOR_LINK_TEST_ORIGIN = 'https://<기존 테스트 서버 주소>'`를 지정한다. 경로·쿼리·계정 정보는 넣지 않는다. 모의 계정 자격은 관리 PC에서만 사용한다.
 2. 같은 셸에서 시험 런처를 실행하고 로그인한다. 최초 등록 창에 표시된 `WPF-` 이름과 코드 12자리를 5분 안에 HTML에서 승인한다. 승인 후 기기 ID와 온라인 여부를 확인한다. 코드가 만료되면 다시 로그인한다.
 3. 트레이 또는 최소화 상태에서 **런처 열기**를 누른다. 이미 보이면 상태만 확인한다. 복원할 때 로컬 앱 연결이나 실행 중인 시뮬레이터가 있으면 `simulator_busy`, 점유를 확인할 수 없으면 `occupancy_unknown`을 반환한다. Windows 잠금 중에는 `session_locked`를 반환한다.
-4. 로그아웃하거나 완전히 종료하면 오프라인이 된다. 시험을 끄려면 해당 셸을 닫거나 `Remove-Item Env:UNEEKOR_LINK_TEST_ORIGIN` 후 런처를 다시 시작한다. 등록은 별도로 관리 PC에서 [소유자 API](work/004-launcher-direct.md#기기-등록과-인증)로 해당 시험 기기만 해제한다. 런처가 401을 받으면 저장 자격을 지우고 재접속을 중지한다.
+4. 로그아웃하거나 완전히 종료하면 오프라인이 된다. 시험을 끄려면 해당 셸을 닫거나 `Remove-Item Env:UNEEKOR_LINK_TEST_ORIGIN` 후 런처를 다시 시작한다. 등록은 별도로 관리 PC에서 [소유자 API](archive/004-launcher-direct.md#기기-등록과-인증)로 해당 시험 기기만 해제한다. 런처가 401을 받으면 저장 자격을 지우고 재접속을 중지한다.
 
 기기 자격은 Windows 사용자 DPAPI로 보호하고 `%LOCALAPPDATA%\Uneekor\LinkTest` 아래 서버와 로그인 계정별로 나눠 보관한다. 실행 기록은 기기 ID별로 남긴다. 시험용 주소를 설정하지 않으면 Link 연결을 시작하지 않는다.
 
@@ -296,7 +296,7 @@ node scripts/smoke-account.mjs --wpf-local
 
 #### 런처 창과 장비 상태 시험
 
-[로컬 WPF 시험](#로컬에서-wpf-연결-수-확인) 2번에서 런처 전용 PowerShell의 주소와 CA 설정에 아래 한 줄을 추가하고 변경된 **Debug** 런처를 시작한다. 일반 런처의 빌드 이벤트는 [빌드 주의사항](work/006-wpf-integration.md#새-대화에서-시작할-곳)을 따른다.
+[로컬 WPF 시험](#로컬에서-wpf-연결-수-확인) 2번에서 런처 전용 PowerShell의 주소와 CA 설정에 아래 한 줄을 추가하고 변경된 **Debug** 런처를 시작한다. 일반 런처의 빌드 이벤트는 [빌드 주의사항](archive/006-wpf-integration.md#새-대화에서-시작할-곳)을 따른다.
 
 ```powershell
 $env:UNEEKOR_LINK_CONTROLS = '1'
@@ -305,8 +305,8 @@ $env:UNEEKOR_LINK_CONTROLS = '1'
 PC에서 등록을 승인한 뒤 Link 시험 페이지를 사용한다. 모바일 앱이 없어도 같은 명령을 보낼 수 있다. 로컬 Debug 런처는 버전 3으로 접속한다. 버전 2도 추가 버튼을 지원하며 장비 상태 자동 전달은 버전 3부터 지원한다. 이 설정 없이 연결한 런처와 모의 실행기는 기존 **런처 열기**만 지원한다.
 
 1. **창 최소화 → 창 최대화**를 한 번씩 누른다. 각 결과가 `window_minimized`, `window_maximized`인지 확인한다. 두 동작 모두 런처 프로세스와 연결을 유지한다.
-2. 선택한 PC 이름 아래의 **장비**와 관찰 시각을 확인한다. 런처에서 장비를 선택하고 평소 장비 사용 절차를 따라 연결·해제할 때 자동으로 바뀌는지 먼저 본다. **장비 상태 확인**은 같은 판정을 즉시 다시 요청한다. 네트워크 응답만 확인한 경우에는 실제 연결·샷 준비·라이선스 유효성을 알 수 없다. [모델별 근거와 실기 절차](work/010-launcher-controls.md#장비-연결-상태-전달)를 참고한다.
-3. **GameDay 상태**로 설치·실행 상태를 확인한다. **GameDay 실행**은 확인 창에서 동의하면 실제 실행을 시도한다. 실행 중인 게임은 다시 시작하지 않는다. `gameday_unconfirmed`가 나오면 먼저 상태를 다시 조회한다. [판정과 실기 범위](work/010-launcher-controls.md)를 참고한다.
+2. 선택한 PC 이름 아래의 **장비**와 관찰 시각을 확인한다. 런처에서 장비를 선택하고 평소 장비 사용 절차를 따라 연결·해제할 때 자동으로 바뀌는지 먼저 본다. **장비 상태 확인**은 같은 판정을 즉시 다시 요청한다. 네트워크 응답만 확인한 경우에는 실제 연결·샷 준비·라이선스 유효성을 알 수 없다. [모델별 근거와 실기 절차](archive/010-launcher-controls.md#장비-연결-상태-전달)를 참고한다.
+3. **GameDay 상태**로 설치·실행 상태를 확인한다. **GameDay 실행**은 확인 창에서 동의하면 실제 실행을 시도한다. 실행 중인 게임은 다시 시작하지 않는다. `gameday_unconfirmed`가 나오면 먼저 상태를 다시 조회한다. [판정과 실기 범위](archive/010-launcher-controls.md)를 참고한다.
 4. 위 로컬 시험 4번대로 시험 서버와 전용 셸을 정리한다. 기존 프로세스나 배포본에는 설정이 적용되지 않는다.
 
 ### 휴대폰 한 대로 런처 열기
@@ -315,7 +315,7 @@ PC에서 등록을 승인한 뒤 Link 시험 페이지를 사용한다. 모바�
 
 #### USB 없는 LTE 시험
 
-Android에서 USB를 빼고 Wi-Fi·테더링·VPN을 끈다. 휴대폰에 앱 설치나 USB 디버깅은 필요 없다. 관리 PC에는 개인 프로필과 전용 SSH 설정, `scripts/.env` 키와 Node 24가 필요하다. [시험 도구](../scripts/phone/wireless.mjs)는 임시 443 허용과 AWS 시험 화면 배포, 적용 및 복구 시 프록시 재시작을 포함한다. 이때 기존 연결이 잠시 끊길 수 있으므로 [007 시험 범위](work/007-lte-direct.md#usb-없이-시작하는-절차)를 승인받은 회차에만 실행한다.
+Android에서 USB를 빼고 Wi-Fi·테더링·VPN을 끈다. 휴대폰에 앱 설치나 USB 디버깅은 필요 없다. 관리 PC에는 개인 프로필과 전용 SSH 설정, `scripts/.env` 키와 Node 24가 필요하다. [시험 도구](../scripts/phone/wireless.mjs)는 임시 443 허용과 AWS 시험 화면 배포, 적용 및 복구 시 프록시 재시작을 포함한다. 이때 기존 연결이 잠시 끊길 수 있으므로 [007 시험 범위](archive/007-lte-direct.md#usb-없이-시작하는-절차)를 승인받은 회차에만 실행한다.
 
 ```powershell
 npm ci --prefix scripts/phone --ignore-scripts
@@ -327,7 +327,7 @@ node scripts/phone/wireless.mjs --personal
 2. **휴대폰**에서 15초 안에 첫 QR을 스캔하고 주소를 연다. 일회성 HTTP 페이지에 보이는 6자리 번호를 PC에 입력한다. 이 화면에서는 로그인 정보나 다른 값을 입력하지 않는다. 번호가 틀리면 허용하지 않는다.
 3. 잠시 후 PC에 나타나는 **두 번째 QR**을 스캔한다. 주소는 개인 AWS의 HTTPS `/phone/`이며 일회용 초대가 필요하다. 인증서 경고가 나오면 중지한다. 양쪽에 새로 표시된 번호가 같을 때만 2분 안에 PC에서 승인한다.
 4. 휴대폰에서 **런처 열기**를 누른다. PC 창과 양쪽 명령 ID, 휴대폰의 `succeeded` 및 `window_visible`을 확인한다. 런처를 최소화하고 다른 창을 최대화한 상태에서 다시 눌러 실제로 런처가 드러나고 기존 포커스가 유지되는지 확인한다. 휴대폰은 AWS로 직접 요청하고 PC의 브라우저는 승인만 담당한다.
-5. PC에서 **시험 종료 및 원복**을 누르고 터미널에서 임시 경로와 방화벽 원복 결과를 확인한다. 창만 닫으면 즉시 종료되지 않는다. 휴대폰 세션은 발급 시점부터 최대 8분이다. 중단 시 [회수 기록](#android-lte-직접-접속-시험)과 [프록시 복구 절차](work/007-lte-direct.md#usb-없이-시작하는-절차)를 확인한다.
+5. PC에서 **시험 종료 및 원복**을 누르고 터미널에서 임시 경로와 방화벽 원복 결과를 확인한다. 창만 닫으면 즉시 종료되지 않는다. 휴대폰 세션은 발급 시점부터 최대 8분이다. 중단 시 [회수 기록](#android-lte-직접-접속-시험)과 [프록시 복구 절차](archive/007-lte-direct.md#usb-없이-시작하는-절차)를 확인한다.
 
 #### USB 또는 사설망 중계 시험
 
@@ -348,7 +348,7 @@ node scripts/phone/server.mjs --personal --usb
 3. 휴대폰에서 **런처 열기**를 누르고 창과 결과를 확인한다. 응답이 불확실하면 **같은 요청 재시도**를 누른다. PC에서 **서버 전송 차단**을 누르면 이 중계만 AWS 요청을 중지한다. 복구 후 자동 실행되지 않는지 확인한다.
 4. PC에서 **연결 폐기** 후 Ctrl+C로 중계를 종료한다. 이번에 추가한 매핑만 `adb reverse --remove tcp:8791`로 해제하고 `adb reverse --list`로 확인한다. 시험용 WPF 등록도 위 절차로 해제한다.
 
-**사설망 HTTPS 시험**은 [접속 및 정책 확인](work/006-wpf-integration.md#준비와-구현-순서) 후에만 진행한다. 승인된 프록시가 허용한 폰 한 대만 8791로 전달하고 원래 Host를 보존하며 `X-Forwarded-Proto: https`와 단일 `X-Forwarded-For`를 실제 연결 정보로 덮어써야 한다. 중계 자체는 프록시나 VPN을 구성하지 않는다.
+**사설망 HTTPS 시험**은 [접속 및 정책 확인](archive/006-wpf-integration.md#준비와-구현-순서) 후에만 진행한다. 승인된 프록시가 허용한 폰 한 대만 8791로 전달하고 원래 Host를 보존하며 `X-Forwarded-Proto: https`와 단일 `X-Forwarded-For`를 실제 연결 정보로 덮어써야 한다. 중계 자체는 프록시나 VPN을 구성하지 않는다.
 
 ```powershell
 npm ci --prefix scripts/phone --ignore-scripts
@@ -378,7 +378,7 @@ node scripts/smoke-account.mjs --launcher
 $linkAgent = Start-Process -FilePath 'dotnet' -ArgumentList 'target/dotnet/bin/Launcher/debug/Launcher.dll' -PassThru -WindowStyle Hidden
 ```
 
-계정 서버에서는 [등록 절차](work/004-launcher-direct.md#기기-등록과-인증)로 `mode: "launcher"` 기기를 새로 등록한다. 예제는 `LINK_ORIGIN`(HTTPS), `LINK_DEVICE_ID`, `LINK_AGENT_TOKEN`을 받아 실행한다. 실행 기록은 `LINK_JOURNAL_DIR` 또는 기본값 `state/launcher` 아래 기기 ID별로 보관한다. 임시 등록부터 해제까지 자동으로 확인하려면 [원격 검사](#tls와-배포-후-검증)를 사용한다.
+계정 서버에서는 [등록 절차](archive/004-launcher-direct.md#기기-등록과-인증)로 `mode: "launcher"` 기기를 새로 등록한다. 예제는 `LINK_ORIGIN`(HTTPS), `LINK_DEVICE_ID`, `LINK_AGENT_TOKEN`을 받아 실행한다. 실행 기록은 `LINK_JOURNAL_DIR` 또는 기본값 `state/launcher` 아래 기기 ID별로 보관한다. 임시 등록부터 해제까지 자동으로 확인하려면 [원격 검사](#tls와-배포-후-검증)를 사용한다.
 
 ## 개인 AWS 테스트 서버
 
@@ -473,10 +473,10 @@ javac --release 8 -d target/lte007 scripts/phone/LteProbe.java
 java -cp "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.1\lib\d8.jar" com.android.tools.r8.D8 --min-api 28 --output target/lte007/probe.jar target/lte007/LteProbe.class
 ```
 
-[검사 도구](../scripts/phone/lte.mjs)는 휴대폰에 [임시 검사 파일](../scripts/phone/LteProbe.java)을 복사하고 Wi-Fi를 잠시 끈다. USB는 기기 제어와 결과 수집에만 쓴다. 종료 시 Wi-Fi를 복구하고 검사 파일을 지운다. 위 빌드 후 [007 기록](work/007-lte-direct.md#다음-확인)에 따라 승인된 검사 하나만 실행한다.
+[검사 도구](../scripts/phone/lte.mjs)는 휴대폰에 [임시 검사 파일](../scripts/phone/LteProbe.java)을 복사하고 Wi-Fi를 잠시 끈다. USB는 기기 제어와 결과 수집에만 쓴다. 종료 시 Wi-Fi를 복구하고 검사 파일을 지운다. 위 빌드 후 [007 기록](archive/007-lte-direct.md#다음-확인)에 따라 승인된 검사 하나만 실행한다.
 
 - **출구 주소 대조** · `node scripts/phone/lte.mjs --compare`는 기존 TCP 80 규칙에서 [일회성 수신기](../scripts/phone/observe.py)를 SSH로 실행한다. 인증서 만료까지 48시간 이하이거나 최근 10분간 갱신 관련 로그가 있거나 포트가 사용 중이면 중단한다. 휴대폰이 보낸 임의의 확인값을 한 번 받거나 15초가 지나면 종료하며 서버에서 18초 제한을 별도로 적용한다. 전후 LTE 조회 주소가 같아야 대상에서 본 주소와의 일치 여부를 표시한다. 방화벽을 변경하지 않는다. 이 결과만으로 TCP 443의 출구 주소나 HTTPS 성공을 판정할 수 없다.
-- **관찰 주소로 443 임시 허용** · `node scripts/phone/lte.mjs --observed`는 LTE의 새 TCP 443 연결 시간 초과를 확인한 뒤 같은 회차에 위 80번 대조를 수행한다. 서버가 해당 연결로 보낸 일회성 응답을 Android에서 읽고 USB와 SSH 양쪽에서 대조한다. 수신이 끝나고 관리망과 LTE 상태가 유지되며 대조 시작 후 60초 이내일 때만 대상 서버가 관찰한 공인 IPv4 한 개를 TCP 443에 추가한다. HTTPS 204·401을 검사하고 즉시 회수한 뒤 관리망과 LTE에서 새 연결을 확인한다. [기존 조회 주소 기반 시험](work/007-lte-direct.md#출구-주소-대조)은 중단했다. 인자가 없거나 잘못되면 실행하지 않는다.
+- **관찰 주소로 443 임시 허용** · `node scripts/phone/lte.mjs --observed`는 LTE의 새 TCP 443 연결 시간 초과를 확인한 뒤 같은 회차에 위 80번 대조를 수행한다. 서버가 해당 연결로 보낸 일회성 응답을 Android에서 읽고 USB와 SSH 양쪽에서 대조한다. 수신이 끝나고 관리망과 LTE 상태가 유지되며 대조 시작 후 60초 이내일 때만 대상 서버가 관찰한 공인 IPv4 한 개를 TCP 443에 추가한다. HTTPS 204·401을 검사하고 즉시 회수한 뒤 관리망과 LTE에서 새 연결을 확인한다. [기존 조회 주소 기반 시험](archive/007-lte-direct.md#출구-주소-대조)은 중단했다. 인자가 없거나 잘못되면 실행하지 않는다.
 
 [회수 도구](../scripts/phone/lease.mjs)는 원본 규칙과 회수 대상을 전용 SSH 폴더의 `phone-443.dpapi`에 보관한다. 정상 종료 시 즉시, 제어 프로세스가 사라지거나 준비 후 10분이 지나면 별도 로컬 프로세스가 회수를 시도한다. AWS 자체 만료 기능은 없다. PC 종료·네트워크 장애·AWS 로그인 만료 시 같은 사용자로 접속을 복구하고 미완료 파일이 있으면 `node scripts/phone/lease.mjs recover`를 실행한다. 원복을 확인하면 파일 이름이 `phone-closed-<id>.dpapi`로 바뀐다. 강제 중단 시 휴대폰의 Wi-Fi와 `/data/local/tmp/link-lte007.jar` 잔여 여부도 확인한다.
 
@@ -606,13 +606,13 @@ Set-Location .\link-simulator
 
 ## 계정 API 호환성 확인
 
-Node 24에서 [개발용 앱과 런처 비교](#개발용-앱과-런처-비교), [QR 시험](../scripts/account-qr/index.mjs), [기존 세션 검사](../scripts/check-account.mjs)를 실행할 수 있다. 모두 Link 서버를 배포하거나 기기를 등록하지 않는다. [시험 준비와 판정 기준](work/008-device-registration.md#다음-작업--공유-api-계정과-세션-확인)을 먼저 확인한다.
+Node 24에서 [개발용 앱과 런처 비교](#개발용-앱과-런처-비교), [QR 시험](../scripts/account-qr/index.mjs), [기존 세션 검사](../scripts/check-account.mjs)를 실행할 수 있다. 모두 Link 서버를 배포하거나 기기를 등록하지 않는다. [시험 준비와 판정 기준](archive/008-device-registration.md#다음-작업--공유-api-계정과-세션-확인)을 먼저 확인한다.
 
 ### 개발용 앱과 런처 비교
 
 시험 계정으로 Android 개발용 Uneekor App과 WPF Debug 런처의 오너 계정을 비교한다. 두 클라이언트는 각자의 로그인 모듈로 공유 API를 조회한다. 토큰 복사나 Link의 `.env` 설정은 필요 없다. [비교 도구](../scripts/account-live/index.mjs)는 이 PC에서만 대기하며 두 개발 저장소에 적용할 일회용 패치를 `target/account-live-*`에 만든다.
 
-1. 같은 상위 폴더에 `uneekor-mobileapp`과 `uneekor-launcher-web`을 준비한다. 양쪽의 REST 기본 주소는 `https://api-v2.golfsvc.com/v2`다. [WPF 시작 주의사항](work/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인하고 런처 웹 개발 서버를 `http://localhost:3004`에서 실행한다. Android 개발 빌드 한 대를 USB로 연결하고 Metro를 준비한다.
+1. 같은 상위 폴더에 `uneekor-mobileapp`과 `uneekor-launcher-web`을 준비한다. 양쪽의 REST 기본 주소는 `https://api-v2.golfsvc.com/v2`다. [WPF 시작 주의사항](archive/006-wpf-integration.md#새-대화에서-시작할-곳)을 확인하고 런처 웹 개발 서버를 `http://localhost:3004`에서 실행한다. Android 개발 빌드 한 대를 USB로 연결하고 Metro를 준비한다.
 2. Link 루트에서 `node scripts/account-live/index.mjs`를 실행한다. 다른 터미널에서 출력된 두 패치 적용 명령과 USB 포트 연결 명령을 실행한다. 적용이 실패하면 기존 변경을 덮어쓰지 말고 이번에 적용한 패치만 되돌린다.
 3. 5분 안에 Android 앱을 다시 로드하고 WPF에서 런처 웹 개발 화면을 연다. 두 기기에서 같은 계정으로 로그인하거나 세션을 복원한다. 검사 중에는 계정을 바꾸지 않는다. 일반 브라우저와 배포용 앱에서는 결과를 보내지 않는다.
 4. 두 조회 결과에서 계정이 같고 클라이언트가 다르면 `PASS`가 표시된다. 시간 초과나 중단 시에도 출력된 안내에 따라 이번 패치만 `git apply -R`로 되돌리고 새로 만든 USB 포트 연결만 해제한다. 패치와 적용 명령은 공유하거나 커밋하지 않는다.
@@ -790,7 +790,7 @@ $linkServer.Kill()
 - 화면이 활성화될 때 `subscribe(onSnapshot, onState)`를 호출하고 화면 이탈·백그라운드·로그아웃 시 반환된 함수를 호출한다. 앱 소켓은 연결 직후 첫 프레임에서 인증한다. 구독이 성립하면 기기와 최근 명령 최대 20건을 함께 받고, 재접속 시에도 최신 스냅샷부터 다시 시작한다. 마지막으로 받은 상태와 앱의 현재 연결 상태는 따로 표시한다.
 - 실행기 소켓은 업그레이드 요청의 Bearer 자격으로 인증한다. 개발 서버는 사용자와 PC를 하나씩 사전 연결한다. 모바일 앱 배포물에 개발용 자격을 넣거나 이 서버를 외부에 공개하지 않는다.
 
-- `mode`는 `launcher` 또는 `simulator`다. 실제 창 표시 성공은 `window_visible`, 모의 성공은 `simulated_window_visible`이다. [기본 결과](work/004-launcher-direct.md#결과와-앱-표시)와 [추가 명령 결과](work/010-launcher-controls.md#명령과-결과)를 확인한다. `observed_at_ms`는 PC의 관찰 시각, `updated_at_ms`는 서버의 기록 시각이다.
+- `mode`는 `launcher` 또는 `simulator`다. 실제 창 표시 성공은 `window_visible`, 모의 성공은 `simulated_window_visible`이다. [기본 결과](archive/004-launcher-direct.md#결과와-앱-표시)와 [추가 명령 결과](archive/010-launcher-controls.md#명령과-결과)를 확인한다. `observed_at_ms`는 PC의 관찰 시각, `updated_at_ms`는 서버의 기록 시각이다.
 
 ### 앱에서 장비 상태 받기
 

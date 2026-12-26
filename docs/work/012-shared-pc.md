@@ -4,6 +4,8 @@
 
 2026-12-16 · 일반 Debug와 Android 한 대 실기 완료 · Agent 수정본 실기와 배포 전 · [제품 기준](../remote-control.md#기기-등록과-제어-권한)
 
+**2026-12-26 · [v8 추가 범위](026-permissions.md#서울-dev-배포와-복구)** · [공유 게임 제어](019-launcher-software.md#공유-게임-제어-검수)는 PC별 Owner·Member·단말 검증을 그대로 사용한다. 새 QR 등록이나 역할 변경 없이 런처 계정별로 게임 공유를 승인·회수한다. 구성원 회수 뒤 재승인해도 기존 대기 명령을 허가하지 않는다. 아래는 최초 012의 범위다.
+
 ## 결정과 범위
 
 - Windows 사용자별 Agent를 PC의 연결 주체로 둔다. 서버의 PC 소유자는 한 명이다. 런처 로그인은 소유권을 설정하거나 변경하지 않는다.
@@ -109,7 +111,7 @@ Windows x64와 .NET 8 Desktop Runtime x64용이다. 압축을 푼 뒤 `README.tx
 
 ### 재현 방법
 
-기존 [격리 빌드 환경](006-wpf-integration.md#새-대화에서-시작할-곳)에 Rust stable MSVC, Python 3.11 이상, .NET SDK 9, Node 24, OpenSSL 3, 런처 웹 의존성과 WebView2를 준비한다. Caddy 2.11.9 Windows amd64의 `caddy.exe`와 `LICENSE`는 `target/caddy-2.11.9`에 둔다. 기존 ZIP은 덮어쓰지 않는다. 포트 18787·18788이 비어 있고 다른 런처·Agent나 게임이 없는 Windows 사용자 세션에서 실행한다.
+기존 [격리 빌드 환경](../archive/006-wpf-integration.md#새-대화에서-시작할-곳)에 Rust stable MSVC, Python 3.11 이상, .NET SDK 9, Node 24, OpenSSL 3, 런처 웹 의존성과 WebView2를 준비한다. Caddy 2.11.9 Windows amd64의 `caddy.exe`와 `LICENSE`는 `target/caddy-2.11.9`에 둔다. 기존 ZIP은 덮어쓰지 않는다. 포트 18787·18788이 비어 있고 다른 런처·Agent나 게임이 없는 Windows 사용자 세션에서 실행한다.
 
 ```powershell
 .\scripts\shared-pc\Build.ps1
@@ -163,7 +165,7 @@ node scripts/smoke-account.mjs --shared-kit
 
 ## 014 서울 외부망 PC 공유 시험
 
-**2026-12-17 당시 기록** · 시험 인증과 최초 배포, 검증과 원복은 이 시점에만 적용한다. [015 실계정 전환](015-real-launcher.md#서울-배포-결과) 이후 새 PC 등록에는 [Windows 연동](../integration/launcher.md)을 따른다.
+**2026-12-17 당시 기록** · 시험 인증과 최초 배포, 검증과 원복은 이 시점에만 적용한다. [015 실계정 전환](../archive/015-real-launcher.md#서울-배포-결과) 이후 새 PC 등록에는 [Windows 연동](../integration/launcher.md)을 따른다.
 
 ### 목표와 결정
 

@@ -99,7 +99,7 @@ Link 담당자는 서버·클라이언트 계약·Windows Agent·필요한 런�
 
 ### 인증 이메일과 발송 협의
 
-[계정 조회](../../crates/server/src/auth.rs)의 `login_id`와 `email`은 표시용이다. [기존 가입·비밀번호 재설정 OTP](008-device-registration.md#추가-기기-승인)는 변경하지 않았다. 아래는 [모의 발송기](../../scripts/account-qr/controllers.mjs)에서만 검증한 제안이다. 실제 계정 API의 이메일 인증 표시와 발송·알림 경로는 계정 담당자와 합의해야 한다.
+[계정 조회](../../crates/server/src/auth.rs)의 `login_id`와 `email`은 표시용이다. [기존 가입·비밀번호 재설정 OTP](../archive/008-device-registration.md#추가-기기-승인)는 변경하지 않았다. 아래는 [모의 발송기](../../scripts/account-qr/controllers.mjs)에서만 검증한 제안이다. 실제 계정 API의 이메일 인증 표시와 발송·알림 경로는 계정 담당자와 합의해야 한다.
 
 - 기본값은 발송 비활성이다. `LINK_CONTROLLER_MOCK_KEY_FILE`은 시험 도구가 준비하는 임시 32바이트 난수 파일이다. 공유 모드, 로컬 CA와 HTTPS 루프백 계정 서버에서만 켤 수 있다. 실제 계정 서버에는 이 옵션을 사용할 수 없다. 모의 계정 응답의 `link_verified_email`이 없으면 발송을 거절한다.
 - 모의 `POST /accounts/link/mail`은 계정과 현재 인증 이메일 지문을 대조하고 접수 성공에 204를 보낸다. 발송 실패 시 기존 단말을 유지한다. 인증번호와 원문 이메일, 로그인과 제어 자격을 로그에 남기지 않는다. 앱에는 마스킹된 수신처만 보낸다.

@@ -113,12 +113,12 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 
 ### Lightsail 구성과 비용
 
-[기존 서버](001-aws-guardrails.md#r1r2-적용-내용)는 개인 AWS 서울 리전의 Linux Lightsail 한 대다. 마지막 기록상 TCP 443은 관리망 한 곳에만 열려 있다. [설치 설정](../../deploy/personal/install.sh)은 `account` 모드이고 [내부 모의 계정](../../deploy/personal/Caddyfile)은 클라이언트 ID 하나만 받는다. 첫 등록에는 서버 모드 변경과 서로 다른 클라이언트 ID 두 개가 필요하다.
+[기존 서버](../work/001-aws-guardrails.md#r1r2-적용-내용)는 개인 AWS 서울 리전의 Linux Lightsail 한 대다. 마지막 기록상 TCP 443은 관리망 한 곳에만 열려 있다. [설치 설정](../../deploy/personal/install.sh)은 `account` 모드이고 [내부 모의 계정](../../deploy/personal/Caddyfile)은 클라이언트 ID 하나만 받는다. 첫 등록에는 서버 모드 변경과 서로 다른 클라이언트 ID 두 개가 필요하다.
 
 | 검토안 | 월 기본료 합계 | 영향 |
 | --- | --- | --- |
 | 기존 512MB 한 대 전환 · 우선 검토 | 5 USD | 기존 모의 서비스·DB를 백업하고 중지한 뒤 전용 서비스와 새 DB로 전환한다. 모의 시험은 로컬에서 계속한다. |
-| 별도 512MB 또는 1GB 한 대 추가 | 10 또는 12 USD | 기존 모의 환경과 방화벽을 유지할 수 있다. [기존 비용 목표](001-aws-guardrails.md#목표와-범위)에 여유가 없어 추가 예산을 검토한다. |
+| 별도 512MB 또는 1GB 한 대 추가 | 10 또는 12 USD | 기존 모의 환경과 방화벽을 유지할 수 있다. [기존 비용 목표](../work/001-aws-guardrails.md#목표와-범위)에 여유가 없어 추가 예산을 검토한다. |
 
 2026-12-16 [Lightsail 공인 IPv4 포함 Linux 요금](https://aws.amazon.com/lightsail/pricing/) 기준이다. 세금, 도메인, 백업과 초과 전송료는 별도다. [중지 중에도 과금](https://aws.amazon.com/lightsail/faq/)된다. 한 대 전환 시 서버 밖에서 빌드하고 재접속 부하, 메모리 여유와 디스크 증가량을 확인한 뒤 규모를 정한다. 현재는 기존 서버에 별도 서비스로 공존시켰다.
 
@@ -135,7 +135,7 @@ python -B scripts/wpf-pilot/package.py 'target\pilot-XXXXXXXX\Build\Debug'
 - **인터넷 경계** · Caddy의 시험 도메인에서만 TCP 443으로 Link API와 두 WSS 경로를 제공한다. TCP 80은 [HTTP-01 인증서 발급·갱신](https://caddyserver.com/docs/automatic-https)에만 사용하고 TCP 22는 관리망으로 제한한다. [Lightsail 방화벽](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-firewall-and-port-mappings-in-amazon-lightsail.html)의 IPv4·IPv6 규칙과 사설 경로를 따로 점검한다. 문서·Swagger, 관리·시험 콘솔, 기존 모의 계정과 8787·9443 포트는 공개하지 않는다.
 - **서비스** · [설치 스크립트](../../deploy/first-pc/install.sh)는 기존 `account` 설치와 별도 경로에 [서버](../../deploy/first-pc/link-first-pc.service)와 [프록시](../../deploy/first-pc/link-first-pc-proxy.service)를 준비한다. 기존 서비스 중지, 새 서비스 기동·활성화, DNS·방화벽 변경은 수행하지 않는다. 두 조합이 같은 포트를 사용하므로 동시에 기동하지 않는다. 서버는 `LINK_MODE=first-pc`, `LINK_BIND=127.0.0.1`, `LINK_TRUST_PROXY=1`로 [프록시가 전달한 주소](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults)에 [IP별 한도](../../crates/server/src/limits.rs)를 적용한다. [Compose](../../compose.yaml)와 [기존 개인 설치](../../deploy/personal/install.sh)는 그대로 유지했다.
 - **데이터** · `/var/lib/link-first-pc/first-pc.sqlite3`에 [첫 등록 전용 SQLite](../../crates/server/src/store.rs)를 만든다. 기존 모의 DB를 재사용하지 않는다. 기기 자격 해시, 계정 식별자, PC 이름과 명령 이력이 남으므로 백업 접근자·보관 기한·시험 종료 시 처리 방법을 정한다.
-- **운영** · 갱신 후 인증서 만료 시각, 접속 PC 수, 재접속, 인증 오류·요청 제한, 명령 실패·결과 불명과 비용을 확인한다. [계정 예산](001-aws-guardrails.md)은 이메일로 경고한다. 서울 서버는 자동 차단·삭제 대상에서 제외한다. 문서에만 [별도 비용 차단](../../deploy/docs/README.md#월-비용과-자동-차단)을 적용한다.
+- **운영** · 갱신 후 인증서 만료 시각, 접속 PC 수, 재접속, 인증 오류·요청 제한, 명령 실패·결과 불명과 비용을 확인한다. [계정 예산](../work/001-aws-guardrails.md)은 이메일로 경고한다. 서울 서버는 자동 차단·삭제 대상에서 제외한다. 문서에만 [별도 비용 차단](../../deploy/docs/README.md#월-비용과-자동-차단)을 적용한다.
 
 ### 계정 정보와 외부 시험 조건
 

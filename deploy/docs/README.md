@@ -1,6 +1,6 @@
 # 개발 문서 AWS 배포
 
-[인계 현황](../../docs/handoff.md) · [019 v7 게시 결과](../../docs/work/019-launcher-software.md#서울-v7-배포-결과) · [016 재배포 결과](../../docs/work/017-developer-tools.md#016-개발자-배포와-문서) · [013 최초 구축](../../docs/work/013-aws-docs.md) · [웹 문서 원본](../../docs/api/README.md)
+[인계 현황](../../docs/handoff.md) · [019 v7 게시 결과](../../docs/work/019-launcher-software.md#서울-v7-배포-결과) · [016 재배포 결과](../../docs/work/017-developer-tools.md#016-개발자-배포와-문서) · [013 최초 구축](../../docs/archive/013-aws-docs.md) · [웹 문서 원본](../../docs/api/README.md)
 
 문서만 별도 `https://…cloudfront.net/` 주소에서 제공한다. [사이트 설정](site.yaml)은 `us-east-1`에 전용 비공개 S3와 CloudFront, WAF를 만든다. 서울 Lightsail, 런처, 모바일, 시험 API와 DNS는 변경하지 않는다. 아래 명령은 저장소 루트의 Windows PowerShell에서 실행한다.
 
@@ -108,7 +108,7 @@ if ($LASTEXITCODE) { throw '게시 결과 확인 실패' }
 | 등록한 공인 IP | `verify`로 로그인 없이 전체 경로 200, 보안 헤더와 로컬 빌드 바이트 일치를 확인한다. 브라우저에서 구조도, `http.html?op=sendCommand`, WebSocket, YAML과 JSON 다운로드를 확인한다. |
 | 다른 공인 IP 또는 전체 차단 중 | `blocked`로 모든 경로가 403인지 확인한다. 접속한 네트워크의 이름과 무관하게 공인 IP가 동일하면 같은 접근 규칙이 적용된다. |
 | 원본 및 경로 제한 | S3 버킷의 `site/index.html`과 `site/openapi.yaml` 직접 요청은 403, 등록한 IP에서 CloudFront의 `/console.html`과 `/pilot/healthz`는 404다. HTTP 요청은 거절되어야 한다. |
-| 전달 | [공유 기록](../../docs/work/009-team-pilot.md#개발자-문서-공유)에 주소, 버전, 파일 지문, 검수일과 미검증 항목을 남긴다. 실제 IP와 계정 정보는 기록하지 않는다. |
+| 전달 | [공유 기록](../../docs/archive/009-team-pilot.md#개발자-문서-공유)에 주소, 버전, 파일 지문, 검수일과 미검증 항목을 남긴다. 실제 IP와 계정 정보는 기록하지 않는다. |
 
 검수가 끝나면 PowerShell 창을 닫는다. 실제 회사 주소, 비밀번호, 계정 전체 번호와 등록 QR은 Git과 실행 로그에 남기지 않는다.
 

@@ -54,7 +54,7 @@ dotnet publish windows/VerifySetup/VerifySetup.csproj -c Release -p:SeoulRelease
 - **격리 검증** · 모의 계정과 임시 DB에서 [공유 PC](../../scripts/account-qr/shared-pc.mjs)와 [Windows Agent](../../scripts/account-qr/shared-agent.mjs)의 자동 등록 시험이 통과했다. [WPF 검사](../../scripts/account-qr/shared-wpf.mjs)의 임시 사본에서 ZIP의 DLL, [실제 웹 설정 컴포넌트](../../scripts/account-qr/shared-web.mjs), 017 로컬 Debug Agent와 [승인 대기 키 생성](../../windows/Verify/Program.cs)을 조합했다. 첫 HTTP 200과 WSS의 빈 배열 3개, QR 발급·취소·재발급, Owner 승인, Member 거절·승인·회수, 서버 재시작과 명령 5종의 HTTP·WSS 결과 일치를 확인했다. 장비 조회는 `device_not_configured`였다. 기존 런처를 유지해 종료 후 원격 시작은 이번 검사에서 제외했다.
 - **개발 문서** · 모바일 앱 Link 테스트 10건, 런처 웹 관련 테스트 62건과 앱·클라이언트 타입 검사를 통과했다. CloudFront의 모바일 가이드와 명세에서 앱 요청 6개와 WSS 경로를 확인했다. 017 설치 절차를 담은 로컬 문서 ZIP은 `START.txt`와 [문서 빌드](../../scripts/api-docs/build.mjs) 파일 18개로 구성했다. 사이트 변경이나 외부 전송은 하지 않았다.
 
-서울에서 실제 휴대폰으로 로그인하거나 첫 Owner를 등록하지 않았다. 새 PC에서 일반 런처의 초기 검사와 로그인, 휴대폰 등록 및 제어, 재설치 후 동일 ID 유지와 [실기 검수](015-real-launcher.md#이후-휴대폰-검수)가 남아 있다.
+서울에서 실제 휴대폰으로 로그인하거나 첫 Owner를 등록하지 않았다. 새 PC에서 일반 런처의 초기 검사와 로그인, 휴대폰 등록 및 제어, 재설치 후 동일 ID 유지와 [실기 검수](../archive/015-real-launcher.md#이후-휴대폰-검수)가 남아 있다.
 
 ## Link 연결 해제 우선순위 제안
 
@@ -156,7 +156,7 @@ Windows용 Link 공통 코드의 원본은 `uneekor-link`에서 관리한다. �
 
 ## 016 개발자 배포와 문서
 
-**2026-12-17 당시 기록** · [015 실계정 서버](015-real-launcher.md#완료-범위)에 연결하는 Windows 배포본과 AWS 문서 재게시 기록이다. 설치 자격 수동 입력은 [구버전 절차](../legacy.md#이전-앱과-016-설치-자격)다.
+**2026-12-17 당시 기록** · [015 실계정 서버](../archive/015-real-launcher.md#완료-범위)에 연결하는 Windows 배포본과 AWS 문서 재게시 기록이다. 설치 자격 수동 입력은 [구버전 절차](../legacy.md#이전-앱과-016-설치-자격)다.
 
 ### 전달 대상
 
@@ -180,7 +180,7 @@ EXE SHA-256은 `f28036e9840143f201a195adda826ffcfb25866044da68593cf7b08889c49f71
 - [최초 설정](../../windows/Agent/SeoulSetup.cs)에서 런처 파일, PC별로 발급된 설치 자격, 종료 후 원격 열기 허용 여부를 수동으로 지정한다. 서버는 서울 HTTPS `/shared/`로 고정한다. 미등록 조회 성공 후 자격은 Windows 사용자별 DPAPI로 저장하고 `agent.json`은 마지막에 생성한다. 이미 사용 중이거나 비활성화한 기존 설정을 덮어쓰지 않는다.
 - [Agent](../../windows/Agent/Program.cs)의 설치 후 `--check`는 등록 상태만 조회하고 종료한다. 새 명령 세션이나 설치를 만들지 않는다. 공개 서버 자격 발급과 자동 시작은 추가하지 않았다. 이전 로컬 검증을 위한 별도 빌드의 동작은 유지한다.
 - **배포 EXE** · 빈 출력 폴더에서 파일 한 개를 확인했다. PATH에서 .NET을 제외하고 별도 런타임 추출 폴더를 지정해 최초 설정 창 표시·취소와 설정 미생성, 잘못된 서버·자격 누락·공개 자동 발급 요청 거절을 검증했다. 이 PC의 기존 암호화 자격으로 격리 프로필에서 서울 인증 조회가 성공했다. 별도 미발급 값으로 프로세스 유지와 두 번째 실행 차단을 확인했다. 네이티브 파일은 임시 폴더에만 풀렸고 EXE 옆에는 추가 파일이 생기지 않았다.
-- **로컬 통합** · 동일 작업본의 일반 Agent와 모의 런처를 빌드한 뒤 `node scripts/smoke-account.mjs --shared-agent`를 실행했다. QR 판독, Owner 표시, Member 승인, 런처 종료 중 Agent 온라인, 재시작 후 자격 복원, 모의 명령 5종, 장비 관찰 중 최소화가 통과했다. 서울 실계정 R5 왕복은 [015의 격리 검증](015-real-launcher.md#r5-두-실계정-검증-결과)이다.
+- **로컬 통합** · 동일 작업본의 일반 Agent와 모의 런처를 빌드한 뒤 `node scripts/smoke-account.mjs --shared-agent`를 실행했다. QR 판독, Owner 표시, Member 승인, 런처 종료 중 Agent 온라인, 재시작 후 자격 복원, 모의 명령 5종, 장비 관찰 중 최소화가 통과했다. 서울 실계정 R5 왕복은 [015의 격리 검증](../archive/015-real-launcher.md#r5-두-실계정-검증-결과)이다.
 - **설정 저장** · 단일 파일에 포함한 Release 어셈블리의 설정 저장 코드를 격리한 임시 폴더에서 실행했다. 임의의 모의 자격으로 설정 경로 재조회, DPAPI 암호화·복호화, 다른 서버 범위에서 복호화 거부, 기존 파일 덮어쓰기 차단과 설정 충돌 시 새 자격 파일 정리를 확인했다.
 - **경계** · 기존 Agent와 Debug 런처는 교체하지 않았다. 별도 새 PC에서 신규 설치 자격 입력부터 저장·등록까지의 실기, 실제 휴대폰과 센서 검수는 수행하지 않았다. 신규 PC도 Link 지원 런처와 웹 UI, 별도 설치 자격이 필요하다. [Windows 연동](../integration/launcher.md)을 따른다.
 
