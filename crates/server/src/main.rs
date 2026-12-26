@@ -347,6 +347,7 @@ struct App {
     deployments_enabled: bool,
     window_controls_only: bool,
     game_start: bool,
+    downloads: shared_pc::game_download::Settings,
 }
 
 impl App {
@@ -365,17 +366,13 @@ impl App {
         .map_err(|_| ApiError::internal())?
     }
 
-    fn game_download_enabled(&self) -> bool {
-        !self.window_controls_only && env::var("LINK_GAME_DOWNLOAD").as_deref() == Ok("1")
-    }
-
     async fn snapshot(
         &self,
         owner: String,
         version: u8,
         client_id: Option<String>,
     ) -> ApiResult<Snapshot> {
-        let download = self.game_download_enabled();
+        let download = self.downloads.catalog;
         self.with_hub(move |hub| {
             let mut snapshot = hub.store.snapshot(&owner, |id| hub.online(id))?;
             let now = now_ms();
@@ -1002,7 +999,13 @@ async fn main() -> anyhow::Result<()> {
     if auth.shared_pc() {
         shared.transitions = shared_pc::update_trial::Reservations::restore(&store)?;
     }
+    let window_controls_only = match env::var("LINK_WINDOW_CONTROLS_ONLY").as_deref() {
+        Ok("1") => true,
+        Err(env::VarError::NotPresent) => false,
+        _ => anyhow::bail!("LINK_WINDOW_CONTROLS_ONLY must be 1 or unset"),
+    };
     let app = App {
+        downloads: shared_pc::game_download::Settings::load(&auth, window_controls_only),
         reports: store::reports::Relay::load(&auth, &store)?,
         log,
         hub: Arc::new(Mutex::new(Hub {
@@ -1017,11 +1020,7 @@ async fn main() -> anyhow::Result<()> {
         app_sockets: Arc::new(Semaphore::new(8)),
         deployments_enabled: catalog.is_some(),
         game_start: env::var("LINK_GAME_START").as_deref() == Ok("1"),
-        window_controls_only: match env::var("LINK_WINDOW_CONTROLS_ONLY").as_deref() {
-            Ok("1") => true,
-            Err(env::VarError::NotPresent) => false,
-            _ => anyhow::bail!("LINK_WINDOW_CONTROLS_ONLY must be 1 or unset"),
-        },
+        window_controls_only,
     };
     let router = if development {
         Router::new()
@@ -1030,17 +1029,15 @@ async fn main() -> anyhow::Result<()> {
             "/v1/assistant",
             limits.route(Group::Assistant, post(interpret)),
         );
-        let routes = if app.game_download_enabled() {
+        let routes = if app.downloads.catalog {
             routes.merge(shared_pc::game_download::routes(&limits))
         } else {
             routes
         };
         #[cfg(debug_assertions)]
-        let routes = if shared_pc::game_trial::enabled(&app.auth) && bind.is_loopback() {
+        let routes = if app.downloads.game_trial && bind.is_loopback() {
             let routes = routes.merge(shared_pc::game_trial::routes(&limits));
-            if !app.window_controls_only
-                && env::var("LINK_TEST_LAUNCHER_INSTALL").as_deref() == Ok("1")
-            {
+            if app.downloads.installer {
                 routes.merge(shared_pc::game_download::install_routes(&limits))
             } else {
                 routes

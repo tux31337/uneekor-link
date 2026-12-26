@@ -1,44 +1,114 @@
 use super::*;
-use link_protocol::game_download::{release_product, MAX_TOTAL, REFINE_TOTAL, REFINE_UPDATE};
-use link_protocol::game_download::{trial_target, PRODUCT_CAPABILITY};
 use link_protocol::game_download::{
-    InstallTarget, FIXTURE_SETUP, FIXTURE_TOTAL, FIXTURE_UPDATE, UPDATE_DISABLED,
+    release_product, trial_target, InstallTarget, Job, OfferState, Phase, Reply, Request, CALL_MS,
+    CAPABILITY, FIXTURE_SETUP, FIXTURE_TOTAL, FIXTURE_UPDATE, GAMEDAY_SETUP,
+    GAMEDAY_SETUP_CAPABILITY, GAMEDAY_SETUP_TOTAL, MAX_TOTAL, PRODUCT_CAPABILITY,
+    REFINE_CAPABILITY, REFINE_PLUS_SETUP, REFINE_SETUP, REFINE_SETUP_CAPABILITY,
+    REFINE_SETUP_TOTAL, REFINE_TOTAL, REFINE_UPDATE, RELEASE, TOTAL, UPDATE_DISABLED, VERSION,
+    VIEW_CAPABILITY, VIEW_SETUP, VIEW_TOTAL,
 };
-use link_protocol::game_download::{Job, Phase, Reply, Request, CALL_MS, RELEASE, TOTAL};
-use link_protocol::game_download::{OfferState, VIEW_CAPABILITY, VIEW_SETUP, VIEW_TOTAL};
-use link_protocol::game_download::{GAMEDAY_SETUP, GAMEDAY_SETUP_CAPABILITY, GAMEDAY_SETUP_TOTAL};
-use link_protocol::game_download::{
-    REFINE_PLUS_SETUP, REFINE_SETUP, REFINE_SETUP_CAPABILITY, REFINE_SETUP_TOTAL,
-};
+#[cfg(debug_assertions)]
+use link_protocol::game_download::{INSTALL_CAPABILITY, TRIAL_CAPABILITY};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
+
+fn supports(headers: &HeaderMap, capability: &str) -> bool {
+    headers.get(capability).is_some_and(|v| v == "1")
+}
+
+// Routes and Agent sessions must use the same settings for the lifetime of the server.
+#[derive(Clone, Copy, Default)]
+pub struct Settings {
+    pub catalog: bool,
+    refine: bool,
+    refine_setup: bool,
+    view: bool,
+    gameday: bool,
+    #[cfg(debug_assertions)]
+    pub game_trial: bool,
+    #[cfg(debug_assertions)]
+    pub installer: bool,
+    #[cfg(debug_assertions)]
+    product_trial: bool,
+}
+
+impl Settings {
+    pub fn load(auth: &auth::Auth, window_controls_only: bool) -> Self {
+        let enabled = |name| env::var(name).as_deref() == Ok("1");
+        let catalog = auth.shared_pc() && !window_controls_only && enabled("LINK_GAME_DOWNLOAD");
+        #[cfg(debug_assertions)]
+        let game_trial = game_trial::enabled(auth);
+        Self {
+            catalog,
+            refine: catalog && enabled("LINK_REFINE_UPDATE"),
+            refine_setup: catalog && enabled("LINK_REFINE_SETUP"),
+            view: catalog && enabled("LINK_VIEW_SETUP"),
+            gameday: catalog && enabled("LINK_GAMEDAY_SETUP"),
+            #[cfg(debug_assertions)]
+            game_trial,
+            #[cfg(debug_assertions)]
+            installer: game_trial && !window_controls_only && enabled("LINK_TEST_LAUNCHER_INSTALL"),
+            #[cfg(debug_assertions)]
+            product_trial: game_trial && enabled("LINK_TEST_PRODUCT_INSTALL"),
+        }
+    }
+
+    pub fn negotiate(&self, headers: &HeaderMap) -> Option<Pending> {
+        if !headers.get(CAPABILITY).is_some_and(|v| v == VERSION) {
+            return None;
+        }
+        let has = |name| supports(headers, name);
+        // Test installers must never advertise normal product installs on the same session.
+        #[cfg(debug_assertions)]
+        if self.installer {
+            return Some(Pending {
+                installer: has(INSTALL_CAPABILITY),
+                ..Pending::default()
+            });
+        }
+        let products = self.catalog && has(PRODUCT_CAPABILITY);
+        #[cfg(debug_assertions)]
+        if products && self.product_trial && has(TRIAL_CAPABILITY) {
+            return Some(Pending {
+                products,
+                trial: true,
+                ..Pending::default()
+            });
+        }
+        Some(Pending {
+            products,
+            refine: self.refine && has(REFINE_CAPABILITY),
+            refine_setup: self.refine_setup && has(REFINE_SETUP_CAPABILITY),
+            view: self.view && has(VIEW_CAPABILITY),
+            gameday: self.gameday && has(GAMEDAY_SETUP_CAPABILITY),
+            ..Pending::default()
+        })
+    }
+}
 
 #[derive(Default)]
 pub struct Pending {
     pub calls: HashMap<Uuid, oneshot::Sender<Reply>>,
     pub installer: bool,
-    pub refine: bool,
-    pub refine_setup: bool,
-    pub view: bool,
-    pub gameday: bool,
-    pub products: bool,
-    pub trial: bool,
+    refine: bool,
+    refine_setup: bool,
+    view: bool,
+    gameday: bool,
+    products: bool,
+    trial: bool,
     intent: Option<(InstallTarget, ControllerActor, management::Access)>,
 }
 
 impl Pending {
-    pub fn new(installer: bool, refine: bool, view: bool, gameday: bool) -> Self {
-        Self {
-            installer,
-            refine,
-            view,
-            gameday,
-            ..Self::default()
-        }
+    pub fn can_install(&self) -> bool {
+        self.installer
+            || self.refine
+            || self.refine_setup
+            || self.view
+            || self.gameday
+            || self.trial
     }
-}
 
-impl Pending {
     pub fn decide(
         &mut self,
         db: &store::Store,
@@ -295,20 +365,12 @@ async fn forward(
     let actor = ControllerActor::verify(&app, &headers).await?;
     let version = app_version(&headers);
     let expected = policy::expected(&headers)?;
-    let client_products = catalog && headers.get(PRODUCT_CAPABILITY).is_some_and(|v| v == "1");
-    let client_updates = catalog
-        && headers
-            .get(link_protocol::game_download::REFINE_CAPABILITY)
-            .is_some_and(|v| v == "1");
-    let client_setup = catalog && headers.get(VIEW_CAPABILITY).is_some_and(|v| v == "1");
-    let client_refine_setup = catalog
-        && headers
-            .get(REFINE_SETUP_CAPABILITY)
-            .is_some_and(|v| v == "1");
-    let client_gameday = catalog
-        && headers
-            .get(GAMEDAY_SETUP_CAPABILITY)
-            .is_some_and(|v| v == "1");
+    let client_supports = |name| catalog && supports(&headers, name);
+    let client_products = client_supports(PRODUCT_CAPABILITY);
+    let client_updates = client_supports(REFINE_CAPABILITY);
+    let client_setup = client_supports(VIEW_CAPABILITY);
+    let client_refine_setup = client_supports(REFINE_SETUP_CAPABILITY);
+    let client_gameday = client_supports(GAMEDAY_SETUP_CAPABILITY);
     let setup = matches!(request, Some(Request::Setup { .. }));
     let control = request.is_some();
     let update = matches!(request, Some(Request::Update { .. }));
@@ -822,6 +884,70 @@ async fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn downloads_need_matching_versions_and_individual_capabilities() {
+        let settings = Settings {
+            catalog: true,
+            refine: true,
+            view: true,
+            ..Settings::default()
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(CAPABILITY, "2".parse().unwrap());
+        assert!(settings.negotiate(&headers).is_none());
+        headers.insert(CAPABILITY, VERSION.parse().unwrap());
+        assert!(!settings.negotiate(&headers).unwrap().can_install());
+        for key in [
+            PRODUCT_CAPABILITY,
+            REFINE_CAPABILITY,
+            REFINE_SETUP_CAPABILITY,
+        ] {
+            headers.insert(key, "1".parse().unwrap());
+        }
+        let pending = settings.negotiate(&headers).unwrap();
+        assert!(pending.products && pending.refine && pending.can_install());
+        assert!(!pending.view && !pending.refine_setup && !pending.trial && !pending.installer);
+        assert!(!Settings::default()
+            .negotiate(&headers)
+            .unwrap()
+            .can_install());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn test_installers_exclude_regular_installs_even_with_all_headers() {
+        let mut settings = Settings {
+            catalog: true,
+            refine: true,
+            view: true,
+            gameday: true,
+            refine_setup: true,
+            game_trial: true,
+            installer: true,
+            product_trial: true,
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(CAPABILITY, VERSION.parse().unwrap());
+        for key in [
+            PRODUCT_CAPABILITY,
+            TRIAL_CAPABILITY,
+            REFINE_CAPABILITY,
+            REFINE_SETUP_CAPABILITY,
+            VIEW_CAPABILITY,
+            GAMEDAY_SETUP_CAPABILITY,
+        ] {
+            headers.insert(key, "1".parse().unwrap());
+        }
+        assert!(!settings.negotiate(&headers).unwrap().can_install());
+        headers.insert(INSTALL_CAPABILITY, "1".parse().unwrap());
+        let pending = settings.negotiate(&headers).unwrap();
+        assert!(pending.installer && !pending.products && !pending.trial);
+        settings.installer = false;
+        let pending = settings.negotiate(&headers).unwrap();
+        assert!(pending.products && pending.trial && !pending.installer);
+        assert!(!pending.refine && !pending.view && !pending.gameday && !pending.refine_setup);
+    }
+
     #[test]
     fn disabled_updater_is_distinct_from_destination_permissions() {
         let mut job = Job {

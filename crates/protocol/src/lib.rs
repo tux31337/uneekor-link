@@ -18,6 +18,7 @@ pub const LAUNCHER_EXIT_VERSION: u8 = 5;
 pub const SOFTWARE_VERSION: u8 = 6;
 pub const GAME_START_VERSION: u8 = 7;
 pub const GAME_STOP_VERSION: u8 = 8;
+pub const GAME_START_HEADER: &str = "link-game-start";
 pub const GAME_STOP_HEADER: &str = "link-game-stop";
 pub const SOFTWARE_TTL_MS: i64 = 30_000;
 pub const PROTOCOL_HEADER: &str = "link-protocol";
@@ -947,7 +948,7 @@ pub enum FromAgent {
     },
     GameDownloadReply {
         call_id: Uuid,
-        result: game_download::Reply,
+        result: Box<game_download::Reply>,
     },
     GameInstallCheck {
         target: game_download::InstallTarget,

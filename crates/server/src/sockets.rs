@@ -3,7 +3,9 @@ use axum::extract::{
     ws::{Message, WebSocket, WebSocketUpgrade},
     RawQuery,
 };
-use link_protocol::{supported_actions, AppHello, FromAgent, DEV_DEVICE, MONITOR_VERSION};
+use link_protocol::{
+    supported_actions, AppHello, FromAgent, DEV_DEVICE, GAME_START_HEADER, MONITOR_VERSION,
+};
 use serde::de::DeserializeOwned;
 use shared_pc::management::Support as ManagementSupport;
 use tokio::time::timeout;
@@ -118,6 +120,34 @@ fn policy_notifications(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v == "1")
 }
 
+struct AgentOptions {
+    version: u8,
+    notify: bool,
+    management: ManagementSupport,
+    downloads: Option<shared_pc::game_download::Pending>,
+    #[cfg(debug_assertions)]
+    trial: bool,
+}
+
+fn agent_version(headers: &HeaderMap, game_start: bool, extended: bool) -> u8 {
+    // Older Agents require an exact "5". Newer Agents can advertise game support alongside v6.
+    let version = app_version(headers);
+    let wants_games = version == GAME_START_VERSION
+        || (version == SOFTWARE_VERSION
+            && headers.get(GAME_START_HEADER).is_some_and(|v| v == "7"));
+    let wants_stop = version == GAME_STOP_VERSION
+        || (wants_games && headers.get(GAME_STOP_HEADER).is_some_and(|v| v == "8"));
+    if game_start && extended && wants_stop {
+        GAME_STOP_VERSION
+    } else if game_start && wants_games {
+        GAME_START_VERSION
+    } else if version >= SOFTWARE_VERSION {
+        SOFTWARE_VERSION
+    } else {
+        LAUNCHER_EXIT_VERSION
+    }
+}
+
 pub(super) async fn agent(
     State(app): State<App>,
     headers: HeaderMap,
@@ -162,112 +192,32 @@ pub(super) async fn agent(
         }
     };
     let extended = app.auth.shared_pc() && !app.window_controls_only;
-    let notify = app.deployments_enabled && app.auth.shared_pc() && policy_notifications(&headers);
-    // Existing Agents look for an exact "5" and would silently drop back to v4.
-    // The extra capability header keeps v6 support on a pre-v7 server.
-    let wants_games = app_version(&headers) == GAME_START_VERSION
-        || (app_version(&headers) == SOFTWARE_VERSION
-            && headers.get("link-game-start").is_some_and(|v| v == "7"));
-    let wants_stop = app_version(&headers) == GAME_STOP_VERSION
-        || (wants_games && headers.get(GAME_STOP_HEADER).is_some_and(|v| v == "8"));
-    let negotiated = if app.game_start && extended && wants_stop {
-        GAME_STOP_VERSION
-    } else if app.game_start && wants_games {
-        GAME_START_VERSION
-    } else if app_version(&headers) >= SOFTWARE_VERSION {
-        SOFTWARE_VERSION
-    } else {
-        LAUNCHER_EXIT_VERSION
-    };
-    #[cfg(debug_assertions)]
-    let install = shared_pc::game_trial::enabled(&app.auth)
-        && std::env::var("LINK_TEST_LAUNCHER_INSTALL").as_deref() == Ok("1");
-    #[cfg(not(debug_assertions))]
-    let install = false;
+    let negotiated = agent_version(&headers, app.game_start, extended);
     let management = if extended {
         ManagementSupport::for_agent(&headers, negotiated)
     } else {
         ManagementSupport::Legacy
     };
-    let downloads = (extended
-        && headers
-            .get(link_protocol::game_download::CAPABILITY)
-            .is_some_and(|v| v == link_protocol::game_download::VERSION))
-    .then(|| {
-        let mut pending = shared_pc::game_download::Pending::new(
-            install
-                && headers
-                    .get(link_protocol::game_download::INSTALL_CAPABILITY)
-                    .is_some_and(|v| v == "1"),
-            !install
-                && app.game_download_enabled()
-                && std::env::var("LINK_REFINE_UPDATE").as_deref() == Ok("1")
-                && headers
-                    .get(link_protocol::game_download::REFINE_CAPABILITY)
-                    .is_some_and(|v| v == "1"),
-            !install
-                && app.game_download_enabled()
-                && std::env::var("LINK_VIEW_SETUP").as_deref() == Ok("1")
-                && headers
-                    .get(link_protocol::game_download::VIEW_CAPABILITY)
-                    .is_some_and(|v| v == "1"),
-            !install
-                && app.game_download_enabled()
-                && std::env::var("LINK_GAMEDAY_SETUP").as_deref() == Ok("1")
-                && headers
-                    .get(link_protocol::game_download::GAMEDAY_SETUP_CAPABILITY)
-                    .is_some_and(|v| v == "1"),
-        );
-        pending.refine_setup = !install
-            && app.game_download_enabled()
-            && std::env::var("LINK_REFINE_SETUP").as_deref() == Ok("1")
-            && headers
-                .get(link_protocol::game_download::REFINE_SETUP_CAPABILITY)
-                .is_some_and(|v| v == "1");
-        pending.products = !install
-            && app.game_download_enabled()
-            && headers
-                .get(link_protocol::game_download::PRODUCT_CAPABILITY)
-                .is_some_and(|v| v == "1");
+    let options = AgentOptions {
+        version: negotiated,
+        management,
+        notify: app.deployments_enabled && app.auth.shared_pc() && policy_notifications(&headers),
+        downloads: if extended {
+            app.downloads.negotiate(&headers)
+        } else {
+            None
+        },
         #[cfg(debug_assertions)]
-        if pending.products
-            && shared_pc::game_trial::enabled(&app.auth)
-            && std::env::var("LINK_TEST_PRODUCT_INSTALL").as_deref() == Ok("1")
+        trial: extended
+            && app.downloads.game_trial
             && headers
-                .get(link_protocol::game_download::TRIAL_CAPABILITY)
-                .is_some_and(|v| v == "1")
-        {
-            pending.trial = true;
-            pending.refine = false;
-            pending.view = false;
-            pending.gameday = false;
-            pending.refine_setup = false;
-        }
-        pending
-    });
-    #[cfg(debug_assertions)]
-    let trial = extended
-        && shared_pc::game_trial::enabled(&app.auth)
-        && headers
-            .get(link_protocol::game_trial::CAPABILITY)
-            .is_some_and(|v| v == link_protocol::game_trial::VERSION);
+                .get(link_protocol::game_trial::CAPABILITY)
+                .is_some_and(|v| v == link_protocol::game_trial::VERSION),
+    };
     let mut response = ws
         .max_frame_size(4096)
         .max_message_size(4096)
-        .on_upgrade(move |socket| {
-            agent_session(
-                app,
-                socket,
-                registration,
-                launcher,
-                negotiated,
-                notify,
-                management,
-                downloads,
-                #[cfg(debug_assertions)]
-                trial,
-            )
-        });
+        .on_upgrade(move |socket| agent_session(app, socket, registration, launcher, options));
     if management == ManagementSupport::Games {
         response.headers_mut().insert(
             link_protocol::management::GAME_HEADER,
@@ -293,11 +243,7 @@ async fn agent_session(
     mut socket: WebSocket,
     registration: Option<([u8; 32], String)>,
     launcher: Option<(auth::Login, String)>,
-    negotiated: u8,
-    notify: bool,
-    management: ManagementSupport,
-    downloads: Option<shared_pc::game_download::Pending>,
-    #[cfg(debug_assertions)] trial: bool,
+    options: AgentOptions,
 ) {
     let Some(FromAgent::Hello { version, mode }) = first(&mut socket).await else {
         return;
@@ -305,7 +251,7 @@ async fn agent_session(
     let Some(actions) = supported_actions(version, mode) else {
         return;
     };
-    if version >= GAME_START_VERSION && negotiated != version {
+    if version >= GAME_START_VERSION && options.version != version {
         return;
     }
     if matches!(
@@ -352,7 +298,7 @@ async fn agent_session(
             hub.shared.transitions.connected(&device);
             hub.store.log().connected(id, &device, version);
             // Register under the same Hub lock as the read so a commit cannot fall between them.
-            let policy_changes = notify.then(|| {
+            let policy_changes = options.notify.then(|| {
                 let mut notifications = deployments::Notifications::new(changes);
                 notifications.catch_up(&hub.store, &device);
                 notifications
@@ -360,10 +306,11 @@ async fn agent_session(
             hub.sessions.insert(
                 device.clone(),
                 Session {
-                    management: shared_pc::management::Channel::new(management, version),
-                    downloads: downloads.filter(|_| version >= SOFTWARE_VERSION),
+                    management: shared_pc::management::Channel::new(options.management, version),
+                    downloads: options.downloads.filter(|_| version >= SOFTWARE_VERSION),
                     #[cfg(debug_assertions)]
-                    game_trial: (trial && version >= SOFTWARE_VERSION).then(Default::default),
+                    game_trial: (options.trial && version >= SOFTWARE_VERSION)
+                        .then(Default::default),
                     owner,
                     version,
                     monitor: None,
@@ -397,7 +344,7 @@ async fn agent_session(
                 }
                 None => break "cancelled",
             },
-            Some(revision) = revisions.recv(), if notify => {
+            Some(revision) = revisions.recv(), if options.notify => {
                 if send(&mut socket, &FromServer::PolicyChanged { revision }).await.is_err() {
                     break "send_failed";
                 }
@@ -558,7 +505,7 @@ fn process(
                 .as_mut()
                 .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"))?;
             if let Some(sender) = pending.calls.remove(&call_id) {
-                let _ = sender.send(result);
+                let _ = sender.send(*result);
             }
             return Ok(None);
         }
@@ -572,9 +519,7 @@ fn process(
             let pending = session
                 .downloads
                 .as_mut()
-                .filter(|p| {
-                    p.installer || p.refine || p.refine_setup || p.view || p.gameday || p.trial
-                })
+                .filter(|p| p.can_install())
                 .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"))?;
             let approved = target.session == session_id
                 && current == Some(target.instance)
@@ -766,6 +711,34 @@ fn fresh_sample(now: i64, at: i64, previous: Option<i64>) -> bool {
 mod tests {
     use super::*;
     use link_protocol::{AgentResult, MonitorState, LAUNCHER_CONTROLS_VERSION};
+
+    #[test]
+    fn download_reply_round_trips_the_agent_frame() {
+        let frame = serde_json::json!({
+            "type": "game_download_reply",
+            "call_id": Uuid::new_v4(),
+            "result": { "job": null, "error": "account_mismatch", "new_job": false }
+        });
+        let reply: FromAgent = serde_json::from_value(frame.clone()).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), frame);
+    }
+
+    #[test]
+    fn agent_versions_respect_legacy_headers_and_server_limits() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(agent_version(&headers, true, true), LAUNCHER_EXIT_VERSION);
+        headers.insert(PROTOCOL_HEADER, "6".parse().unwrap());
+        headers.insert(GAME_STOP_HEADER, "8".parse().unwrap());
+        assert_eq!(agent_version(&headers, true, true), SOFTWARE_VERSION);
+        headers.insert(GAME_START_HEADER, "7".parse().unwrap());
+        assert_eq!(agent_version(&headers, false, true), SOFTWARE_VERSION);
+        assert_eq!(agent_version(&headers, true, false), GAME_START_VERSION);
+        assert_eq!(agent_version(&headers, true, true), GAME_STOP_VERSION);
+        headers.clear();
+        headers.insert(PROTOCOL_HEADER, "8".parse().unwrap());
+        assert_eq!(agent_version(&headers, true, true), GAME_STOP_VERSION);
+        assert_eq!(agent_version(&headers, true, false), SOFTWARE_VERSION);
+    }
 
     #[test]
     fn policy_notifications_need_explicit_support_and_only_carry_a_revision() {
