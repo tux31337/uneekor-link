@@ -8,6 +8,7 @@ pub mod game_download;
 #[cfg(debug_assertions)]
 pub mod game_trial;
 pub mod management;
+pub mod policy;
 pub mod update_trial;
 
 type Hash = [u8; 32];
@@ -334,6 +335,19 @@ async fn read(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Valu
                 if let Some(state) = management::describe(hub, &pc, login)? {
                     result["management"] = json!(state);
                 }
+                if let Some(state) = management::describe_games(hub, &pc, login)? {
+                    result["game_control"] = json!(state);
+                }
+                if management::legacy_member_approval(hub, &pc, login)? {
+                    result["member_management"] = json!("approved");
+                }
+                for (feature, method) in management::MEMBER_SCOPES {
+                    if let Some(state) =
+                        management::describe_member_scope(hub, &pc, login, feature, method)?
+                    {
+                        result[method] = json!(state);
+                    }
+                }
             }
         }
         Ok(Json(result))
@@ -581,10 +595,21 @@ async fn decide(
     app.with_hub(move |hub| {
         actor.authorize(&hub.store)?;
         let account = actor.account;
+        let removed = if matches!(input.decision, Decision::Revoke | Decision::Leave) {
+            hub.store
+                .access_list(&account)?
+                .into_iter()
+                .find(|r| r.id == id.to_string())
+        } else {
+            None
+        };
         let other_account = hub
             .store
             .decide(&account, &id.to_string(), input.decision)?
             .ok_or_else(ApiError::not_found)?;
+        if let Some(row) = removed {
+            hub.member_changed(&row.device_id, &row.id);
+        }
         hub.changed(&other_account);
         hub.changed(&account);
         Ok(StatusCode::NO_CONTENT)
@@ -735,6 +760,10 @@ pub fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
             limits.route(Group::Approve, post(request)),
         )
         .route("/v1/access/{id}", limits.route(Group::Revoke, post(decide)))
+        .route(
+            "/v1/access/{id}/permissions",
+            limits.route(Group::Revoke, put(policy::edit)),
+        )
         .route(
             "/v1/devices/{id}/unlink/preview",
             limits.route(Group::Read, post(preview_unlink)),

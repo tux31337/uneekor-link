@@ -319,6 +319,7 @@ async fn gate(
 }
 
 struct Operation<'a> {
+    app: &'a App,
     web: &'a Web,
     db: &'a Connection,
     source: &'a Source,
@@ -329,6 +330,7 @@ struct Operation<'a> {
 async fn handle(
     State(web): State<Arc<Web>>,
     Extension(source): Extension<Source>,
+    Extension(app): Extension<App>,
     route: MatchedPath,
     Path(params): Path<HashMap<String, String>>,
     headers: HeaderMap,
@@ -373,6 +375,7 @@ async fn handle(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let event = Event::new(format!("{method} {path}"));
         let mut op = Operation {
+            app: &app,
             web: &web,
             db: &tx,
             source: &source,
@@ -414,7 +417,7 @@ async fn handle(
 }
 
 pub(in crate::admin) fn routes(data: Router, web: Arc<Web>, app: App) -> Router {
-    let tests = test_links::routes(&web, app);
+    let tests = test_links::routes(&web, app.clone());
     let api = Router::new()
         .route("/session", get(handle))
         .route("/login", post(handle))
@@ -429,6 +432,8 @@ pub(in crate::admin) fn routes(data: Router, web: Arc<Web>, app: App) -> Router 
         .route("/admins/{id}", patch(handle))
         .route("/audit", get(handle))
         .route("/access-rules", get(handle).merge(put(handle)))
+        .route("/permission-policy", get(handle).merge(put(handle)))
+        .layer(Extension(app))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(web.clone())
         .route(

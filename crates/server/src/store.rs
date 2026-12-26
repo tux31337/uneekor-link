@@ -12,6 +12,7 @@ pub(crate) mod game_download;
 mod management;
 mod member_reset;
 pub mod otp;
+mod permissions;
 mod phone_reset;
 pub(crate) mod reports;
 mod shared;
@@ -367,8 +368,12 @@ impl Store {
                     mode,
                     supported_actions: vec![Action::LauncherOpen],
                     game_install: None,
+                    install_allowed: None,
+                    status_hidden: None,
+                    permission_revision: None,
                     game_download: None,
                     management: None,
+                    game_control: None,
                     monitor: None,
                     launcher: None,
                 })
@@ -473,12 +478,15 @@ impl Store {
 
     // Admission runs under the Hub lock. An in-flight retry must reach accept() even
     // when the first submission has already consumed its software observation.
-    pub fn has_active(&self, device: &str) -> Result<bool> {
-        Ok(self.0.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM commands WHERE device_id=?1 AND {ACTIVE})"),
-            [device],
-            |row| row.get(0),
-        )?)
+    pub fn active_command_id(&self, device: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                &format!("SELECT id FROM commands WHERE device_id=?1 AND {ACTIVE} LIMIT 1"),
+                [device],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     // Caller serializes submission, device admission and dispatch under the same lock.

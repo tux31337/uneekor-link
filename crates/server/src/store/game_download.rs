@@ -5,7 +5,9 @@ use link_protocol::game_download::{InstallReview, Job, Phase};
 // No credential, file path, executable or reusable permit is persisted here.
 pub(crate) struct Origin<'a> {
     pub device: &'a str,
-    pub controller: &'a str,
+    // GET is an observation. A second phone polling the job must not replace
+    // or invalidate the original install controller.
+    pub controller: Option<&'a str>,
     pub session: Uuid,
     pub instance: Uuid,
     pub grant: Option<&'a str>,
@@ -24,6 +26,16 @@ impl Store {
                PRIMARY KEY(device,job), UNIQUE(device,request_key)
              );",
         )?;
+        for column in ["install_intent", "permission_revoked"] {
+            if !db.column_exists(None, "game_downloads", column)? {
+                db.execute(
+                    &format!(
+                        "ALTER TABLE game_downloads ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                    ),
+                    [],
+                )?;
+            }
+        }
         if !db.column_exists(None, "game_downloads", "management_grant")? {
             db.execute(
                 "ALTER TABLE game_downloads ADD COLUMN management_grant TEXT",
@@ -71,7 +83,7 @@ impl Store {
     ) -> Result<bool> {
         Ok(self.0.execute(
             "UPDATE game_downloads SET permit_ms=?8
-             WHERE device=?1 AND controller=?2 AND session=?3 AND instance=?4
+             WHERE device=?1 AND controller=?2 AND session=?3 AND instance=?4 AND permission_revoked=0
                AND job=?5 AND request_key=?6 AND json_extract(snapshot,'$.release_id')=?7
                AND json_extract(snapshot,'$.phase') IN ('downloading','paused','interrupted','verifying')
                AND context_lost=0 AND cancel_key IS NULL AND denial IS NULL AND permit_ms IS NULL",
@@ -132,6 +144,9 @@ impl Store {
         let session = origin.session.to_string();
         let instance = origin.instance.to_string();
         if let Some(key) = start {
+            let Some(controller) = origin.controller else {
+                return Ok(false);
+            };
             if job.phase != Phase::Downloading || job.seq != 1 || job.received != 0 || key.is_nil()
             {
                 return Ok(false);
@@ -144,7 +159,7 @@ impl Store {
                     origin.device,
                     id,
                     key.to_string(),
-                    origin.controller,
+                    controller,
                     session,
                     instance,
                     status,
@@ -205,9 +220,9 @@ impl Store {
             // unavailability cannot overwrite a previously confirmed denial.
             tx.execute(
                 "UPDATE game_downloads SET seq=?3,snapshot=?4,denial=COALESCE(denial,?5),
-                    context_lost=context_lost OR controller IS NOT ?6 OR session<>?7 OR instance<>?8
+                    context_lost=context_lost OR controller IS NOT COALESCE(?6,controller) OR session<>?7 OR instance<>?8
                  WHERE device=?1 AND job=?2 AND (seq<>?3 OR (denial IS NULL AND ?5 IS NOT NULL)
-                   OR (context_lost=0 AND (controller IS NOT ?6 OR session<>?7 OR instance<>?8)))",
+                   OR (context_lost=0 AND (controller IS NOT COALESCE(?6,controller) OR session<>?7 OR instance<>?8)))",
                 params![
                     origin.device,
                     id,
@@ -266,14 +281,55 @@ mod tests {
         let origin = Origin {
             grant: None,
             device: &device,
-            controller: &controller,
+            controller: Some(&controller),
             session: Uuid::new_v4(),
             instance: Uuid::new_v4(),
         };
         assert!(db.observe_game_download(origin, Some(start), &job, None)?);
+        assert!(db.request_member(&device, "member", "M***", Phone::test(b"phone-b"))?);
+        let member = db.access_list("owner")?[0].id.clone();
+        db.decide("owner", &member, crate::shared_pc::Decision::Approve)?;
+        let request = Uuid::new_v4();
+        let command = db
+            .accept("owner", &device, request, Action::LauncherOpen, 1)?
+            .unwrap()
+            .0;
+        db.change_management(&device, "owner", "login", "game_control_v1", true)?;
+        let approval = db.management_grant(&device, "owner", "login", "game_control_v1")?;
+        db.change_management(&device, "owner", "login", "member_management_v1", true)?;
+        db.0.execute_batch("DROP TABLE permission_policy; DROP TABLE permission_changes; DROP TABLE member_permissions; DROP TABLE denied_requests;
+            ALTER TABLE game_downloads DROP COLUMN permission_revoked; ALTER TABLE game_downloads DROP COLUMN install_intent;")?;
         // Reproduce the previous schema on the test's private in-memory connection.
         db.0.execute_batch("ALTER TABLE game_downloads DROP COLUMN management_grant")?;
         let db = Store::open_shared(db.0)?;
+        assert_eq!(
+            db.membership_id("member", &device)?.as_deref(),
+            Some(member.as_str())
+        );
+        assert_eq!(
+            db.permissions(&member, &db.permission_policy()?)?.allowed,
+            db.permission_policy()?.defaults()
+        );
+        assert_eq!(
+            db.management_grant(&device, "owner", "login", "game_control_v1")?,
+            approval
+        );
+        let defaults = db.permission_policy()?.defaults();
+        for (feature, method) in crate::shared_pc::management::MEMBER_SCOPES {
+            assert_eq!(
+                db.management_grant(&device, "owner", "login", method)?
+                    .is_some(),
+                defaults.contains(&feature)
+            );
+        }
+        db.change_management(&device, "owner", "login", "member_management_v1", false)?;
+        let db = Store::open_shared(db.0)?;
+        for (_, method) in crate::shared_pc::management::MEMBER_SCOPES {
+            assert!(db
+                .management_grant(&device, "owner", "login", method)?
+                .is_none());
+        }
+        assert_eq!(db.prior_request("owner", request)?.unwrap().id, command.id);
         assert_eq!(db.identify(&digest("pc"))?.unwrap().0, device);
         assert!(db.owns("owner", &device)?);
         assert_eq!(db.game_replay(&device, start)?, Some(job.job_id));
@@ -289,7 +345,7 @@ mod tests {
         let origin = || Origin {
             grant: None,
             device: &device,
-            controller: &controller,
+            controller: Some(&controller),
             session: Uuid::from_u128(10),
             instance: Uuid::from_u128(11),
         };
@@ -324,7 +380,7 @@ mod tests {
         let origin = || Origin {
             grant: None,
             device: &device,
-            controller: &controller,
+            controller: Some(&controller),
             session,
             instance,
         };
@@ -370,13 +426,13 @@ mod tests {
         let original = || Origin {
             grant: None,
             device: &device,
-            controller: &controller,
+            controller: Some(&controller),
             session: Uuid::from_u128(1),
             instance: Uuid::from_u128(2),
         };
         for changed in [
             Origin {
-                controller: "replacement",
+                controller: Some("replacement"),
                 ..original()
             },
             Origin {
@@ -439,12 +495,26 @@ mod tests {
             let origin = Origin {
                 grant: None,
                 device: &device,
-                controller: &controller,
+                controller: Some(&controller),
                 session: target.session,
                 instance: target.instance,
             };
             assert!(!db.observe_game_download(Origin { ..origin }, None, &job, None)?);
-            assert!(db.observe_game_download(origin, Some(target.request_key), &job, None)?);
+            assert!(db.observe_game_download(
+                Origin { ..origin },
+                Some(target.request_key),
+                &job,
+                None
+            )?);
+            assert!(db.observe_game_download(
+                Origin {
+                    controller: None,
+                    ..origin
+                },
+                None,
+                &job,
+                None
+            )?);
             for index in 0..5 {
                 let mut changed = target.clone();
                 match index {
@@ -484,7 +554,7 @@ mod tests {
         let origin = |instance| Origin {
             grant: None,
             device: &device,
-            controller: &controller,
+            controller: Some(&controller),
             session,
             instance,
         };

@@ -33,6 +33,7 @@ pub(super) async fn app_events(
 ) -> ApiResult<Response> {
     // Old servers ignore this query and still accept the original subscribe frame.
     let version = match query.as_deref() {
+        Some("version=8") => GAME_STOP_VERSION,
         Some("version=7") => GAME_START_VERSION,
         Some("version=6") => SOFTWARE_VERSION,
         Some("version=5") => LAUNCHER_EXIT_VERSION,
@@ -167,7 +168,11 @@ pub(super) async fn agent(
     let wants_games = app_version(&headers) == GAME_START_VERSION
         || (app_version(&headers) == SOFTWARE_VERSION
             && headers.get("link-game-start").is_some_and(|v| v == "7"));
-    let negotiated = if app.game_start && wants_games {
+    let wants_stop = app_version(&headers) == GAME_STOP_VERSION
+        || (wants_games && headers.get(GAME_STOP_HEADER).is_some_and(|v| v == "8"));
+    let negotiated = if app.game_start && extended && wants_stop {
+        GAME_STOP_VERSION
+    } else if app.game_start && wants_games {
         GAME_START_VERSION
     } else if app_version(&headers) >= SOFTWARE_VERSION {
         SOFTWARE_VERSION
@@ -180,7 +185,7 @@ pub(super) async fn agent(
     #[cfg(not(debug_assertions))]
     let install = false;
     let management = if extended {
-        ManagementSupport::negotiate(&headers)
+        ManagementSupport::for_agent(&headers, negotiated)
     } else {
         ManagementSupport::Legacy
     };
@@ -263,7 +268,13 @@ pub(super) async fn agent(
                 trial,
             )
         });
-    if management == ManagementSupport::V1 && negotiated >= SOFTWARE_VERSION {
+    if management == ManagementSupport::Games {
+        response.headers_mut().insert(
+            link_protocol::management::GAME_HEADER,
+            link_protocol::management::GAME_VERSION.parse().unwrap(),
+        );
+    }
+    if management.enabled() && negotiated >= SOFTWARE_VERSION {
         response.headers_mut().insert(
             link_protocol::management::HEADER,
             link_protocol::management::VERSION.parse().unwrap(),
@@ -294,12 +305,12 @@ async fn agent_session(
     let Some(actions) = supported_actions(version, mode) else {
         return;
     };
-    if version == GAME_START_VERSION && negotiated != GAME_START_VERSION {
+    if version >= GAME_START_VERSION && negotiated != version {
         return;
     }
     if matches!(
         version,
-        LAUNCHER_EXIT_VERSION | SOFTWARE_VERSION | GAME_START_VERSION
+        LAUNCHER_EXIT_VERSION | SOFTWARE_VERSION | GAME_START_VERSION | GAME_STOP_VERSION
     ) {
         if !app.auth.shared_pc() || app.window_controls_only {
             return;
@@ -460,7 +471,12 @@ fn authorize_start(hub: &Hub, target: &str, pending: &first_pc::PendingStart) ->
     pending
         .phone
         .authorize_action(&hub.store, target, pending.action)?;
-    let game = hub.store.shared() && pending.action.start_product().is_some();
+    // A quick revoke and re-approval may yield the same effective access.
+    // The PC must still receive a new offer under the new login/consent.
+    if hub.store.shared() && pending.management_revision != session.management.revision {
+        return Err(auth::unauthorized());
+    }
+    let game = hub.store.shared() && pending.action.game_product().is_some();
     let now = now_ms();
     if (game || pending.action == Action::SoftwareStatus)
         && !session.ready_to_query(&pending.id, now)
@@ -469,18 +485,17 @@ fn authorize_start(hub: &Hub, target: &str, pending: &first_pc::PendingStart) ->
     }
     if game
         && (pending.launcher_instance.is_none()
-            || session.game_target(now) != pending.launcher_instance)
+            || session.game_target(now, pending.action.stop_product().is_some())
+                != pending.launcher_instance)
     {
         return Err(auth::unauthorized());
     }
-    session
-        .management
-        .check_game_account(target, pending.phone.account(), pending.action)?;
-    if session.window_access(
+    if session.command_access(
         &hub.store,
         target,
         pending.phone.account(),
         pending.action,
+        pending.phone.version,
         now,
     )? != pending.access
     {
@@ -548,7 +563,9 @@ fn process(
             return Ok(None);
         }
         FromAgent::GameInstallCheck { target } => {
-            let access = session.management_access(&hub.store, device, now).ok();
+            let access = session
+                .job_access(&hub.store, device, target.job_id, now)
+                .ok();
             let current = session
                 .current_window(now)
                 .and_then(|w| w.control?.instance);
@@ -614,6 +631,7 @@ fn process(
                     | LAUNCHER_EXIT_VERSION
                     | SOFTWARE_VERSION
                     | GAME_START_VERSION
+                    | GAME_STOP_VERSION
             ) {
                 return Err(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"));
             }
@@ -638,10 +656,18 @@ fn process(
         FromAgent::LauncherStatus(status) => {
             let valid = match (session.version, status.control) {
                 (WINDOW_STATUS_VERSION, None) => status.state != LauncherState::Stopped,
-                (LAUNCHER_EXIT_VERSION | SOFTWARE_VERSION | GAME_START_VERSION, Some(control)) => {
-                    (!control.game_start
-                        || (session.version == GAME_START_VERSION
-                            && control.software_revision.is_some()))
+                (
+                    LAUNCHER_EXIT_VERSION
+                    | SOFTWARE_VERSION
+                    | GAME_START_VERSION
+                    | GAME_STOP_VERSION,
+                    Some(control),
+                ) => {
+                    (!control.game_stop
+                        || (session.version == GAME_STOP_VERSION && control.game_start))
+                        && (!control.game_start
+                            || (session.version >= GAME_START_VERSION
+                                && control.software_revision.is_some()))
                         && control
                             .instance
                             .is_none_or(|id| !id.is_nil() && status.state != LauncherState::Stopped)
@@ -700,9 +726,26 @@ fn process(
             hub.store.started(device, &command_id, now)?;
             None
         }
-        FromAgent::Finished { command_id, result } => {
+        FromAgent::Finished {
+            command_id,
+            result,
+            occupancy,
+        } => {
+            if occupancy.as_ref().is_some_and(|o| {
+                session.version < GAME_STOP_VERSION
+                    || !o.valid()
+                    || !matches!(
+                        result,
+                        link_protocol::AgentResult::SoftwareChecked {
+                            products: Some(_),
+                            ..
+                        }
+                    )
+            }) {
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "unsupported_frame"));
+            }
             hub.store.finish(device, &command_id, result, now)?;
-            session.observe_software(&command_id, result, now);
+            session.observe_software(&command_id, result, occupancy, now);
             Some(FromServer::ResultAck { command_id })
         }
     };

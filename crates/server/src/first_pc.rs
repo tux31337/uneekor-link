@@ -12,11 +12,14 @@ pub struct Controller {
     account: String,
     token: Hash,
     membership: Option<String>,
+    pub version: u8,
     pub session_id: Option<Uuid>,
+    pub expected: Option<Uuid>,
 }
 
 pub struct PendingStart {
     pub(crate) access: shared_pc::management::Access,
+    pub management_revision: Uuid,
     pub id: String,
     pub start_by_ms: i64,
     pub action: Action,
@@ -50,10 +53,12 @@ impl Controller {
         let account = owner.to_string();
         let mut phone = Self {
             login: Login::from_headers(headers, auth::bearer(headers)?)?,
+            version: app_version(headers),
             account: account.clone(),
             token,
             membership: None,
             session_id: None,
+            expected: shared_pc::policy::expected(headers)?,
         };
         if app.auth.shared_pc() {
             let attempt = attempt.clone();
@@ -131,8 +136,10 @@ impl Controller {
         action: Action,
     ) -> ApiResult<()> {
         self.authorize(store, device)?;
-        if (action == Action::LauncherExit || (store.shared() && action.start_product().is_some()))
-            && (!store.shared() || !store.owns(&self.account, device)?)
+        if (!store.shared() && action == Action::LauncherExit)
+            || (store.shared()
+                && !shared_pc::policy::rights(store, device, &self.account)?
+                    .action(action, self.version))
         {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_required"));
         }
@@ -454,9 +461,11 @@ mod tests {
         headers.insert("client-id", "mobile".parse().unwrap());
         let mut member = Controller {
             login: Login::from_headers(&headers, "session").unwrap(),
+            version: GAME_START_VERSION,
             account: "B".into(),
             token: digest("b"),
             session_id: Some(Uuid::new_v4()),
+            expected: None,
             membership: None,
         };
         let apply = |db: &mut store::Store| -> anyhow::Result<String> {

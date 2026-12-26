@@ -20,9 +20,10 @@ use axum::{
 };
 use limits::Group;
 use link_protocol::{
-    now_ms, Action, AgentMode, Command, FromServer, LauncherState, LauncherStatus, MonitorStatus,
-    Outcome, Snapshot, SubmitCommand, DEFAULT_PORT, GAME_START_VERSION, LAUNCHER_EXIT_VERSION,
-    MONITOR_TTL_MS, OFFLINE_SECS, PROTOCOL_HEADER, SOFTWARE_VERSION, WINDOW_STATUS_VERSION,
+    now_ms, Action, AgentMode, Command, CommandArgs, FromServer, LauncherState, LauncherStatus,
+    MonitorStatus, Outcome, Snapshot, SubmitCommand, DEFAULT_PORT, GAME_START_VERSION,
+    GAME_STOP_HEADER, GAME_STOP_VERSION, LAUNCHER_EXIT_VERSION, MONITOR_TTL_MS, OFFLINE_SECS,
+    PROTOCOL_HEADER, SOFTWARE_VERSION, WINDOW_STATUS_VERSION,
 };
 use rusqlite::Connection;
 use std::{
@@ -166,8 +167,18 @@ impl Hub {
         attempt: admin::Attempt,
     ) -> ApiResult<Command> {
         if let Some(phone) = &controller {
-            phone.authorize_action(&self.store, &req.device_id, req.action)?;
-        } else if matches!(req.action, Action::LauncherExit | Action::SoftwareStatus) {
+            if let Err(e) = phone.authorize_action(&self.store, &req.device_id, req.action) {
+                return shared_pc::policy::check_request(
+                    &self.store,
+                    &req.device_id,
+                    owner,
+                    Some(req.request_key),
+                    Err(e),
+                );
+            }
+        } else if matches!(req.action, Action::LauncherExit | Action::SoftwareStatus)
+            || req.action.stop_product().is_some()
+        {
             return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
         }
         let now = now_ms();
@@ -200,38 +211,67 @@ impl Hub {
         if !session.actions.contains(&req.action) {
             return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
         }
-        session
-            .management
-            .check_game_account(&req.device_id, owner, req.action)?;
-        let access = session.window_access(&self.store, &req.device_id, owner, req.action, now)?;
+        let version = controller.as_ref().map_or(0, |c| c.version);
+        let mut decision =
+            session.command_access(&self.store, &req.device_id, owner, req.action, version, now);
+        if let Some(expected) = controller.as_ref().and_then(|c| c.expected) {
+            if self.store.shared()
+                && shared_pc::policy::rights(&self.store, &req.device_id, owner)?.stamp(session)
+                    != expected
+            {
+                decision = Err(shared_pc::policy::stale());
+            }
+        }
+        let access = shared_pc::policy::check_request(
+            &self.store,
+            &req.device_id,
+            owner,
+            Some(req.request_key),
+            decision,
+        )?;
         let exit_instance = if req.action == Action::LauncherExit {
             session.exit_target(now)?
         } else {
             None
         };
-        let start = req.action.start_product().filter(|_| self.store.shared());
+        let game = req.action.game_product().filter(|_| self.store.shared());
         let mut game_instance = None;
-        let query = if let Some(product) = start {
-            if self.store.has_active(&req.device_id)? {
+        let query = if let Some(product) = game {
+            if self.store.active_command_id(&req.device_id)?.is_some() {
                 None
             } else {
                 game_instance = Some(
                     session
-                        .game_target(now)
+                        .game_target(now, req.action.stop_product().is_some())
                         .ok_or(ApiError::new(StatusCode::CONFLICT, "unsupported_action"))?,
                 );
-                Some(session.start_query(
+                Some(session.game_query(
                     controller.as_ref().ok_or_else(auth::unauthorized)?,
                     product,
+                    req.action.stop_product().is_some(),
+                    &req.args,
+                    access.game.as_ref(),
                     now,
                 )?)
             }
         } else if req.action == Action::SoftwareStatus {
-            Some(software::Query::new(
+            let query = software::Query::new(
                 session,
                 controller.as_ref().ok_or_else(auth::unauthorized)?,
+                access.game.as_ref(),
                 now,
-            )?)
+            )?;
+            // Even two phones signed in to the same account cannot share a private result.
+            if let Some(id) = self.store.active_command_id(&req.device_id)? {
+                if !session
+                    .software
+                    .get(&id)
+                    .is_some_and(|active| active.same_reader(&query))
+                {
+                    return Err(ApiError::new(StatusCode::CONFLICT, "command_in_progress"));
+                }
+            }
+            Some(query)
         } else {
             None
         };
@@ -248,6 +288,11 @@ impl Hub {
             let software = query.map(|q| {
                 let mut offer = q.offer(&command.id, owner);
                 offer.instance = game_instance;
+                offer.game_control = access.game.clone();
+                if game.is_some() {
+                    // No other phone may use an earlier observation after a start or stop.
+                    session.software.clear();
+                }
                 session.track_query(command.id.clone(), q);
                 offer
             });
@@ -277,6 +322,7 @@ impl Hub {
             }
             if let Some(phone) = controller {
                 session.pending_start = Some(first_pc::PendingStart {
+                    management_revision: session.management.revision,
                     access,
                     id: command.id.clone(),
                     start_by_ms: command.start_by_ms,
@@ -338,35 +384,68 @@ impl App {
                 && hub
                     .store
                     .registered_client(&owner, client_id.as_deref().unwrap_or_default())?;
+            if registered && version >= GAME_STOP_VERSION {
+                let policy = hub.store.permission_policy()?;
+                for row in snapshot.access.iter_mut().flatten().filter(|r| r.approved) {
+                    row.permissions = Some(hub.store.permissions(&row.id, &policy)?);
+                }
+            }
             for device in &mut snapshot.devices {
+                let rights = hub
+                    .store
+                    .shared()
+                    .then(|| shared_pc::policy::rights(&hub.store, &device.id, &owner))
+                    .transpose()?;
                 if device.online {
                     let session = &hub.sessions[&device.id];
                     device.supported_actions = session.actions.to_vec();
                     if !registered
-                        || session.owner != owner
+                        || session
+                            .command_access(
+                                &hub.store,
+                                &device.id,
+                                &owner,
+                                Action::LauncherExit,
+                                version,
+                                now,
+                            )
+                            .is_err()
                         || session.exit_target(now).ok().flatten().is_none()
                     {
                         device
                             .supported_actions
                             .retain(|a| *a != Action::LauncherExit);
                     }
-                    let access = session.window_access(
+                    let open = session.command_access(
                         &hub.store,
                         &device.id,
                         &owner,
                         Action::LauncherOpen,
+                        version,
                         now,
                     );
-                    if access.is_err()
-                        || (!registered && access.as_ref().is_ok_and(|a| a.permit.is_some()))
+                    if open.is_err()
+                        || (!registered && open.as_ref().is_ok_and(|a| a.permit.is_some()))
                     {
                         device
                             .supported_actions
-                            .retain(|a| !matches!(a, Action::LauncherOpen | Action::LauncherExit));
+                            .retain(|a| *a != Action::LauncherOpen);
+                    }
+                    let access =
+                        session.download_access(&hub.store, &device.id, &owner, version, now);
+                    if registered && version >= GAME_STOP_VERSION {
+                        device.permission_revision = rights.as_ref().map(|r| r.stamp(session));
+                        device.install_allowed = Some(
+                            session
+                                .transfer_access(&hub.store, &device.id, &owner, version, now, true)
+                                .is_ok(),
+                        );
+                        device.game_control =
+                            session.game_status(&hub.store, &device.id, &owner, now)?;
                     }
                     if registered && version >= SOFTWARE_VERSION && session.owner == owner {
                         use link_protocol::management::{State, Status};
-                        let state = match &access {
+                        let state = match session.management_access(&hub.store, &device.id, now) {
                             Err(e) if e.code == "management_approval_required" => {
                                 Some(State::ApprovalRequired)
                             }
@@ -387,11 +466,21 @@ impl App {
                             revision: session.management.revision,
                         });
                     }
+                    if registered
+                        && version >= GAME_STOP_VERSION
+                        && session.owner != owner
+                        && (access.is_ok()
+                            || device.supported_actions.contains(&Action::LauncherExit))
+                    {
+                        device.management = Some(link_protocol::management::Status {
+                            state: link_protocol::management::State::Approved,
+                            revision: session.management.revision,
+                        });
+                    }
                     device.monitor = session.current_monitor(now);
                     device.launcher = session.current_window(now);
                     if registered
                         && version >= SOFTWARE_VERSION
-                        && session.owner == owner
                         && access.is_ok()
                         && session.downloads.is_some()
                         && device
@@ -402,28 +491,56 @@ impl App {
                             .is_some()
                     {
                         if session.downloads.as_ref().is_some_and(|p| p.installer) {
-                            device.game_install = Some(true);
+                            if session.owner == owner {
+                                device.game_install = Some(true);
+                            }
                         } else if download {
                             device.game_download = Some(true);
                         }
                     }
+                    let read = session.command_access(
+                        &hub.store,
+                        &device.id,
+                        &owner,
+                        Action::SoftwareStatus,
+                        version,
+                        now,
+                    );
                     let software = registered
-                        && device.management.is_none()
                         && version >= SOFTWARE_VERSION
-                        && session
-                            .management
-                            .check_game_account(&device.id, &owner, Action::SoftwareStatus)
-                            .is_ok()
+                        && read.is_ok()
                         && session.software_revision(now).is_some();
-                    if hub.store.shared()
-                        && !(software
+                    if hub.store.shared() {
+                        let can_start = software
+                            && session
+                                .command_access(
+                                    &hub.store,
+                                    &device.id,
+                                    &owner,
+                                    Action::ViewStart,
+                                    version,
+                                    now,
+                                )
+                                .is_ok()
                             && version >= GAME_START_VERSION
-                            && session.owner == owner
-                            && session.game_target(now).is_some())
-                    {
-                        device
-                            .supported_actions
-                            .retain(|a| a.start_product().is_none());
+                            && session.game_target(now, false).is_some();
+                        let can_stop = software
+                            && session
+                                .command_access(
+                                    &hub.store,
+                                    &device.id,
+                                    &owner,
+                                    Action::ViewStop,
+                                    version,
+                                    now,
+                                )
+                                .is_ok()
+                            && version >= GAME_STOP_VERSION
+                            && session.game_target(now, true).is_some();
+                        device.supported_actions.retain(|a| {
+                            (can_start || a.start_product().is_none())
+                                && (can_stop || a.stop_product().is_none())
+                        });
                     }
                     if !software {
                         device
@@ -435,8 +552,19 @@ impl App {
                             if let Some(control) = &mut status.control {
                                 control.instance = None;
                                 control.game_start = false;
+                                control.game_stop = false;
                                 if !software {
                                     control.software_revision = None;
+                                } else if let Some(proof) = read.ok().and_then(|a| a.game) {
+                                    let membership = hub.store.membership_id(&owner, &device.id)?;
+                                    control.software_revision =
+                                        control.software_revision.map(|revision| {
+                                            software::app_revision(
+                                                revision,
+                                                Some(&software::grant_key(&proof)),
+                                                membership.as_deref(),
+                                            )
+                                        });
                                 }
                             }
                         } else {
@@ -445,6 +573,24 @@ impl App {
                                 status.state = LauncherState::Unknown;
                             }
                         }
+                    }
+                }
+                if let Some(r) = rights {
+                    device.supported_actions.retain(|a| r.action(*a, version));
+                    if !r.action(Action::DeviceStatus, version) {
+                        // No last observation or online indicator. Independent controls keep
+                        // their advertised capabilities, but only for a live v8 session.
+                        if registered && version >= GAME_STOP_VERSION {
+                            device.status_hidden = Some(true);
+                        }
+                        if !device.online {
+                            device.supported_actions.clear();
+                        }
+                        device.monitor = None;
+                        device.launcher = None;
+                        device.last_seen_ms = None;
+                        device.online = false;
+                        device.game_control = None;
                     }
                 }
             }
@@ -517,6 +663,7 @@ fn app_version(headers: &HeaderMap) -> u8 {
         .get(PROTOCOL_HEADER)
         .and_then(|value| value.to_str().ok())
     {
+        Some("8") => GAME_STOP_VERSION,
         Some("7") => GAME_START_VERSION,
         Some("6") => SOFTWARE_VERSION,
         Some("5") => LAUNCHER_EXIT_VERSION,
@@ -526,6 +673,9 @@ fn app_version(headers: &HeaderMap) -> u8 {
 
 // Project only the response. The journal and idempotent retries retain the precise result.
 fn app_command(cmd: &mut Command, version: u8, shared: bool) -> bool {
+    if cmd.action.stop_product().is_some() && version < GAME_STOP_VERSION {
+        return false;
+    }
     if shared && cmd.action.start_product().is_some() && version < GAME_START_VERSION {
         return false;
     }
@@ -633,9 +783,16 @@ async fn devices(State(app): State<App>, headers: HeaderMap) -> ApiResult<Respon
         axum::http::HeaderValue::from_static("no-store"),
     );
     if app.game_start && app.auth.shared_pc() && !app.window_controls_only {
+        let advertised = if app_version(&headers) == GAME_STOP_VERSION
+            || headers.get(GAME_STOP_HEADER).is_some_and(|v| v == "8")
+        {
+            GAME_STOP_VERSION
+        } else {
+            GAME_START_VERSION
+        };
         response
             .headers_mut()
-            .insert(PROTOCOL_HEADER, u16::from(GAME_START_VERSION).into());
+            .insert(PROTOCOL_HEADER, u16::from(advertised).into());
     }
     Ok(response)
 }
@@ -649,6 +806,25 @@ async fn submit(
     let owner = app.auth.owner(&headers).await?;
     let version = app_version(&headers);
     attempt.identity(&owner, &req, version);
+    let stop = req.action.stop_product().is_some();
+    if stop
+        && (!app.auth.shared_pc()
+            || !app.game_start
+            || app.window_controls_only
+            || version < GAME_STOP_VERSION)
+    {
+        return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
+    }
+    let confirmed = matches!(req.args, CommandArgs::Confirmed { .. });
+    let start = version >= GAME_STOP_VERSION
+        && app.auth.shared_pc()
+        && req.action.start_product().is_some();
+    if (stop && !confirmed) || (confirmed && !stop && !start) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_args",
+        ));
+    }
     if req.action.start_product().is_some()
         && app.auth.shared_pc()
         && (!app.game_start || app.window_controls_only || version < GAME_START_VERSION)

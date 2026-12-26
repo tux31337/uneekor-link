@@ -39,17 +39,43 @@ impl Store {
         approve: bool,
     ) -> Result<()> {
         ensure!(self.owns(owner, device)?);
+        let tx = self.0.unchecked_transaction()?;
+        if !approve && method == "member_management_v1" {
+            tx.execute("DELETE FROM management_grants WHERE device=? AND owner=? AND account_tag=? AND method IN ('member_download','member_install','member_exit')",
+                params![device,owner,tag])?;
+        }
         if approve {
             // A repeated confirmation cannot rotate the identity of an in-flight grant.
-            self.0.execute("INSERT INTO management_grants(device,owner,account_tag,method,grant_id,approved_ms)
+            tx.execute("INSERT INTO management_grants(device,owner,account_tag,method,grant_id,approved_ms)
                 VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(device,owner,account_tag,method) DO NOTHING",
                 params![device,owner,tag,method,Uuid::new_v4().to_string(),link_protocol::now_ms()])?;
         } else {
-            self.0.execute(
-                "DELETE FROM management_grants WHERE device=?1 AND owner=?2 AND account_tag=?3",
-                params![device, owner, tag],
+            tx.execute(
+                "DELETE FROM management_grants WHERE device=?1 AND owner=?2 AND account_tag=?3 AND method=?4",
+                params![device, owner, tag, method],
             )?;
         }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn install_intent(&self, device: &str, job: Uuid) -> Result<bool> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT install_intent FROM game_downloads WHERE device=? AND job=?",
+                params![device, job.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn mark_install(&self, device: &str, job: Uuid) -> Result<()> {
+        self.0.execute(
+            "UPDATE game_downloads SET install_intent=1 WHERE device=? AND job=?",
+            params![device, job.to_string()],
+        )?;
         Ok(())
     }
 
@@ -76,6 +102,18 @@ impl Store {
             .optional()?)
     }
 
+    pub(crate) fn transfer_actor(&self, device: &str, job: Uuid) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT c.owner FROM game_downloads g JOIN controllers c ON c.id=g.controller
+             WHERE g.device=?1 AND g.job=?2",
+                params![device, job.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     pub(crate) fn transfer_authorized(
         &self,
         device: &str,
@@ -87,7 +125,7 @@ impl Store {
             .prepare(
                 "SELECT 1 FROM game_downloads g JOIN controllers c ON c.id=g.controller
             WHERE g.device=?1 AND g.job=?2 AND g.management_grant IS ?3 AND g.cancel_key IS NULL
-            AND g.permit_ms IS NULL AND g.denial IS NULL",
+            AND g.permit_ms IS NULL AND g.denial IS NULL AND g.permission_revoked=0",
             )?
             .exists(params![device, job.to_string(), grant])?)
     }

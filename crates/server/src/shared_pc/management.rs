@@ -1,28 +1,28 @@
 use super::*;
-use link_protocol::management::{Context as Launcher, Permit, LEASE_MS, VERSION};
+use link_protocol::management::{Context as Launcher, GamePermit, Permit, LEASE_MS, VERSION};
 use sha2::{Digest, Sha256};
 
+use link_protocol::permissions::{AccountPolicy as Policy, Feature, Rule};
+
+pub(crate) const MEMBER_SCOPES: [(Feature, &str); 3] = [
+    (Feature::Download, "member_download"),
+    (Feature::Install, "member_install"),
+    (Feature::LauncherExit, "member_exit"),
+];
+const MEMBER_MANAGEMENT: &str = "member_management_v1";
+const GAME_CONFIRMATION: &str = "game_control_v1";
 const PC_CONFIRMATION: &str = "pc_confirmation";
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum Policy {
-    StrictAccountMatch,
-    ApprovedOwner,
+trait ManagementPolicy {
+    fn authorize(
+        self,
+        db: &store::Store,
+        device: &str,
+        owner: &str,
+        tag: &str,
+    ) -> ApiResult<Option<String>>;
 }
-
-impl Policy {
-    fn parse(setting: Option<&str>) -> Self {
-        match setting {
-            Some("ApprovedOwner") => Self::ApprovedOwner,
-            // VerifiedOwner has no issuer yet. A PC confirmation can never stand in for OTP.
-            _ => Self::StrictAccountMatch,
-        }
-    }
-
-    fn configured() -> Self {
-        Self::parse(env::var("LINK_MANAGEMENT_POLICY").ok().as_deref())
-    }
-
+impl ManagementPolicy for Policy {
     fn authorize(
         self,
         db: &store::Store,
@@ -48,6 +48,10 @@ impl Policy {
     }
 }
 
+fn owner_required() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "owner_required")
+}
+
 fn mismatch() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, "account_mismatch")
 }
@@ -61,10 +65,30 @@ pub(crate) enum Support {
     #[default]
     Legacy,
     V1,
+    Games,
     Unsupported,
 }
 
 impl Support {
+    pub fn enabled(self) -> bool {
+        matches!(self, Self::V1 | Self::Games)
+    }
+
+    pub fn for_agent(headers: &HeaderMap, version: u8) -> Self {
+        use link_protocol::management::{GAME_HEADER, GAME_VERSION};
+        let support = Self::negotiate(headers);
+        let mut values = headers.get_all(GAME_HEADER).iter();
+        if support == Self::V1
+            && version == GAME_STOP_VERSION
+            && values.next().is_some_and(|v| v == GAME_VERSION)
+            && values.next().is_none()
+        {
+            Self::Games
+        } else {
+            support
+        }
+    }
+
     pub fn negotiate(headers: &HeaderMap) -> Self {
         let mut versions = headers.get_all(link_protocol::management::HEADER).iter();
         match (versions.next(), versions.next()) {
@@ -86,6 +110,7 @@ pub(crate) struct Channel {
 
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(crate) struct Access {
+    pub game: Option<GamePermit>,
     pub permit: Option<Permit>,
     pub grant: Option<String>,
 }
@@ -93,7 +118,7 @@ pub(crate) struct Access {
 impl Channel {
     pub fn new(support: Support, version: u8) -> Self {
         Self {
-            support: if version < SOFTWARE_VERSION && support == Support::V1 {
+            support: if version < SOFTWARE_VERSION && support.enabled() {
                 Support::Unsupported
             } else {
                 support
@@ -108,26 +133,16 @@ impl Channel {
         self.current.is_some()
     }
 
-    pub fn check_game_account(&self, device: &str, actor: &str, action: Action) -> ApiResult<()> {
-        if (action == Action::SoftwareStatus || action.start_product().is_some())
-            && self.current.as_ref().is_some_and(|c| {
-                c.account_tag.as_deref() != Some(account_tag(device, actor).as_str())
-            })
-        {
-            return Err(mismatch());
-        }
-        Ok(())
-    }
-
     pub fn observe(
         &mut self,
         db: &store::Store,
         device: &str,
         context: Option<Launcher>,
     ) -> ApiResult<bool> {
-        if self.support != Support::V1
+        if !self.support.enabled()
             || context.as_ref().is_some_and(|c| {
-                c.instance.is_nil()
+                (c.game_control && self.support != Support::Games)
+                    || c.instance.is_nil()
                     || c.login.is_nil()
                     || c.account_tag
                         .as_ref()
@@ -159,7 +174,7 @@ impl Session {
         if self.management.support == Support::Unsupported {
             return Err(mismatch());
         }
-        let (instance, login, tag) = if self.management.support == Support::V1
+        let (instance, login, tag) = if self.management.support.enabled()
             && self.management.current.is_none()
             && window.is_some_and(|w| w.state == LauncherState::Stopped)
         {
@@ -188,7 +203,10 @@ impl Session {
             // Old agents and WPFs get the original requester_tag only. No delegation.
             return Ok(Access::default());
         };
-        let grant = Policy::configured().authorize(db, device, &self.owner, &tag)?;
+        let grant = db
+            .permission_policy()?
+            .account
+            .authorize(db, device, &self.owner, &tag)?;
         let permit = Permit {
             version: 1,
             device_id: device.to_owned(),
@@ -198,12 +216,173 @@ impl Session {
             delegated: grant.is_some(),
         };
         Ok(Access {
+            game: None,
             permit: Some(permit),
             grant,
         })
     }
 
-    pub(crate) fn window_access(
+    // All three call sites (advertisement, HTTP admission and Received) use
+    // this decision. Only the local, authenticated PC channel supplies ctx.
+    pub(crate) fn command_access(
+        &self,
+        db: &store::Store,
+        device: &str,
+        actor: &str,
+        action: Action,
+        version: u8,
+        now: i64,
+    ) -> ApiResult<Access> {
+        if !db.shared() {
+            return Ok(Access::default());
+        }
+        let member = actor != self.owner;
+        let rights = policy::rights(db, device, actor)?;
+        if !rights.action(action, version) {
+            return Err(owner_required());
+        }
+        if action == Action::LauncherOpen || action == Action::LauncherExit {
+            if member && action == Action::LauncherExit {
+                return self.member_management(db, device, actor, Feature::LauncherExit, now);
+            }
+            let access = self.window_access(db, device, actor, action, now);
+            if action == Action::LauncherOpen
+                && access.is_err()
+                && version >= GAME_STOP_VERSION
+                && self.management.support == Support::Games
+            {
+                // A game grant also covers opening the launcher. It never
+                // supplies a download, install or launcher-exit permit.
+                let ctx = self
+                    .management
+                    .current
+                    .as_ref()
+                    .filter(|ctx| ctx.game_control);
+                let window = self.current_window(now);
+                let (tag, instance, login) = match (ctx, window) {
+                    (Some(c), Some(w))
+                        if w.control.and_then(|k| k.instance) == Some(c.instance) =>
+                    {
+                        (c.account_tag.clone(), Some(c.instance), Some(c.login))
+                    }
+                    (None, Some(w))
+                        if w.state == LauncherState::Stopped
+                            && w.control.is_some_and(|k| k.allow_launch && k.installed) =>
+                    {
+                        (db.last_launcher(device)?, None, None)
+                    }
+                    _ => return access,
+                };
+                if let Some(tag) = tag {
+                    if let Some(grant) =
+                        db.management_grant(device, &self.owner, &tag, GAME_CONFIRMATION)?
+                    {
+                        return Ok(Access {
+                            permit: Some(Permit {
+                                version: 1,
+                                device_id: device.into(),
+                                instance,
+                                login,
+                                account_tag: tag,
+                                delegated: true,
+                            }),
+                            grant: Some(grant),
+                            game: None,
+                        });
+                    }
+                }
+            }
+            return access;
+        }
+        let read = action == Action::SoftwareStatus;
+        if !read && action.game_product().is_none() {
+            return Ok(Access::default());
+        }
+        let Some(ctx) = &self.management.current else {
+            // Pre-extension WPF checks the one-command requester tag locally.
+            if member && !read {
+                return Err(owner_required());
+            }
+            return Ok(Access::default());
+        };
+        let tag = ctx.account_tag.as_deref().ok_or_else(mismatch)?;
+        let same = account_tag(device, actor) == tag;
+        if same && !member {
+            return Ok(Access::default());
+        }
+        if version >= GAME_STOP_VERSION && self.game_context(now).is_some() {
+            if let Some(grant_id) =
+                db.management_grant(device, &self.owner, tag, GAME_CONFIRMATION)?
+            {
+                return Ok(Access {
+                    game: Some(GamePermit {
+                        version: 1,
+                        device_id: device.into(),
+                        instance: ctx.instance,
+                        login: ctx.login,
+                        account_tag: tag.into(),
+                        grant_id: software::app_revision(rights.revision, Some(&grant_id), None)
+                            .to_string(),
+                        action,
+                    }),
+                    ..Default::default()
+                });
+            }
+            if !(same && read) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "game_control_required",
+                ));
+            }
+        }
+        if member && !read {
+            return Err(owner_required());
+        }
+        if !same {
+            return Err(mismatch());
+        }
+        Ok(Access::default())
+    }
+
+    fn game_context(&self, now: i64) -> Option<&Launcher> {
+        let ctx = self.management.current.as_ref()?;
+        (self.management.support == Support::Games
+            && ctx.game_control
+            && self.version == GAME_STOP_VERSION
+            && ctx.account_tag.is_some()
+            && self.game_target(now, true) == Some(ctx.instance))
+        .then_some(ctx)
+    }
+
+    pub(crate) fn game_status(
+        &self,
+        db: &store::Store,
+        device: &str,
+        actor: &str,
+        now: i64,
+    ) -> ApiResult<Option<link_protocol::management::Status>> {
+        use link_protocol::management::{State, Status};
+        let Some(ctx) = self.game_context(now) else {
+            return Ok(None);
+        };
+        let tag = ctx.account_tag.as_deref().ok_or_else(mismatch)?;
+        if actor == self.owner && tag == account_tag(device, actor) {
+            return Ok(None);
+        }
+        let approved = db
+            .management_grant(device, &self.owner, tag, GAME_CONFIRMATION)?
+            .is_some();
+        Ok(Some(Status {
+            state: if approved {
+                State::Approved
+            } else {
+                State::ApprovalRequired
+            },
+            revision: self.management.revision,
+        }))
+    }
+
+    fn window_access(
         &self,
         db: &store::Store,
         device: &str,
@@ -252,6 +431,114 @@ impl Session {
         Ok(access)
     }
 
+    fn member_management(
+        &self,
+        db: &store::Store,
+        device: &str,
+        actor: &str,
+        feature: Feature,
+        now: i64,
+    ) -> ApiResult<Access> {
+        let membership = db
+            .membership_id(actor, device)?
+            .ok_or_else(owner_required)?;
+        let ctx = self.game_context(now).ok_or_else(owner_required)?;
+        let tag = ctx.account_tag.as_deref().ok_or_else(mismatch)?;
+        let rights = policy::rights(db, device, actor)?;
+        let mut approval = String::new();
+        for (f, method) in MEMBER_SCOPES {
+            if f == feature || (feature == Feature::Install && f == Feature::Download) {
+                if !rights.features.contains(&f) {
+                    return Err(owner_required());
+                }
+                let id = db
+                    .management_grant(device, &self.owner, tag, method)?
+                    .ok_or_else(owner_required)?;
+                approval.push_str(&format!("{method}:{id}:"));
+            }
+        }
+        let mut access = self.management_access(db, device, now)?;
+        access.permit.as_mut().ok_or_else(mismatch)?.delegated = true;
+        // A new login approval or a different membership must never renew this transfer.
+        access.grant = Some(format!(
+            "{}:{approval}:{membership}",
+            access.grant.unwrap_or_default()
+        ));
+        Ok(access)
+    }
+
+    pub(crate) fn download_access(
+        &self,
+        db: &store::Store,
+        device: &str,
+        actor: &str,
+        version: u8,
+        now: i64,
+    ) -> ApiResult<Access> {
+        self.transfer_access(db, device, actor, version, now, false)
+    }
+
+    pub(crate) fn transfer_access(
+        &self,
+        db: &store::Store,
+        device: &str,
+        actor: &str,
+        version: u8,
+        now: i64,
+        install: bool,
+    ) -> ApiResult<Access> {
+        let rights = policy::rights(db, device, actor)?;
+        if !rights.features.contains(&Feature::Download)
+            || (install && !rights.features.contains(&Feature::Install))
+        {
+            return Err(owner_required());
+        }
+        if self.owner == actor {
+            return self.management_access(db, device, now);
+        }
+        if version < GAME_STOP_VERSION {
+            return Err(owner_required());
+        }
+        self.member_management(
+            db,
+            device,
+            actor,
+            if install {
+                Feature::Install
+            } else {
+                Feature::Download
+            },
+            now,
+        )
+    }
+
+    pub(crate) fn job_access(
+        &self,
+        db: &store::Store,
+        device: &str,
+        job: Uuid,
+        now: i64,
+    ) -> ApiResult<Access> {
+        let actor = db.transfer_actor(device, job)?.ok_or_else(owner_required)?;
+        let install = db.install_intent(device, job)?;
+        self.transfer_access(db, device, &actor, self.version, now, install)
+    }
+
+    pub(crate) fn recheck_transfer(&mut self, db: &store::Store, device: &str) {
+        let Some(job) = self.management.transfer else {
+            return;
+        };
+        if let Ok(Some(
+            frame @ FromServer::ManagementRenewal {
+                approved: false, ..
+            },
+        )) = self.renewal(db, device, job, now_ms())
+        {
+            self.management.transfer = None;
+            let _ = self.outbound.try_send(frame);
+        }
+    }
+
     pub(crate) fn renewal(
         &self,
         db: &store::Store,
@@ -262,7 +549,7 @@ impl Session {
         let Some(ctx) = &self.management.current else {
             return Ok(None);
         };
-        let approved = match self.management_access(db, device, now) {
+        let approved = match self.job_access(db, device, job, now) {
             Ok(access) if access.permit.as_ref().and_then(|p| p.login) == Some(ctx.login) => {
                 db.transfer_authorized(device, job, access.grant.as_deref())?
             }
@@ -305,12 +592,90 @@ pub(super) fn describe(
         .store
         .management_grant(&pc.id, &pc.owner, tag, PC_CONFIRMATION)?
         .is_some();
-    Ok(match (Policy::configured(), approved) {
+    Ok(match (hub.store.permission_policy()?.account, approved) {
         (Policy::StrictAccountMatch, true) => Some("inactive"),
         (Policy::ApprovedOwner, true) => Some("approved"),
         (Policy::ApprovedOwner, false) => Some("required"),
         _ => None,
     })
+}
+
+// Old v8 settings can still retract the original bundled consent. New
+// settings render the individual scopes and never offer a bundled opt-in.
+pub(super) fn legacy_member_approval(
+    hub: &Hub,
+    pc: &store::SharedPc,
+    login: Uuid,
+) -> ApiResult<bool> {
+    let Some(tag) = current(hub, pc, login) else {
+        return Ok(false);
+    };
+    Ok(hub
+        .store
+        .management_grant(&pc.id, &pc.owner, tag, MEMBER_MANAGEMENT)?
+        .is_some())
+}
+
+pub(super) fn describe_member_scope(
+    hub: &Hub,
+    pc: &store::SharedPc,
+    login: Uuid,
+    feature: Feature,
+    method: &str,
+) -> ApiResult<Option<&'static str>> {
+    let Some(tag) = current(hub, pc, login) else {
+        return Ok(None);
+    };
+    let session = &hub.sessions[&pc.id];
+    if session.game_context(now_ms()).is_none() {
+        return Ok(None);
+    }
+    if hub
+        .store
+        .management_grant(&pc.id, &pc.owner, tag, method)?
+        .is_some()
+    {
+        return Ok(Some("approved"));
+    }
+    let policy = hub.store.permission_policy()?;
+    Ok((policy.rules[&feature] != Rule::Blocked
+        && session
+            .management_access(&hub.store, &pc.id, now_ms())
+            .is_ok())
+    .then_some("required"))
+}
+
+pub(super) fn describe_games(
+    hub: &Hub,
+    pc: &store::SharedPc,
+    login: Uuid,
+) -> ApiResult<Option<&'static str>> {
+    let Some(tag) = current(hub, pc, login) else {
+        return Ok(None);
+    };
+    if hub.sessions[&pc.id].game_context(now_ms()).is_none() {
+        return Ok(None);
+    }
+    let grant = hub
+        .store
+        .management_grant(&pc.id, &pc.owner, tag, GAME_CONFIRMATION)?;
+    Ok(Some(if grant.is_some() {
+        "approved"
+    } else {
+        "required"
+    }))
+}
+
+#[derive(Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Scope {
+    #[default]
+    Management,
+    GameControl,
+    MemberManagement,
+    MemberDownload,
+    MemberInstall,
+    MemberExit,
 }
 
 #[derive(Deserialize)]
@@ -319,6 +684,8 @@ pub(super) struct Confirmation {
     device_id: String,
     login: Uuid,
     approve: bool,
+    #[serde(default)]
+    scope: Scope,
 }
 
 // This issuer is reachable only with the installed PC credential and the current
@@ -338,29 +705,56 @@ pub(super) async fn confirm(
             .filter(|pc| pc.id == req.device_id)
             .ok_or_else(conflict)?;
         let tag = current(hub, &pc, req.login).ok_or_else(conflict)?;
-        if tag == account_tag(&pc.id, &pc.owner)
-            || (req.approve && Policy::configured() != Policy::ApprovedOwner)
-        {
-            return Err(mismatch());
-        }
+        let games = req.scope == Scope::GameControl;
+        let method = if games {
+            if describe_games(hub, &pc, req.login)?.is_none() {
+                return Err(conflict());
+            }
+            GAME_CONFIRMATION
+        } else if req.scope != Scope::Management {
+            if req.scope == Scope::MemberManagement {
+                // An older settings page can revoke a migrated grant, never approve a new scope.
+                if req.approve
+                    || hub
+                        .store
+                        .management_grant(&pc.id, &pc.owner, tag, MEMBER_MANAGEMENT)?
+                        .is_none()
+                {
+                    return Err(conflict());
+                }
+                MEMBER_MANAGEMENT
+            } else {
+                let (feature, method) = match req.scope {
+                    Scope::MemberDownload => MEMBER_SCOPES[0],
+                    Scope::MemberInstall => MEMBER_SCOPES[1],
+                    Scope::MemberExit => MEMBER_SCOPES[2],
+                    _ => return Err(conflict()),
+                };
+                if describe_member_scope(hub, &pc, req.login, feature, method)?
+                    != Some(if req.approve { "required" } else { "approved" })
+                {
+                    return Err(conflict());
+                }
+                method
+            }
+        } else {
+            if tag == account_tag(&pc.id, &pc.owner)
+                || (req.approve && hub.store.permission_policy()?.account != Policy::ApprovedOwner)
+            {
+                return Err(mismatch());
+            }
+            PC_CONFIRMATION
+        };
         hub.store
-            .change_management(&pc.id, &pc.owner, tag, PC_CONFIRMATION, req.approve)?;
+            .change_management(&pc.id, &pc.owner, tag, method, req.approve)?;
         if let Some(session) = hub.sessions.get_mut(&pc.id) {
             session.management.revision = Uuid::new_v4();
             // Wake the current transfer immediately. A full outbound queue or a
             // lost frame still leaves the short, independently expiring lease.
-            if !req.approve {
-                if let (Some(ctx), Some(job)) = (
-                    &session.management.current,
-                    session.management.transfer.take(),
-                ) {
-                    let _ = session.outbound.try_send(FromServer::ManagementRenewal {
-                        instance: ctx.instance,
-                        job,
-                        approved: false,
-                        expires_at_ms: now_ms() + LEASE_MS,
-                    });
-                }
+            if games {
+                session.software.retain(|_, query| !query.shared());
+            } else if !req.approve {
+                session.recheck_transfer(&hub.store, &pc.id);
             }
         }
         hub.device_changed(&pc.id, &pc.owner)?;
@@ -373,6 +767,21 @@ pub(super) async fn confirm(
 mod tests {
     use super::*;
     use store::Phone;
+
+    #[test]
+    fn game_capability_requires_both_unambiguous_headers_and_v8() {
+        use link_protocol::management::{GAME_HEADER, HEADER};
+        let mut headers = HeaderMap::new();
+        headers.insert(GAME_HEADER, "1".parse().unwrap());
+        assert_eq!(Support::for_agent(&headers, 8), Support::Legacy);
+        headers.insert(HEADER, "1".parse().unwrap());
+        assert_eq!(Support::for_agent(&headers, 7), Support::V1);
+        assert_eq!(Support::for_agent(&headers, 8), Support::Games);
+        headers.append(GAME_HEADER, "1".parse().unwrap());
+        assert_eq!(Support::for_agent(&headers, 8), Support::V1);
+        headers.insert(GAME_HEADER, "2".parse().unwrap());
+        assert_eq!(Support::for_agent(&headers, 8), Support::V1);
+    }
 
     #[test]
     fn one_registered_controller_can_manage_twelve_isolated_bays() -> anyhow::Result<()> {
@@ -416,11 +825,11 @@ mod tests {
                 Some("ApprovedOwner-v2"),
                 Some("StrictAccountMatch"),
             ] {
-                assert!(Policy::parse(policy)
+                assert!(Policy::from_setting(policy)
                     .authorize(&db, device, owner, tag)
                     .is_err());
                 assert_eq!(
-                    Policy::parse(policy)
+                    Policy::from_setting(policy)
                         .authorize(&db, device, owner, &account_tag(device, owner))
                         .unwrap(),
                     None

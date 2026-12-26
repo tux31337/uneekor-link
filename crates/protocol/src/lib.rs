@@ -7,6 +7,7 @@ pub mod game_download;
 #[cfg(debug_assertions)]
 pub mod game_trial;
 pub mod management;
+pub mod permissions;
 pub mod updates;
 
 pub const VERSION: u8 = 1;
@@ -16,6 +17,8 @@ pub const WINDOW_STATUS_VERSION: u8 = 4;
 pub const LAUNCHER_EXIT_VERSION: u8 = 5;
 pub const SOFTWARE_VERSION: u8 = 6;
 pub const GAME_START_VERSION: u8 = 7;
+pub const GAME_STOP_VERSION: u8 = 8;
+pub const GAME_STOP_HEADER: &str = "link-game-stop";
 pub const SOFTWARE_TTL_MS: i64 = 30_000;
 pub const PROTOCOL_HEADER: &str = "link-protocol";
 pub const MONITOR_TTL_MS: i64 = 30_000;
@@ -59,9 +62,31 @@ pub enum Action {
     RefinePlusStart,
     #[serde(rename = "aimy.start")]
     AimyStart,
+    #[serde(rename = "gameday.stop")]
+    GamedayStop,
+    #[serde(rename = "view.stop")]
+    ViewStop,
+    #[serde(rename = "refine_plus.stop")]
+    RefinePlusStop,
+    #[serde(rename = "aimy.stop")]
+    AimyStop,
 }
 
 impl Action {
+    pub fn stop_product(self) -> Option<Product> {
+        match self {
+            Self::GamedayStop => Some(Product::Gameday),
+            Self::ViewStop => Some(Product::View),
+            Self::RefinePlusStop => Some(Product::RefinePlus),
+            Self::AimyStop => Some(Product::Aimy),
+            _ => None,
+        }
+    }
+
+    pub fn game_product(self) -> Option<Product> {
+        self.start_product().or_else(|| self.stop_product())
+    }
+
     pub fn start_product(self) -> Option<Product> {
         match self {
             Self::GamedayStart => Some(Product::Gameday),
@@ -116,6 +141,23 @@ pub fn supported_actions(version: u8, mode: AgentMode) -> Option<&'static [Actio
             RefinePlusStart,
             AimyStart,
         ]),
+        (GAME_STOP_VERSION, AgentMode::Launcher) => Some(&[
+            LauncherOpen,
+            LauncherMinimize,
+            LauncherMaximize,
+            LauncherStatus,
+            DeviceStatus,
+            LauncherExit,
+            SoftwareStatus,
+            GamedayStart,
+            ViewStart,
+            RefinePlusStart,
+            AimyStart,
+            GamedayStop,
+            ViewStop,
+            RefinePlusStop,
+            AimyStop,
+        ]),
         (LAUNCHER_CONTROLS_VERSION | MONITOR_VERSION, AgentMode::Launcher) => Some(&[
             LauncherOpen,
             LauncherMinimize,
@@ -128,16 +170,19 @@ pub fn supported_actions(version: u8, mode: AgentMode) -> Option<&'static [Actio
     }
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct EmptyArgs {}
+#[derive(Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CommandArgs {
+    Confirmed { revision: Uuid },
+    Empty {},
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitCommand {
     pub device_id: String,
     pub action: Action,
-    pub args: EmptyArgs,
+    pub args: CommandArgs,
     pub request_key: Uuid,
 }
 
@@ -179,6 +224,9 @@ pub enum Outcome {
     LauncherNotInstalled,
     UpdateInProgress,
     SoftwareChecked,
+    GameStopped,
+    StopFailed,
+    StopUnconfirmed,
     GamedayAlreadyRunning,
     ViewRunning,
     ViewAlreadyRunning,
@@ -358,6 +406,41 @@ pub fn valid_products(products: &SoftwareProducts) -> bool {
         })
 }
 
+// Player display names travel only with a private, short-lived software report.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Occupancy {
+    Free {},
+    Busy {
+        product: Option<Product>,
+        players: Vec<String>,
+        stoppable: bool,
+    },
+    Unknown {},
+}
+
+impl Occupancy {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Busy {
+                players,
+                product,
+                stoppable,
+            } => {
+                (product.is_some() || (players.is_empty() && !stoppable))
+                    && players.len() <= 8
+                    && players.iter().all(|name| {
+                        !name.trim().is_empty()
+                            && name.chars().count() <= 48
+                            && !name.contains('@')
+                            && !name.chars().any(char::is_control)
+                    })
+            }
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentResult {
@@ -399,6 +482,11 @@ pub enum AgentResult {
         #[serde(skip_serializing_if = "Option::is_none")]
         products: Option<SoftwareProducts>,
     },
+    GameStopped {
+        observed_at_ms: i64,
+    },
+    StopFailed {},
+    StopUnconfirmed {},
     DeviceConnected {
         observed_at_ms: i64,
     },
@@ -519,8 +607,17 @@ impl AgentResult {
             (_, Self::StartBlocked { reason }) if action.start_product().is_some() => {
                 failure(reason.into())
             }
-            (_, Self::ConditionsChanged {}) if action.start_product().is_some() => {
+            (_, Self::ConditionsChanged {}) if action.game_product().is_some() => {
                 failure(O::ConditionsChanged)
+            }
+            (_, Self::GameStopped { observed_at_ms })
+                if action.stop_product().is_some() && observed_at_ms > 0 =>
+            {
+                observed(O::GameStopped, observed_at_ms)
+            }
+            (_, Self::StopFailed {}) if action.stop_product().is_some() => failure(O::StopFailed),
+            (_, Self::StopUnconfirmed {}) if action.stop_product().is_some() => {
+                (Unknown, O::StopUnconfirmed, None)
             }
             (_, Self::StartFailed {}) if action.start_product().is_some() => {
                 failure(O::StartFailed)
@@ -675,6 +772,8 @@ pub struct LauncherControl {
     // Available only when both the Agent and the current WPF implement the start checks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub game_start: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_stop: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -702,6 +801,8 @@ pub struct AccessRequest {
     pub owner_hint: String,
     pub approved: bool,
     pub can_manage: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<permissions::MemberPermissions>,
 }
 
 #[derive(Debug, Serialize)]
@@ -719,9 +820,17 @@ pub struct Device {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game_install: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_revision: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_allowed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub game_download: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub management: Option<management::Status>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_control: Option<management::Status>,
     pub monitor: Option<MonitorStatus>,
     pub launcher: Option<LauncherStatus>,
 }
@@ -738,6 +847,8 @@ pub struct Snapshot {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SoftwareRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_control: Option<management::GamePermit>,
     pub revision: Uuid,
     pub requester_tag: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -866,6 +977,8 @@ pub enum FromAgent {
     Finished {
         command_id: String,
         result: AgentResult,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occupancy: Option<Occupancy>,
     },
 }
 

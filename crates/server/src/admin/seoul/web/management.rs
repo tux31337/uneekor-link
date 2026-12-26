@@ -4,6 +4,7 @@ use super::*;
 #[serde(deny_unknown_fields)]
 struct Change {
     request_id: Uuid,
+    policy: Option<link_protocol::permissions::Policy>,
     name: Option<String>,
     role: Option<String>,
     version: Option<i64>,
@@ -28,6 +29,14 @@ fn list(
 impl Operation<'_> {
     fn read_management(&self, path: &str) -> Result<Response> {
         match path {
+            "/permission-policy" => {
+                let hub = self
+                    .app
+                    .hub
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hub unavailable"))?;
+                Ok(Json(hub.store.policy_history()?).into_response())
+            }
             "/admins" => list(
                 self.db,
                 "SELECT id,name,role,version,enabled,invite IS NOT NULL,expires,blocked,last_login,
@@ -110,7 +119,7 @@ impl Operation<'_> {
         let Ok(change) = serde_json::from_value::<Change>(input.clone()) else {
             return Ok(BAD.into_response());
         };
-        if change.request_id.is_nil() {
+        if change.request_id.is_nil() || (path == "/permission-policy") != change.policy.is_some() {
             return Ok(BAD.into_response());
         }
         self.event.request_id = change.request_id;
@@ -156,6 +165,31 @@ impl Operation<'_> {
         let response = match path {
             "/admins/invitations" => self.invite(change)?,
             "/recovery" => Json(json!({"recovery":self.codes(&actor.id)?})).into_response(),
+            "/permission-policy" => {
+                let Some(policy) = change.policy else {
+                    return Ok(BAD.into_response());
+                };
+                if policy.rules.len() != link_protocol::permissions::Feature::ALL.len() {
+                    return Ok(BAD.into_response());
+                }
+                let mut hub = self
+                    .app
+                    .hub
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hub unavailable"))?;
+                if actor.until_ms <= now_ms() {
+                    return Ok(INVALID.into_response());
+                }
+                if !hub.edit_policy(
+                    policy,
+                    &actor.name,
+                    change.reason.as_deref().context("missing reason")?,
+                    change.request_id,
+                )? {
+                    return Ok(CONFLICT.into_response());
+                }
+                Json(json!({"applied":true,"permission_policy":true})).into_response()
+            }
             "/access-rules" => self.networks(change)?,
             _ => self.edit(
                 &actor,

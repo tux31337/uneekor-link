@@ -108,6 +108,7 @@ impl Store {
         Self::prepare_controllers(&tx)?;
         Self::prepare_game_downloads(&tx)?;
         Self::prepare_management(&tx)?;
+        Self::prepare_permissions(&tx)?;
         // Leave, revoke and administrative resets all delete the membership in their transaction.
         tx.execute_batch(
             "CREATE TRIGGER IF NOT EXISTS clear_member_selection AFTER DELETE ON members
@@ -298,6 +299,7 @@ impl Store {
                 owner_hint: r.get(4)?,
                 approved: r.get(5)?,
                 can_manage: r.get(6)?,
+                permissions: None,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -689,6 +691,18 @@ impl Store {
             }
         };
         let tx = self.0.transaction()?;
+        if matches!(decision, Revoke | Leave) {
+            if let Some((device, account)) = tx
+                .query_row(
+                    "SELECT device_id,account FROM members WHERE id=? AND approved=1",
+                    [id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?
+            {
+                Self::cancel_offers(&tx, Some(&device), Some(&account))?;
+            }
+        }
         let other_account = tx
             .query_row(
                 sql,
@@ -696,6 +710,12 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
+        if other_account.is_none() {
+            return Ok(None);
+        }
+        if matches!(decision, Approve) {
+            Self::seed_permissions(&tx, id)?;
+        }
         tx.commit()?;
         Ok(other_account)
     }

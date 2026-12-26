@@ -67,10 +67,14 @@ impl Pending {
         if access != Some(&issued) {
             return Ok(false);
         }
-        if owner != actor.account || actor.authorize(db).is_err() || !db.owns(owner, device)? {
+        if actor.authorize(db).is_err()
+            || !db.owns(owner, device)?
+            || !db.can_control(&actor.account, device)?
+        {
             return Ok(false);
         }
-        let (phone, _) = db.diagnostic_target(owner, &actor.phone, &actor.client_id, device)?;
+        let (phone, _) =
+            db.diagnostic_target(&actor.account, &actor.phone, &actor.client_id, device)?;
         let Some(phone) = phone else {
             return Ok(false);
         };
@@ -289,6 +293,8 @@ async fn forward(
     catalog: bool,
 ) -> ApiResult<Json<Value>> {
     let actor = ControllerActor::verify(&app, &headers).await?;
+    let version = app_version(&headers);
+    let expected = policy::expected(&headers)?;
     let client_products = catalog && headers.get(PRODUCT_CAPABILITY).is_some_and(|v| v == "1");
     let client_updates = catalog
         && headers
@@ -336,7 +342,9 @@ async fn forward(
         let actor = actor.clone();
         app.with_hub(move |hub| {
             actor.authorize(&hub.store)?;
-            if !hub.store.owns(&actor.account, &device)? {
+            if !hub.store.owns(&actor.account, &device)? &&
+                (install || version < GAME_STOP_VERSION ||
+                 !hub.store.can_control(&actor.account, &device)?) {
                 return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_required"));
             }
             if matches!(&request, Some(Request::Setup { request_key, .. } | Request::Update { request_key, .. })
@@ -358,10 +366,26 @@ async fn forward(
             hub.shared.transitions.allow_command(&device)?;
             let session = hub.sessions.get_mut(&device)
                 .ok_or(ApiError::new(StatusCode::CONFLICT, "device_offline"))?;
-            if session.owner != actor.account { return Err(conflict()); }
+            if !hub.store.owns(&session.owner, &device)? { return Err(conflict()); }
             let instance = session.current_window(now).and_then(|w| w.control?.instance)
                 .ok_or(ApiError::new(StatusCode::CONFLICT, "launcher_unavailable"))?;
-            let access = session.management_access(&hub.store, &device, now)?;
+            let stamp = policy::rights(&hub.store, &device, &actor.account)?.stamp(session);
+            let needs_install = install || setup || update || control_job
+                .map(|job| hub.store.install_intent(&device, job)).transpose()?.unwrap_or(false);
+            let decision = if expected.is_some_and(|v| v != stamp) {
+                Err(policy::stale())
+            } else {
+                session.transfer_access(&hub.store, &device, &actor.account, version, now, needs_install)
+            };
+            let access = policy::check_request(
+                &hub.store, &device, &actor.account, key.filter(|_| replay.is_none()), decision,
+            )?;
+            if let Some(job) = control_job {
+                if actor.account != session.owner
+                    && hub.store.transfer_actor(&device, job)?.as_deref() != Some(&actor.account) {
+                    return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_required"));
+                }
+            }
             if install && access.grant.is_some() {
                 return Err(ApiError::new(StatusCode::CONFLICT, "account_mismatch"));
             }
@@ -446,7 +470,7 @@ async fn forward(
                 refine_setup_session: refine_setup.then_some(session.id),
             });
             pending.insert(call_id, tx);
-            Ok((session.id, instance, replay, refine, view, gameday, refine_setup, products, trial, setup_job, access, rx))
+            Ok((session.id, instance, replay, refine, view, gameday, refine_setup, products, trial, setup_job, access, needs_install, stamp, rx))
         })
     };
 
@@ -462,6 +486,8 @@ async fn forward(
         trial,
         setup_job,
         access,
+        needs_install,
+        stamp,
         rx,
     ) = dispatch(request, None).await?;
     let mut result = receive(rx).await?;
@@ -478,17 +504,27 @@ async fn forward(
     }
     app.with_hub(move |hub| {
         actor.authorize(&hub.store)?;
-        if !hub.store.owns(&actor.account, &device)?
+        if !hub.store.can_control(&actor.account, &device)?
             || !hub.sessions.get(&device).is_some_and(|s| {
                 s.id == id
-                    && s.owner == actor.account
                     && s.current_window(now_ms()).and_then(|w| w.control?.instance)
                         == Some(instance)
             })
         {
             return Err(conflict());
         }
-        if hub.sessions[&device].management_access(&hub.store, &device, now_ms())? != access {
+        if (control
+            && policy::rights(&hub.store, &device, &actor.account)?.stamp(&hub.sessions[&device])
+                != stamp)
+            || hub.sessions[&device].transfer_access(
+                &hub.store,
+                &device,
+                &actor.account,
+                version,
+                now_ms(),
+                needs_install,
+            )? != access
+        {
             return Err(conflict());
         }
         if let Some(error) = result.error {
@@ -650,7 +686,7 @@ async fn forward(
             let origin = store::game_download::Origin {
                 grant: access.grant.as_deref(),
                 device: &device,
-                controller: &controller,
+                controller: control.then_some(controller.as_str()),
                 session: id,
                 instance,
             };
@@ -663,6 +699,7 @@ async fn forward(
                 return Err(ApiError::new(StatusCode::CONFLICT, "state_changed"));
             }
             if (install || update || setup) && result.new_job {
+                hub.store.mark_install(&device, job.job_id)?;
                 let pending = hub
                     .sessions
                     .get_mut(&device)
@@ -676,7 +713,7 @@ async fn forward(
                         job_id: job.job_id,
                         release_id: job.release_id.clone(),
                     },
-                    actor,
+                    actor.clone(),
                     access,
                 ));
             }
@@ -757,6 +794,25 @@ async fn forward(
         }
         if let Some(review) = result.install_review {
             response["install_review"] = json!(review);
+        }
+        if hub.sessions[&device]
+            .transfer_access(&hub.store, &device, &actor.account, version, now_ms(), true)
+            .is_err()
+        {
+            // Preserve the response shape for a completed job and simulated catalogs.
+            // Never advertise a fresh install/update when only staging was granted.
+            response["install_supported"] = json!(response["job"]["starts"] == 1);
+            if trial && response.get("trial_releases").is_some() {
+                response["trial_releases"] = json!([]);
+            }
+            for key in [
+                "update_release",
+                "setup_release",
+                "gameday_setup_release",
+                "refine_setup_release",
+            ] {
+                response.as_object_mut().unwrap().remove(key);
+            }
         }
         Ok(Json(response))
     })

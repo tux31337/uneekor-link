@@ -303,6 +303,7 @@
                     link.onclick = () => link.select();
                     panel('일회용 초대 링크', el('p', '', kst(result.expires_ms).slice(0, 19) + ' KST까지 유효합니다. 본인 확인 후 개별 채널로 전달하세요. 닫으면 다시 볼 수 없습니다.'), link);
                 } else if (result.recovery) showCodes(result.recovery);
+                else if (result.permission_policy) openPanel('permission-policy');
                 else openPanel('admins');
             } catch (err) {
                 error.textContent = errorText(err);
@@ -370,15 +371,49 @@
                     {addresses,version:data.version}, 'PUT');
             }, 'primary')];
     }
+    function permissions({policy, history}) {
+        const labels = {status:'PC 및 장비 상태 조회', launcher_open:'런처 열기', window:'최소화·최대화',
+            game_start:'게임 실행', game_stop:'게임 종료', download:'게임 다운로드', install:'설치·업데이트', launcher_exit:'런처 완전 종료'};
+        const rules = {blocked:'전체 차단', owner_choice:'Owner 선택', allowed:'기본 허용'};
+        const accounts = {StrictAccountMatch:'동일 계정만', ApprovedOwner:'다른 계정은 PC 승인 필요'};
+        const account = options(accounts, policy.account);
+        const fields = Object.entries(labels).map(([key,label]) => [key,label,options(rules,policy.rules[key])]);
+        const diff = (before, after) => [
+            ...(before.account !== after.account ? ['원격 관리 계정 ' + accounts[before.account] + ' → ' + accounts[after.account]] : []),
+            ...fields.filter(([key]) => before.rules[key] !== after.rules[key])
+                .map(([key,label]) => label + ' · ' + rules[before.rules[key]] + ' → ' + rules[after.rules[key]]),
+        ];
+        const next = () => ({version:policy.version, account:account.value, rules:Object.fromEntries(fields.map(([key,,select]) => [key, select.value]))});
+        const apply = button('변경 내용 확인', () => {
+            const updated = next();
+            confirmChange('권한 정책 변경', diff(policy,updated).join(' / ') +
+                ' · 즉시 반영되며 대기 명령과 이전 확인이 만료됩니다.', '/permission-policy', {policy:updated}, 'PUT');
+        }, 'primary');
+        apply.disabled = true;
+        const row = (title, select) => {
+            select.onchange = () => { apply.disabled = !diff(policy,next()).length; };
+            return el('label','web-row',el('div','',title),select);
+        };
+        return [el('strong','','서비스 권한 정책 · 버전 ' + policy.version),
+            el('p','','전체 차단은 Owner에게도 적용됩니다. 기본 허용에서 Owner 선택으로 변경하면 기존 Member의 해당 권한이 해제됩니다. 기본 허용은 새 승인에만 적용됩니다.'),
+            row('원격 관리 계정',account), ...fields.map(([,label,select]) => row(label,select)),
+            el('p','','게임 제어에는 상태 조회가, 설치·업데이트에는 다운로드가 필요합니다. PC 등록 해제와 공유 관리는 Owner 전용입니다.'),
+            apply,el('strong','','최근 변경 이력'),
+            ...(history.length ? history.map(entry => el('div','web-row',el('div','',
+                el('strong','', '버전 ' + entry.current.version + ' · ' + entry.actor + ' · ' + reasons[entry.reason]),
+                el('p','',kst(entry.at_ms).slice(0,19) + ' KST'), ...diff(entry.previous,entry.current).map(line => el('p','',line)))))
+                : [el('p','','저장된 변경이 없습니다.')])];
+    }
     async function openPanel(view) {
         const content = el('div', 'web-content');
-        const choices = {admins:'관리자 관리','access-rules':'접근 설정',audit:'감사 이력'};
+        const choices = {admins:'관리자 관리','access-rules':'접근 설정','permission-policy':'권한 정책',audit:'감사 이력'};
         panel(choices[view], el('div', 'web-tabs', ...Object.entries(choices).map(([key, label]) =>
             button(label, () => openPanel(key), key === view ? 'primary' : ''))), content);
         try {
             const data = await api('/' + view);
             if (!content.isConnected) return;
             if (view === 'admins') content.append(...members(data));
+            else if (view === 'permission-policy') content.append(...permissions(data));
             else if (view === 'access-rules') content.append(...networks(data));
             else for (const entry of data) content.append(el('div', 'web-row',
                 el('div', '', el('strong', '', [entry.actor || '미인증',entry.action,entry.target,entry.status,reasons[entry.reason]].filter(Boolean).join(' · ')),

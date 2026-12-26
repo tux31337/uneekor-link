@@ -61,7 +61,15 @@ async fn session(
     )
     .await?;
     for (command_id, result) in journal.pending()? {
-        send(&mut socket, FromAgent::Finished { command_id, result }).await?;
+        send(
+            &mut socket,
+            FromAgent::Finished {
+                command_id,
+                result,
+                occupancy: None,
+            },
+        )
+        .await?;
     }
     let mut offered = None;
     let mut heartbeat = tokio::time::interval(Duration::from_secs(HEARTBEAT_SECS));
@@ -114,7 +122,7 @@ async fn session(
                                 outcome
                             }
                         };
-                        send(&mut socket, FromAgent::Finished { command_id, result: outcome }).await?;
+                        send(&mut socket, FromAgent::Finished { command_id, result: outcome, occupancy: None }).await?;
                     }
                     FromServer::ResultAck { command_id } => {
                         journal.acknowledge(&command_id)?;
