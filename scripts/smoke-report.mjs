@@ -60,6 +60,10 @@ try {
         if (mode === 'lost') return res.destroy();
         if (mode === 'expired') return res.writeHead(401).end();
         if (mode === 'missing') return res.writeHead(404).end(JSON.stringify({key:'error-oldmyuneekor-member-not-found'}));
+        if (mode === 'no-profile' || mode === 'no-session') {
+            const key = mode === 'no-profile' ? 'error-oldmyuneekor-member-not-found' : 'error-oldmyuneekor-session-not-found';
+            return res.writeHead(404).end(JSON.stringify({data:{errors:{key}}}));
+        }
         const value = req.url.endsWith('/shots') ? { shot_ids: body.shots.map(() => mode === 'duplicate' ? '1' : String(++next)) }
             : req.url.endsWith('/session') ? { session_id: String(++session) } : report;
         res.writeHead(201).end(JSON.stringify(value));
@@ -92,6 +96,9 @@ try {
     assert.deepEqual(calls[0],{name:'Test'});
     assert.equal(calls[1].club,'0');
     assert.equal(calls[3].club,'24');
+    assert.equal(calls[1].client_session_id,'500');
+    assert.equal(calls[3].client_session_id,'524');
+    assert.equal(calls[4].shots[0].client_session_id,'524');
     assert.equal(calls[3].club_type,'3');
     assert.deepEqual(calls[2].shots.map(s=>s.client_shot_id),['1','3']);
     assert.deepEqual(calls[2].shots[0],{client_session_id:calls[1].client_session_id,client_shot_id:'1',show:1,type:'pullhook',shot_type:'normal',
@@ -118,6 +125,12 @@ try {
     await stop(server.child);
     await start();
     assert.deepEqual(await client.createReportJob(data),done);
+    const boundary = input();
+    boundary.sessions.push({...boundary.sessions[0],id:Number.MAX_SAFE_INTEGER,shots:[{...shot,id:2,clubId:'PUTTER',isPutt:true}]});
+    await until((await client.createReportJob(boundary)).job_id,'done');
+    assert.equal(calls.at(-4).client_session_id,'500');
+    assert.equal(calls.at(-2).client_session_id,'900719925474099140');
+    assert.equal(calls.at(-1).shots[0].client_session_id,calls.at(-2).client_session_id);
     mode='expired';
     const big = input(Array.from({length:101},(_,i)=>({...shot,id:i+1,isPutt:true,clubId:'PUTTER'})));
     const job = await client.createReportJob(big);
@@ -128,8 +141,12 @@ try {
     assert.equal(calls.at(-2).shots.length,100);
     assert.equal(calls.at(-1).shots.length,1);
     assert.equal(calls.at(-1).shots[0].shot_type,'putting');
-    mode='missing';
-    await until((await client.createReportJob(input())).job_id,'profile_missing');
+    for (mode of ['missing','no-profile','no-session']) {
+        await until((await client.createReportJob(input())).job_id,mode === 'no-session' ? 'failed' : 'profile_missing');
+    }
+    // Isolate the crash/replay cases from the 12 submissions per 10 seconds above.
+    await stop(server.child);
+    await start();
     for (mode of ['lost','duplicate','hold']) {
         release=undefined;
         const body=input([shot,{...shot,id:2}]);
