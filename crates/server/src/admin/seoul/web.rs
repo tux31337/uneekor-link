@@ -328,9 +328,8 @@ struct Operation<'a> {
 }
 
 async fn handle(
-    State(web): State<Arc<Web>>,
+    State((web, app)): State<(Arc<Web>, App)>,
     Extension(source): Extension<Source>,
-    Extension(app): Extension<App>,
     route: MatchedPath,
     Path(params): Path<HashMap<String, String>>,
     headers: HeaderMap,
@@ -433,9 +432,8 @@ pub(in crate::admin) fn routes(data: Router, web: Arc<Web>, app: App) -> Router 
         .route("/audit", get(handle))
         .route("/access-rules", get(handle).merge(put(handle)))
         .route("/permission-policy", get(handle).merge(put(handle)))
-        .layer(Extension(app))
         .layer(DefaultBodyLimit::max(4096))
-        .with_state(web.clone())
+        .with_state((web.clone(), app))
         .route(
             "/web.js",
             get(|| async {

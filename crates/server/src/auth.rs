@@ -2,6 +2,8 @@ use super::*;
 use reqwest::{Client, Url};
 use serde::Deserialize;
 
+pub const COMPANY_ACCOUNT_URL: &str = "https://api-v2.golfsvc.com/v2/accounts/info";
+
 pub enum Auth {
     Development {
         app: String,
@@ -54,7 +56,7 @@ fn accepts_login(endpoint: &Url, token: &str) -> bool {
     let local_secret = token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit());
     !token.is_empty()
         && token.len() <= 3500
-        && !(endpoint.as_str() == "https://api-v2.golfsvc.com/v2/accounts/info" && local_secret)
+        && !(endpoint.as_str() == COMPANY_ACCOUNT_URL && local_secret)
 }
 
 impl Info {
@@ -117,6 +119,10 @@ pub fn bearer(headers: &HeaderMap) -> ApiResult<&str> {
         .ok_or_else(unauthorized)
 }
 
+fn client_id(headers: &HeaderMap) -> Option<&str> {
+    headers.get("client-id").and_then(|v| v.to_str().ok())
+}
+
 // Keep only the two fields needed for revalidation. Never serialize a login.
 #[derive(Clone)]
 pub struct Login {
@@ -125,15 +131,21 @@ pub struct Login {
 }
 
 impl Login {
+    pub fn from_bearer(headers: &HeaderMap) -> ApiResult<Self> {
+        Self::from_headers(headers, bearer(headers)?)
+    }
+
     pub fn from_headers(headers: &HeaderMap, token: &str) -> ApiResult<Self> {
-        let client_id = headers
-            .get("client-id")
-            .and_then(|v| v.to_str().ok())
-            .ok_or_else(unauthorized)?;
         Ok(Self {
-            client_id: client_id.into(),
+            client_id: client_id(headers).ok_or_else(unauthorized)?.into(),
             token: token.into(),
         })
+    }
+
+    pub fn authorize(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        request
+            .header("client-id", &self.client_id)
+            .header("access-token", &self.token)
     }
 
     pub async fn owner(&self, auth: &Auth) -> ApiResult<String> {
@@ -274,19 +286,12 @@ impl Auth {
             return Err(unauthorized());
         };
         let _slot = http_slots.try_acquire().map_err(|_| ApiError::busy())?;
-        self.verify_identity(
-            bearer(headers)?,
-            headers.get("client-id").and_then(|v| v.to_str().ok()),
-        )
-        .await
+        self.verify_identity(bearer(headers)?, client_id(headers))
+            .await
     }
 
     pub async fn owner(&self, headers: &HeaderMap) -> ApiResult<String> {
-        self.check(
-            bearer(headers)?,
-            headers.get("client-id").and_then(|h| h.to_str().ok()),
-        )
-        .await
+        self.check(bearer(headers)?, client_id(headers)).await
     }
 
     async fn check(&self, token: &str, client_id: Option<&str>) -> ApiResult<String> {
@@ -352,6 +357,24 @@ impl Auth {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bearer_login_requires_both_headers_and_only_forwards_the_account_pair() {
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, "Bearer test-token".parse().unwrap());
+        assert!(Login::from_bearer(&headers).is_err());
+        headers.insert("client-id", "test-client".parse().unwrap());
+        let login = Login::from_bearer(&headers).unwrap();
+        let request = login
+            .authorize(Client::new().post("https://localhost/report"))
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["client-id"], "test-client");
+        assert_eq!(request.headers()["access-token"], "test-token");
+        assert!(!request.headers().contains_key(AUTHORIZATION));
+        headers.remove(AUTHORIZATION);
+        assert!(Login::from_bearer(&headers).is_err());
+    }
 
     #[test]
     fn trial_and_pc_tokens_stay_out_of_the_company_api() {

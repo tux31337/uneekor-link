@@ -12,7 +12,7 @@ struct Confirm {
 }
 
 async fn actor(app: &App, headers: &HeaderMap) -> ApiResult<(Actor, Option<Recipient>)> {
-    let login = Login::from_headers(headers, auth::bearer(headers)?)?;
+    let login = Login::from_bearer(headers)?;
     let identity = app.auth.identity(headers).await?;
     Ok((
         Actor {
@@ -32,7 +32,7 @@ fn verified(recipient: Option<Recipient>) -> ApiResult<Recipient> {
 }
 
 async fn list(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let login = Login::from_headers(&headers, auth::bearer(&headers)?)?;
+    let login = Login::from_bearer(&headers)?;
     let identity = app.auth.identity(&headers).await?;
     let available = identity.recipient.is_some() && app.auth.controller_key().is_some();
     let token = headers

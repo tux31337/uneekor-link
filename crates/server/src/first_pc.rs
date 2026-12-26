@@ -52,7 +52,7 @@ impl Controller {
         let device = req.device_id.clone();
         let account = owner.to_string();
         let mut phone = Self {
-            login: Login::from_headers(headers, auth::bearer(headers)?)?,
+            login: Login::from_bearer(headers)?,
             version: app_version(headers),
             account: account.clone(),
             token,
@@ -273,7 +273,7 @@ pub async fn create(
     Json(input): Json<Create>,
 ) -> ApiResult<Json<Value>> {
     pairing::validate_name(&input.name)?;
-    let launcher = Login::from_headers(&headers, auth::bearer(&headers)?)?;
+    let launcher = Login::from_bearer(&headers)?;
     let owner = launcher.owner(&app.auth).await?;
     app.with_hub(move |hub| {
         if hub.store.has_devices(&owner)? {
@@ -310,7 +310,7 @@ pub async fn cancel(
     headers: HeaderMap,
     Json(input): Json<Scan>,
 ) -> ApiResult<StatusCode> {
-    let launcher = Login::from_headers(&headers, auth::bearer(&headers)?)?;
+    let launcher = Login::from_bearer(&headers)?;
     let owner = launcher.owner(&app.auth).await?;
     let qr = digest(&input.qr);
     app.with_hub(move |hub| {
@@ -331,7 +331,7 @@ pub async fn preview(
     headers: HeaderMap,
     Json(input): Json<Scan>,
 ) -> ApiResult<Json<Value>> {
-    let phone = Login::from_headers(&headers, auth::bearer(&headers)?)?;
+    let phone = Login::from_bearer(&headers)?;
     let owner = phone.owner(&app.auth).await?;
     let qr = digest(&input.qr);
     app.with_hub(move |hub| {
@@ -355,7 +355,7 @@ pub async fn confirm(
     headers: HeaderMap,
     Json(input): Json<Confirm>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let phone = Login::from_headers(&headers, auth::bearer(&headers)?)?;
+    let phone = Login::from_bearer(&headers)?;
     let owner = phone.owner(&app.auth).await?;
     let qr = digest(&input.qr);
     let controller = digest(&input.controller_token);

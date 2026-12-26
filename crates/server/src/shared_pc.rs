@@ -438,7 +438,7 @@ async fn preview(
 ) -> ApiResult<Json<Value>> {
     let name = input.controller_name.unwrap_or_else(|| "휴대폰".into());
     pairing::validate_name(&name)?;
-    let login = Login::from_headers(&headers, auth::bearer(&headers)?)?;
+    let login = Login::from_bearer(&headers)?;
     let identity = app.auth.identity(&headers).await?;
     let qr = digest(&input.qr);
     let known = controller(&headers);
@@ -489,7 +489,7 @@ async fn request(
     headers: HeaderMap,
     Json(input): Json<Application>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let login = Login::from_headers(&headers, auth::bearer(&headers)?)?;
+    let login = Login::from_bearer(&headers)?;
     let account = login.owner(&app.auth).await?;
     let phone = digest(&input.controller_token);
     let qr = digest(&input.qr);
@@ -619,7 +619,7 @@ async fn decide(
 
 impl ControllerActor {
     async fn verify(app: &App, headers: &HeaderMap) -> ApiResult<Self> {
-        let login = Login::from_headers(headers, auth::bearer(headers)?)?;
+        let login = Login::from_bearer(headers)?;
         Ok(Self {
             account: login.owner(&app.auth).await?,
             phone: controller(headers).ok_or_else(denied)?,
