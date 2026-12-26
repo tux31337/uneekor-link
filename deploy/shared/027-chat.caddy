@@ -1,0 +1,20 @@
+        handle_path /shared/027/* {
+            @trialPost {
+                method POST
+                path_regexp ^/v1/(assistant|chats/sync|report-devices|report-requests(/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?|report-jobs(/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/(stop|resume))?)$
+            }
+            handle @trialPost {
+                request_body {
+                    max_size 2097152
+                }
+                reverse_proxy 127.0.0.1:8791
+            }
+            @trialGet {
+                method GET
+                path_regexp ^/v1/(report-requests|report-jobs/(by-key/)?[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$
+            }
+            handle @trialGet {
+                reverse_proxy 127.0.0.1:8791
+            }
+            respond 404
+        }
