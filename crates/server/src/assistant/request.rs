@@ -74,23 +74,40 @@ fn soften(text: &str) -> &str {
     strip_any(text, ["좀", "한번"]).unwrap_or(text)
 }
 
-/// `true` marks "얼마나 나가?" or "몇 미터야?", which ask for a distance without naming one.
-pub(super) fn read(text: &str) -> Option<(bool, &str)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Request {
+    Create,
+    Distance,
+    Other,
+}
+
+pub(super) fn read(text: &str) -> Option<(Request, &str)> {
     let text = soften(text);
     let Some(rest) = question(text) else {
-        return ask(text).map(|rest| (false, rest));
+        let rest = ask(text)?;
+        let kind = if strip_any(text, ["만들어", "생성해", "작성해"]).is_some() {
+            Request::Create
+        } else {
+            Request::Other
+        };
+        return Some((kind, rest));
     };
     let asked = &text[..text.len() - rest.len()];
     let distance = !asked.starts_with("어떻게")
         && ["나가", "나갔", "날아", "몇미터"]
             .iter()
             .any(|word| asked.contains(word));
+    let kind = if distance {
+        Request::Distance
+    } else {
+        Request::Other
+    };
     if ["는지", "인지", "떤지"]
         .iter()
         .any(|end| asked.ends_with(end))
     {
         // "얼마나 되는지 알려줘" is a single request.
-        return Some((distance, ask(soften(rest)).unwrap_or(rest)));
+        return Some((kind, ask(soften(rest)).unwrap_or(rest)));
     }
-    Some((distance, rest))
+    Some((kind, rest))
 }

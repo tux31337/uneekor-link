@@ -1,4 +1,4 @@
-use link_protocol::assistant::{Interpretation, Metric, MAX_PERIOD_DAYS};
+use link_protocol::assistant::{Intent, Interpretation, Metric, MAX_PERIOD_DAYS};
 use link_server::assistant::{interpret, try_interpret, Refusal};
 use serde::Deserialize;
 use serde_json::Value;
@@ -464,12 +464,57 @@ fn neighbouring_words_are_not_read_as_another_word() {
         // 30일 + 전체 클럽, not 30일 전
         ("30일 전체 클럽 평균 캐리", 30, "all"),
     ] {
-        let Interpretation::Ready { args, .. } = interpret(message) else {
+        let Interpretation::Ready(Intent::GetReport(args)) = interpret(message) else {
             panic!("{message}");
         };
         assert_eq!(args.period_days, days, "{message}");
         assert_eq!(args.filters.club, club, "{message}");
         assert_eq!(args.filters.metric, Metric::Carry, "{message}");
+    }
+}
+
+#[test]
+fn power_u_needs_one_explicit_creation_request_and_only_supported_filters() {
+    let create = |period_days, club: Option<&str>| {
+        Interpretation::Ready(Intent::CreateReport {
+            period_days,
+            club: club.map(str::to_owned),
+        })
+    };
+    assert_eq!(interpret("파워유리포트 생성해줘"), create(None, None));
+    assert_eq!(
+        interpret("최근 30일 7번 아이언 Power-U 만들어줘"),
+        create(Some(30), Some("IRON7"))
+    );
+    assert_eq!(
+        interpret("혹시 power u 90일치 좀 작성해줘"),
+        create(Some(90), None)
+    );
+    for message in [
+        "파워유 리포트",
+        "파워유 보여줘",
+        "파워유 생성해줘 취소",
+        "파워유 생성해줘 만들지마",
+        "Power-U 리포트 두 개 만들어줘",
+        "Power-U 파워유 생성해줘",
+        "Power-U 7일 10일 생성해줘",
+        "파워유 7일 캐리 만들어줘",
+        "7일 평균 리포트 Power-U 만들어줘",
+        "파워유 만들어줘 공유해줘",
+        "파워유 생성해줘 게임데이 켜줘",
+        "파워유 작성해줘 생성해줘",
+        "파워유 드라이버 말고 7번 아이언으로 30일 만들어줘",
+        "파워유 7일 말고 14일 생성해줘",
+        "0일 Power-U 만들어줘",
+        "최근 91일 Power-U 만들어줘",
+        "최근 13주 Power-U 만들어줘",
+        "다른 계정 파워유 생성해줘",
+        "파워유 3 0일 만들어줘",
+        "파워유 7번 아이언 쓱 만들어줘",
+        "파워유 7번 아이언 드라이버 생성해줘",
+        "파워유 7일 생성해줘 https://example.invalid",
+    ] {
+        assert_eq!(interpret(message), Interpretation::Unsupported, "{message}");
     }
 }
 
@@ -480,7 +525,7 @@ fn a_distance_question_needs_a_club() {
         ("최근 2주 3번 우드 얼마나 나갔는지 알려줘", 14, "WOOD3"),
         ("클럽별로 최근 30일 얼마나 날아가?", 30, "all"),
     ] {
-        let Interpretation::Ready { args, .. } = interpret(message) else {
+        let Interpretation::Ready(Intent::GetReport(args)) = interpret(message) else {
             panic!("{message}");
         };
         assert_eq!(args.period_days, days, "{message}");
@@ -528,7 +573,7 @@ fn dates_ranges_and_partial_lengths_are_not_periods() {
 fn a_softener_is_read_once_and_only_before_the_request() {
     assert!(matches!(
         interpret("2주 5번 아이언 캐리 좀 알려줘"),
-        Interpretation::Ready { .. }
+        Interpretation::Ready(Intent::GetReport(_))
     ));
     for message in [
         "2주 좀 5번 아이언 캐리",
@@ -556,7 +601,7 @@ fn a_possible_value_per_day_is_not_read_as_one_day() {
         "오늘 평균 캐리",
         "최근 1일 평균 캐리",
     ] {
-        let Interpretation::Ready { args, .. } = interpret(message) else {
+        let Interpretation::Ready(Intent::GetReport(args)) = interpret(message) else {
             panic!("{message}");
         };
         assert_eq!(args.period_days, 1, "{message}");
@@ -606,7 +651,8 @@ fn one_change_of_period_or_club_waits_for_confirmation() {
 #[test]
 fn days_never_turn_into_a_club_number() {
     for n in 1..=MAX_PERIOD_DAYS {
-        let Interpretation::Ready { args, .. } = interpret(&format!("최근 {n}일 평균 캐리"))
+        let Interpretation::Ready(Intent::GetReport(args)) =
+            interpret(&format!("최근 {n}일 평균 캐리"))
         else {
             panic!("{n}일");
         };
@@ -646,7 +692,10 @@ fn unknown_text_anywhere_prevents_a_match() {
 #[test]
 fn long_messages_are_rejected_instead_of_truncating_a_possible_cancellation() {
     let message = format!("7일 리포트{}", " ".repeat(250));
-    assert!(matches!(interpret(&message), Interpretation::Ready { .. }));
+    assert!(matches!(
+        interpret(&message),
+        Interpretation::Ready(Intent::GetReport(_))
+    ));
     assert_eq!(
         interpret(&format!("{message} ")),
         Interpretation::Unsupported

@@ -86,7 +86,11 @@
   },
   {
     "expected": {"status":"clarify","missing":["period_days"]},
-    "messages": ["평균 리포트 보여줘", "리포트 만들어줘", "내 연습 기록 평균 보고서 부탁해"]
+    "messages": ["평균 리포트 보여줘", "내 연습 기록 평균 보고서 부탁해"]
+  },
+  {
+    "expected": {"status":"clarify","missing":["report_kind"]},
+    "messages": ["리포트 만들어줘"]
   },
   {
     "expected": {"status":"clarify","missing":["period_days"],"args":{"aggregation":"average","club":"DRIVER","metric":"carry"}},

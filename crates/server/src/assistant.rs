@@ -3,6 +3,7 @@ mod block;
 mod clubs;
 mod request;
 
+use self::request::Request;
 use link_protocol::assistant::{
     Aggregation, Intent, Interpretation, Metric, Missing, Reason, ReportArgs, ReportFilters,
     MAX_PERIOD_DAYS,
@@ -174,12 +175,11 @@ enum Term {
     /// A bare "거리": both distances, or just a noun in "캐리 평균 거리".
     Distance,
     Report,
+    PowerU,
     Average,
     /// "기간은", "클럽은", "지표는" in front of a condition.
     Label(Kind),
-    Request {
-        distance: bool,
-    },
+    Request(Request),
     Action,
     /// "말고", "대신", "아니고" between two conditions.
     Change,
@@ -206,6 +206,9 @@ fn read_term(text: &str) -> Option<(Term, &str)> {
     if let Some(rest) = strip_any(text, ["리포트", "레포트", "보고서", "report"]) {
         return Some((Term::Report, rest));
     }
+    if let Some(rest) = strip_any(text, ["파워유", "power-u", "poweru"]) {
+        return Some((Term::PowerU, rest));
+    }
     if let Some(rest) = strip_any(
         text,
         [
@@ -219,8 +222,8 @@ fn read_term(text: &str) -> Option<(Term, &str)> {
     ) {
         return Some((Term::Average, rest));
     }
-    if let Some((distance, rest)) = request::read(text) {
-        return Some((Term::Request { distance }, return_yo(text, rest)));
+    if let Some((request, rest)) = request::read(text) {
+        return Some((Term::Request(request), return_yo(text, rest)));
     }
     if let Some(rest) = strip_any(text, ACTIONS.split(' ')) {
         return Some((Term::Action, rest));
@@ -324,9 +327,9 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
     let mut club = None;
     let mut metric = None;
     let mut report = false;
+    let mut power_u = false;
     let mut average = false;
-    let mut acted = false;
-    let mut distance_asked = false;
+    let mut action = None;
     let mut changed = false;
     let mut replaced = (None, None);
 
@@ -347,7 +350,7 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
         });
         let accepts_particle = !matches!(
             term,
-            Term::Particle | Term::Request { .. } | Term::Action | Term::Change
+            Term::Particle | Term::Request(_) | Term::Action | Term::Change
         );
         let kind = match term {
             Term::Days { .. } => Some(Kind::Period),
@@ -367,7 +370,7 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
             }
         }
         let is_recent = matches!(term, Term::Recent);
-        let is_request = matches!(term, Term::Request { .. });
+        let is_request = matches!(term, Term::Request(_));
         let is_average = matches!(term, Term::Average);
         match term {
             Term::Days {
@@ -382,13 +385,11 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
             Term::Distance if metric.is_none() => metric = Some(Metric::Summary),
             Term::Distance if after_average => (),
             Term::Report if !report => report = true,
+            Term::PowerU if !power_u => power_u = true,
             Term::Average if !average => average = true,
-            Term::Request { distance } if !acted => {
-                acted = true;
-                distance_asked = distance;
-            }
-            Term::Action if !acted => {
-                acted = true;
+            Term::Request(request) if action.is_none() => action = Some(request),
+            Term::Action if action.is_none() => {
+                action = Some(Request::Other);
                 unknown = true;
             }
             Term::Change if !changed => {
@@ -416,7 +417,7 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
 
     // "드라이버 얼마나 나가?" asks for that club's average. Without a club, "얼마나 나갔어?"
     // may ask how often the user went out.
-    average |= distance_asked && club.is_some() && metric.is_none();
+    average |= action == Some(Request::Distance) && club.is_some() && metric.is_none();
 
     match expected {
         // A change with no replacement.
@@ -431,12 +432,36 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
     if same || (changed && days.is_none()) || (per_day && average) {
         return Err(Refusal::Blocked);
     }
-    let enough = report || metric.is_some() || (average && (days.is_some() || club.is_some()));
     // Thanks without a request may refer to an earlier answer.
-    if unknown || !enough || (thanked && !acted) {
+    if unknown || (thanked && action.is_none()) {
+        return Err(Refusal::Unknown);
+    }
+    if power_u {
+        // Never turn a lookup, correction or mixed request into an upload proposal.
+        if action != Some(Request::Create) || changed || average || metric.is_some() {
+            return Err(Refusal::Blocked);
+        }
+        return Ok(Interpretation::Ready(Intent::CreateReport {
+            period_days: days,
+            club,
+        }));
+    }
+    let enough = report || metric.is_some() || (average && (days.is_some() || club.is_some()));
+    if !enough {
         return Err(Refusal::Unknown);
     }
     let explicit_filter = club.is_some() || metric.is_some();
+    if report
+        && !average
+        && !explicit_filter
+        && days.is_none()
+        && matches!(action, None | Some(Request::Create))
+    {
+        return Ok(Interpretation::Clarify {
+            missing: [Missing::ReportKind],
+            args: None,
+        });
+    }
     let filters = ReportFilters {
         aggregation: Aggregation::Average,
         club: club.unwrap_or_else(|| "all".into()),
@@ -458,9 +483,6 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
             candidate: args,
         }
     } else {
-        Interpretation::Ready {
-            intent: Intent::GetReport,
-            args,
-        }
+        Interpretation::Ready(Intent::GetReport(args))
     })
 }

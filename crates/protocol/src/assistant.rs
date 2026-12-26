@@ -1,15 +1,19 @@
 //! Report interpretation only. A match grants no permission to run a PC action or upload shots.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const MAX_PERIOD_DAYS: u8 = 90;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterpretRequest {
+    pub message: String,
+    pub time_zone: String,
+}
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Interpretation {
-    Ready {
-        intent: Intent,
-        args: ReportArgs,
-    },
+    Ready(Intent),
     Clarify {
         missing: [Missing; 1],
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -25,15 +29,23 @@ pub enum Interpretation {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "intent", content = "args", rename_all = "snake_case")]
 pub enum Intent {
-    GetReport,
+    GetReport(ReportArgs),
+    /// Omitted filters leave the selection to the phone. No shots are authorized.
+    CreateReport {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        period_days: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        club: Option<String>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Missing {
     PeriodDays,
+    ReportKind,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

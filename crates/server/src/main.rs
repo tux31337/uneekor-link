@@ -724,6 +724,33 @@ impl IntoResponse for Selection {
     }
 }
 
+async fn interpret(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<
+        Json<link_protocol::assistant::InterpretRequest>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> ApiResult<impl IntoResponse> {
+    app.auth.owner(&headers).await?;
+    let invalid = || ApiError::new(StatusCode::BAD_REQUEST, "invalid_assistant_request");
+    let Json(request) = body.map_err(|_| invalid())?;
+    // Calendar boundaries are calculated on the phone. Never log or echo an invalid body.
+    if request.time_zone.is_empty()
+        || request.time_zone.len() > 64
+        || !request
+            .time_zone
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b))
+    {
+        return Err(invalid());
+    }
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(link_server::assistant::interpret(&request.message)),
+    ))
+}
+
 async fn selected_device(State(app): State<App>, headers: HeaderMap) -> ApiResult<Selection> {
     let account = app.auth.owner(&headers).await?;
     app.with_hub(move |hub| {
@@ -999,7 +1026,10 @@ async fn main() -> anyhow::Result<()> {
     let router = if development {
         Router::new()
     } else if app.auth.shared_pc() {
-        let routes = shared_pc::routes(&limits);
+        let routes = shared_pc::routes(&limits).route(
+            "/v1/assistant",
+            limits.route(Group::Assistant, post(interpret)),
+        );
         let routes = if app.game_download_enabled() {
             routes.merge(shared_pc::game_download::routes(&limits))
         } else {

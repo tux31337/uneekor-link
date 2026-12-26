@@ -5,6 +5,13 @@
             handle @shared {
                 reverse_proxy 127.0.0.1:8789
             }
+            @assistant {
+                method POST
+                path /v1/assistant
+            }
+            handle @assistant {
+                reverse_proxy 127.0.0.1:8789
+            }
             @agentPost {
                 method POST
                 path /v1/pc/updates /v1/pc/transition
