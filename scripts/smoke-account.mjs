@@ -16,6 +16,9 @@ const remote = process.argv.includes('--remote');
 const wpfFirstPc = process.argv.includes('--wpf-first-pc');
 const sharedKit = process.argv.includes('--shared-kit');
 const sharedWpf = sharedKit || process.argv.includes('--shared-wpf');
+const gameUpdate = process.argv[2] === '--shared-wpf' &&
+    /^--game-(download-(release|replay|cache|registration|review|engine|setup)|update(-console)?|install-(service|busy|live|unknown|locked|manual|paused|exclusive|transfer|cancel|corrupt|tamper|handoff|restart|disconnect|reconnect|revoke|granted|replace|pair|recorded|exited|saved))$/.test(process.argv[3]);
+const replaceOwner = gameUpdate && /^--game-(install-(revoke|granted|replace)|download-(engine|setup))$/.test(process.argv[3]);
 const controllers = process.argv[2] === '--controllers';
 const virtualPc = process.argv[2] === '--virtual-pc';
 const deployments = process.argv[2] === '--deployments';
@@ -29,6 +32,14 @@ const app = { access_token: randomUUID(), client_id: randomUUID() };
 const launcher = { access_token: randomUUID(), client_id: randomUUID() };
 const other = { access_token: randomUUID(), client_id: randomUUID() };
 const accounts = new Map([app, launcher, other].map(session => [session.access_token, session.client_id]));
+// The standalone admin trial ships without the game installation tools.
+const { androidUpdater, remoteUpdater } = gameUpdate && process.argv[3] === '--game-download-engine'
+    ? await import('./game-install/remote-updater.mjs')
+    : { androidUpdater: false, remoteUpdater: false };
+const transferControls = process.argv[3] === '--game-download-cache' && process.argv[4] === '--android-controls';
+const android = gameUpdate && /^--game-download-(engine|setup|cache)$/.test(process.argv[3]) &&
+    (transferControls || process.argv[4] === '--android' || androidUpdater)
+    ? (await import('./game-install/android-account.mjs')).androidAccount(accounts) : null;
 const rejected = new Map();
 const apiKey = randomUUID();
 const keyFile = join(scratch, 'key.txt');
@@ -53,18 +64,19 @@ if (admin && controllers && process.argv[4] === '--allow-account-reset') {
 if (admin && controllers && process.argv[4] === '--allow-trial-reset') {
     admin.trialReset = { file: join(scratch, 'admin-trial-reset.key'), token: randomBytes(32).toString('hex') };
 }
-const mockKey = controllers || virtualPc ? join(scratch, 'controller.key') : undefined;
-const mail = mockKey ? (await import('./account-qr/controllers.mjs')).mockMail(accounts, virtualPc) : undefined;
+const mockKey = controllers || virtualPc || replaceOwner ? join(scratch, 'controller.key') : undefined;
+const mail = mockKey ? (await import('./account-qr/controllers.mjs')).mockMail(accounts, virtualPc || replaceOwner) : undefined;
 let virtualTrial, updateTrial;
 const held = [];
 let holdOther = false;
 let authServer, server, origin, port, unsubscribe, otherUnsubscribe, registered, launcherId, client;
 
-async function startServer(binary, windowControlsOnly = false, diagnostics = admin) {
+async function startServer(binary, windowControlsOnly = false, diagnostics = admin, enableGameTrial = gameUpdate) {
     if (deployments && !binary) binary = process.env.LINK_TEST_DEPLOYMENT_SERVER;
     ({ server, port } = await startAccountServer({
         mode: sharedPc ? 'shared-pc' : firstPc ? 'first-pc' : 'account', port, binary, keyFile, ca: root, mockKey, windowControlsOnly,
         gameStart: sharedPc && !remote && (process.argv.includes('--game-start') || noResultDelay),
+        gameUpdate: enableGameTrial,
         updateTrial,
         trustProxy: !selection,
         admin: diagnostics,
@@ -78,7 +90,9 @@ async function startServer(binary, windowControlsOnly = false, diagnostics = adm
 }
 
 async function localTLS(agentRoute = '') {
+    if (android && androidUpdater) await (await import('./game-install/link-trial.mjs')).buildHome();
     await createCertificates();
+    if (android) await (await import('./game-install/android-build.mjs')).buildAndroid();
     await writeFile(keyFile, apiKey);
     for (const key of [admin, admin?.reset, admin?.phoneReset, admin?.memberReset, admin?.accountReset, admin?.trialReset, admin?.virtualPc]) {
         if (key) await writeFile(key.file, key.token, { mode: 0o600 });
@@ -87,6 +101,9 @@ async function localTLS(agentRoute = '') {
     authServer = https.createServer({
         cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')),
     }, (req, res) => {
+        if (android && req.headers['api-key'] === 'local-android-trial') {
+            return android.handle(req, res).catch(() => res.writeHead(400).end());
+        }
         if (virtualTrial && req.url === '/trial/virtual-pc' && req.headers['api-key'] === apiKey) {
             return virtualTrial.handle(req, res);
         }
@@ -658,14 +675,19 @@ try {
         const autoSetup = ['--shared-pc', '--shared-agent', '--shared-wpf', '--controllers'].includes(process.argv[2]) && process.argv[3] === '--auto-setup';
         const games = ['--shared-pc', '--shared-agent', '--shared-wpf'].includes(process.argv[2]) && process.argv.at(-1) === '--game-start';
         const changeKey = admin?.reset || admin?.phoneReset || admin?.memberReset || admin?.accountReset || admin?.trialReset;
-        assert.equal(process.argv.length, 3 + Number(autoSetup) + Number(games) + Number(!!admin) + Number(!!changeKey),
+        const webSnapshot = gameUpdate && process.argv[remoteUpdater || android ? 5 : 4] === '--web-snapshot';
+        const gameOptions = Number(webSnapshot) + Number(!!android || remoteUpdater);
+        if (gameUpdate) assert.equal(process.argv.length, 4 + gameOptions);
+        assert.equal(process.argv.length, 3 + Number(autoSetup) + Number(games) + Number(!!admin) +
+            Number(!!changeKey) + Number(gameUpdate) + gameOptions,
             'PC sharing tests are local only');
         assert.ok(!admin || !remote);
         await localTLS();
         const { checkSharedPc } = sharedWpf
             ? await import('./account-qr/shared-wpf.mjs')
             : await import('./account-qr/shared-pc.mjs');
-        const sharedAccounts = { app, other, launcher, rejected };
+        const sharedAccounts = { app, other, launcher, rejected, gameUpdate,
+            android: android && { ...android, transferControls, port: authServer.address().port } };
         if (sharedKit) {
             const directory = process.env.LINK_SHARED_PC_KIT;
             assert.ok(directory && isAbsolute(directory), 'Set LINK_SHARED_PC_KIT to the extracted test kit');
@@ -686,10 +708,10 @@ try {
         } else {
             const signedInAgain = { ...other, access_token: randomUUID() };
             accounts.set(signedInAgain.access_token, signedInAgain.client_id);
-            await checkSharedPc({ origin, ...sharedAccounts, signedInAgain, mail, admin, restart: async (whileOffline, { windowControlsOnly, disableAdmin } = {}) => {
+            await checkSharedPc({ origin, ...sharedAccounts, signedInAgain, mail, admin, restart: async (whileOffline, { windowControlsOnly, disableAdmin, enableGameTrial = gameUpdate } = {}) => {
                 await stop(server.child);
                 await whileOffline?.();
-                await startServer(undefined, windowControlsOnly, disableAdmin ? null : admin);
+                await startServer(undefined, windowControlsOnly, disableAdmin ? null : admin, enableGameTrial);
             } });
         }
     } else if (wpfFirstPc) {

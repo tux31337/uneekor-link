@@ -12,9 +12,9 @@ import { createLinkClient } from '../../packages/mobile-client/src/index.ts';
 import { root } from '../local-tls.mjs';
 import { launch, scratch, stop, waitFor } from '../processes.mjs';
 import { buildSettings } from './shared-web.mjs';
-import { preparePending } from './shared-agent.mjs';
+import { preparePending, submitWithRetry } from './shared-agent.mjs';
 
-async function connect(pipe, host) {
+export async function connect(pipe, host, timeout) {
     const socket = await waitFor(async () => {
         if (host?.output.error) throw host.output.error;
         if (host && host.child.exitCode !== null) throw new Error('WPF startup failed: ' + host.output.text);
@@ -26,7 +26,7 @@ async function connect(pipe, host) {
             client.destroy();
             if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error;
         }
-    }, 'WPF control pipe');
+    }, 'WPF control pipe', timeout);
     const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
     return async step => {
         socket.write(step + '\n');
@@ -43,7 +43,16 @@ async function connect(pipe, host) {
     };
 }
 
-export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root, directory, app, other, launcher, restart, trial }) {
+async function closeTestWindow(wpf, control) {
+    await control('exit');
+    // The control pipe closes before WPF drains its worker and child process,
+    // removes the temporary service (if present) and releases WebView2.
+    await waitFor(() => wpf.child.exitCode !== null || wpf.child.signalCode !== null,
+        'VerifyWpf ' + wpf.child.pid + ' shutdown', 35000);
+    assert.equal(wpf.child.exitCode, 0, wpf.output.text);
+}
+
+export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root, directory, app, other, launcher, restart, trial, gameUpdate, mail, android }) {
     assert.equal(process.platform, 'win32');
     const home = directory ? join(directory, 'launcher') : process.env.LINK_WPF_DIR;
     assert.ok(home && isAbsolute(home), 'Set LINK_WPF_DIR to an isolated launcher build');
@@ -57,9 +66,44 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
     const Launcher = join(bin, separate ? 'VerifyWpf.exe' : 'UneekorLauncher.exe');
     const config = join(scratch, 'agent.json');
     const env = { LINK_WPF_DIR: home, UNEEKOR_LINK_AGENT_CONFIG: config, LINK_TEST_PIPE: randomUUID() };
-    const extended = !trial && !directory;
+    const extended = !trial && !directory && !gameUpdate;
+    let product;
+    const engine = gameUpdate && /^--game-download-(engine|setup)$/.test(process.argv[3]);
+    await using fixture = engine ? await (await import('../game-install/launcher-install.mjs')).fixture(
+        env, artifacts, process.argv[3].endsWith('setup') ? 'setup' : 'update') : null;
+    if (gameUpdate) {
+        assert.ok(separate && !kit && new URL(origin).hostname === 'localhost');
+        env.LINK_TEST_GAME_UPDATE = '1';
+        if (['--game-download-registration', '--game-download-review'].includes(process.argv[3])) {
+            env.UNEEKOR_LINK_GAMEDAY_DOWNLOAD = '1';
+            env.LINK_TEST_GAMEDAY_SOURCE = 'registration';
+            if (process.argv[3] === '--game-download-review') {
+                const { productReview } = await import('../game-install/product-review.mjs');
+                product = await productReview(env, artifacts);
+            }
+        } else if (process.argv[3] === '--game-download-cache') {
+            env.UNEEKOR_LINK_GAMEDAY_DOWNLOAD = '1';
+            if (android) env.LINK_TEST_ANDROID_DOWNLOAD = '1';
+            env.LINK_TEST_GAMEDAY_CACHE = fileURLToPath(new URL('../../target/qa-025/', import.meta.url));
+        } else if (process.argv[3] === '--game-download-release') {
+            env.UNEEKOR_LINK_GAMEDAY_DOWNLOAD = '1';
+            env.LINK_TEST_GAMEDAY_SOURCE = 'release';
+        }
+        if (process.argv[3].startsWith('--game-install-')) {
+            env.LINK_TEST_INSTALL_TRIAL = process.argv[3].slice('--game-install-'.length);
+            if (env.LINK_TEST_INSTALL_TRIAL === 'service') {
+                assert.equal(process.env.LINK_TEST_PC_SERVICE, 'register-restart-remove');
+                env.LINK_TEST_PC_SERVICE = process.env.LINK_TEST_PC_SERVICE;
+            }
+            for (const name of ['Trial.exe', 'Trial.sig']) {
+                await copyFile(join(test, name), join(scratch, name));
+            }
+        }
+        const { buildHome } = await import('../game-install/link-trial.mjs');
+        await buildHome(!!env.LINK_TEST_ANDROID_DOWNLOAD);
+    }
     const games = extended && process.argv.includes('--game-start');
-    await buildSettings(scratch, { switchAccount: true, gameEvents: games });
+    if (!gameUpdate) await buildSettings(scratch, { switchAccount: true, gameEvents: games });
     if (kit) {
         // Cold starts have no parent web shell. Use a synthetic sibling .env and a conflicting environment value.
         await mkdir(bin, { recursive: true });
@@ -84,6 +128,15 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
     const empty = await boot(false);
     const exitCode = async child => (await once(child, 'exit', { signal: AbortSignal.timeout(10000) }))[0];
     assert.equal(await exitCode(empty.child), 3, 'ordinary startup without credentials');
+    if (extended) {
+        const offline = launch('VerifyWpf', [], env, Launcher);
+        const ui = await connect(env.LINK_TEST_PIPE, offline);
+        await ui('settingsOffline');
+        await ui('exit');
+        await waitFor(() => offline.child.exitCode !== null, 'offline WPF shutdown');
+        assert.equal(offline.child.exitCode, 0);
+        console.log('PASS: sign-in fixture opens settings without an Agent and shows an error without a QR');
+    }
     if (trial) {
         const blocked = await boot(false, ['--initialize']);
         assert.equal(await exitCode(blocked.child), 3, 'no public enrollment');
@@ -92,7 +145,7 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
     const auto = !trial && !directory && process.argv.includes('--auto-setup');
     if (games) await Promise.all([owner.devices(), member.devices()]);
     if (auto) await preparePending(env, origin);
-    const agent = await boot(false, trial || auto ? [] : ['--initialize']);
+    let agent = await boot(false, trial || auto ? [] : ['--initialize']);
     let snapshot, shared;
     const unsubscribe = owner.subscribe(value => { snapshot = value; }, state => {
         if (state === 'disconnected') snapshot = undefined;
@@ -100,13 +153,37 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
     const leave = member.subscribe(value => { shared = value; }, state => {
         if (state === 'disconnected') shared = undefined;
     });
+    await using source = env.LINK_TEST_INSTALL_TRIAL &&
+        await (await import('../game-install/download-source.mjs')).downloadSource(test, env.LINK_TEST_INSTALL_TRIAL);
+    if (source) env.LINK_TEST_DOWNLOAD_PORT = source.port;
+    // A failed assertion must still signal the elevated manager to remove the lab service.
+    let closeServiceWindow;
     try {
         const host = launch('VerifyWpf', [], env, Launcher);
-        const ui = await connect(env.LINK_TEST_PIPE, host);
+        const startupTimeout = env.LINK_TEST_INSTALL_TRIAL === 'service' ? 120000 :
+            env.LINK_TEST_INSTALL_TRIAL ? 45000 : undefined;
+        const ui = await connect(env.LINK_TEST_PIPE, host, startupTimeout);
+        if (env.LINK_TEST_INSTALL_TRIAL === 'service') {
+            closeServiceWindow = () => closeTestWindow(host, ui);
+        }
         await ui('settings');
         const cancelled = await ui('register');
+        if (extended) {
+            await ui('settingsGuards');
+            console.log('PASS: WebView2 rejects foreign origin, page and owner, drops replies after navigation and account switch');
+        }
         await ui('cancel');
         await assert.rejects(owner.previewAccess(cancelled), { status: 404 });
+        if (android) {
+            assert.ok((fixture || env.LINK_TEST_ANDROID_DOWNLOAD) && !trial && !directory && !kit);
+            const { checkAndroid } = await import('../game-install/android-trial.mjs');
+            try {
+                await checkAndroid({ origin, android, ui, device: () => snapshot?.devices[0], fixture, artifacts });
+            } finally {
+                if (host.child.exitCode === null) await closeTestWindow(host, ui);
+            }
+            return;
+        }
         const claim = await ui('register');
         const first = await owner.previewAccess(claim);
         assert.equal(first.intent, 'claim');
@@ -117,6 +194,13 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
         await ui('confirm');
         const device = () => snapshot?.devices[0];
         await waitFor(() => device()?.launcher?.state === 'tray', 'WPF hidden window');
+        if (extended) {
+            const revision = device().launcher.control.software_revision;
+            await ui('sameAccount');
+            await waitFor(() => device()?.launcher?.control?.software_revision &&
+                device().launcher.control.software_revision !== revision, 'new login revision');
+            console.log('PASS: same-account sign-in drops the old settings reply and invalidates product checks');
+        }
         let id = device().id;
         assert.equal(device().role, 'owner');
         assert.equal(device().name, 'Link QA');
@@ -137,6 +221,87 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
         let request = await waitFor(() => snapshot.access[0], 'pending member');
         await owner.decideAccess(request.id, 'approve', a);
         await waitFor(() => shared?.devices[0]?.role === 'member', 'member access');
+        if (gameUpdate) {
+            const { checkGameUpdate } = await import('../game-install/link-trial.mjs');
+            let wpf = host;
+            let control = ui;
+            async function restartAgent(whileOffline) {
+                assert.ok((engine || ['reconnect', 'disconnect'].includes(env.LINK_TEST_INSTALL_TRIAL)) && separate && !kit);
+                const previous = agent.child;
+                const observed = device().launcher.observed_at_ms;
+                const window = wpf.child;
+                const installPid = engine ? window.pid : Number(await control('gameHostPid'));
+                assert.ok(installPid > 0);
+                assert.equal(previous.exitCode, null);
+                await stop(previous);
+                await waitFor(() => device()?.id === id && device().online === false, 'trial Agent offline');
+                await whileOffline();
+                // Reuse the existing configuration and PC credential without enrollment.
+                agent = launch('Agent', [], env, Agent);
+                await waitFor(() => {
+                    if (agent.output.error) throw agent.output.error;
+                    assert.equal(agent.child.exitCode, null, 'Trial Agent exited on reconnect');
+                    const pc = device();
+                    return pc?.id === id && pc.online && pc.launcher?.state === 'normal' &&
+                        pc.launcher.observed_at_ms > observed;
+                }, 'same PC and fresh launcher sample after Agent restart', 25000);
+                assert.equal(device().role, 'owner');
+                assert.notEqual(agent.child.pid, previous.pid);
+                assert.equal(wpf.child, window);
+                assert.equal(window.exitCode, null);
+                if (!engine) assert.equal(Number(await control('gameHostPid')), installPid);
+                return { agent_before: previous.pid, agent_after: agent.child.pid, wpf: window.pid, host: installPid };
+            }
+            async function restartWpf({ job_id, release_id, seq }, crash = false) {
+                assert.ok((env.LINK_TEST_INSTALL_TRIAL || env.LINK_TEST_GAMEDAY_CACHE || product || engine) && separate && !kit);
+                const previous = wpf.child;
+                if (crash) await stop(previous);
+                else await closeTestWindow(wpf, control);
+                // Keep the Agent, server, registration and scratch directory. Only the
+                // test window gets the last job observed by the owner (no lookup ticket).
+                const pipe = randomUUID();
+                wpf = launch('VerifyWpf', [], {
+                    ...env, LINK_TEST_PIPE: pipe, ...(env.LINK_TEST_INSTALL_TRIAL
+                        ? { LINK_TEST_INSTALL_RESUME: JSON.stringify({ job_id, release_id, seq }) } : {}),
+                }, Launcher);
+                control = await connect(pipe, wpf, startupTimeout);
+                assert.notEqual(wpf.child.pid, previous.pid);
+                await control('gameHome');
+                await waitFor(() => device()?.id === id && device().online && device().launcher?.state === 'normal',
+                    'same PC after VerifyWpf restart');
+                assert.equal(agent.child.exitCode, null);
+            }
+            async function replacePhone() {
+                const session = mail.newOwnerSession();
+                const phone = createLinkClient(appOrigin, () => session);
+                assert.equal((await phone.controllers(a)).current_id, null);
+                const token = await mail.replacePhone(owner, a, phone);
+                assert.equal((await owner.controllers(a)).current_id, null);
+                assert.ok((await phone.controllers(token)).current_id);
+                assert.ok((await phone.devices()).devices.some(pc => pc.id === id && pc.role === 'owner' && pc.online));
+                return { session, token };
+            }
+            if (fixture) {
+                await fixture.check({ origin, app, other, id, a, b, ui: step => control(step), device, restartWpf, restartAgent, restart, replacePhone });
+            } else if (process.argv.includes('--game-download-replay')) {
+                const { replayRelease } = await import('../game-install/check-release.mjs');
+                await replayRelease(ui);
+            } else if (product) {
+                await product.check({ origin, app, other, id, a, b, ui, device, restartWpf });
+            } else if (env.LINK_TEST_GAMEDAY_SOURCE === 'registration') {
+                const { checkRegistration } = await import('../game-install/check-release.mjs');
+                await checkRegistration({ origin, app, other, id, a, b, ui, device });
+            } else if (env.LINK_TEST_GAMEDAY_CACHE) {
+                const { checkRecovery } = await import('../game-install/check-release.mjs');
+                await checkRecovery({ origin, app, other, id, a, b, ui, device, restartWpf });
+            } else if (process.argv[3] === '--game-download-release') {
+                const { checkRelease } = await import('../game-install/check-release.mjs');
+                await checkRelease({ origin, app, other, id, a, b, ui, device, restart, WebSocket });
+            } else await checkGameUpdate({ origin, app, other, id, a, b, replacePhone, WebSocket, ui: step => control(step),
+                restart, restartAgent, restartWpf, device, source, install: env.LINK_TEST_INSTALL_TRIAL });
+            if (!closeServiceWindow) await closeTestWindow(wpf, control);
+            return;
+        }
         assert.equal((await third.devices()).devices.length, 0);
         await assert.rejects(third.openLauncher(id, randomUUID(), a), { status: 403 });
         assert.equal(await ui('observe'), 'tray');
@@ -151,15 +316,8 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
         }
         console.log('PASS: masked owner before and during sharing, pending blocked, A approved B, launcher C denied');
 
-        // All three test users share a source address. Honor the server's submission limit.
-        async function submit(client, token, action, key) {
-            const send = () => client.sendCommand(id, action, key, token);
-            try { return await send(); }
-            catch (error) {
-                if (error.status !== 429 || !(error.retryAfterSeconds > 0 && error.retryAfterSeconds <= 10)) throw error;
-                await delay(error.retryAfterSeconds * 1000);
-                return send();
-            }
+        function submit(client, token, action, key) {
+            return submitWithRetry(() => client.sendCommand(id, action, key, token));
         }
         async function control(client, token, action, expected, state) {
             const key = randomUUID();
@@ -415,5 +573,6 @@ export async function checkSharedPc({ origin, appOrigin = origin, agentCa = root
     } finally {
         unsubscribe();
         leave();
+        if (closeServiceWindow) await closeServiceWindow();
     }
 }

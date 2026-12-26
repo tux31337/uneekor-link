@@ -5,8 +5,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Mount the real Link settings component, native queries and WebView bridge without starting
 // the full Next app, which would also initialize unrelated account and update services.
-export async function buildSettings(folder, { switchAccount = false, gameEvents = false } = {}) {
-    const root = fileURLToPath(new URL('../../../uneekor-launcher-web/', import.meta.url)).replaceAll('\\', '/');
+export async function buildSettings(folder, { switchAccount = false, gameEvents = false, web } = {}) {
+    const root = (web ? web + '/' :
+        fileURLToPath(new URL('../../../uneekor-launcher-web/', import.meta.url))).replaceAll('\\', '/');
     const require = createRequire(root + 'package.json');
     const { build } = await import(pathToFileURL(require.resolve('vite')));
     const entry = root + 'src/shared-wpf.tsx';
@@ -58,12 +59,21 @@ export async function buildSettings(folder, { switchAccount = false, gameEvents 
         [software, "export * from './features/software/store/software-run-store'; export * from './features/software/actions/commercial-start';"],
         // Keep the WebView on the test origin and record the routes requested by the real handlers.
         [navigation, `
+            import { useSyncExternalStore } from 'react';
             window.gameRoutes = [];
+            const listeners = new Set();
+            function navigate(method, href) {
+                window.gameRoutes.push(method + ' ' + href);
+                window.history[method + 'State'](null, '', href);
+                for (const notify of listeners) notify();
+            }
             const router = {
-                push: href => window.gameRoutes.push('push ' + href),
-                replace: href => window.gameRoutes.push('replace ' + href),
+                push: href => navigate('push', href),
+                replace: href => navigate('replace', href),
             };
             export const useRouter = () => router;
+            const subscribe = notify => { listeners.add(notify); return () => listeners.delete(notify); };
+            export const usePathname = () => useSyncExternalStore(subscribe, () => window.location.pathname);
         `],
     ]);
     const bundle = await build({

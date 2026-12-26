@@ -154,26 +154,45 @@ export async function checkAgent({ origin, owner, member, app, other, restart })
             // The regular v7 Agent never advertises the Debug-only update capability.
             await restart(() => { latest = shared = undefined; }, { enableGameTrial: true });
             await writeFile(join(scratch, 'test-games'), 'enabled');
-            await waitFor(() => latest?.devices[0]?.supported_actions.includes('gameday.start'), 'v7 Agent');
+            await waitFor(() => latest?.devices[0]?.supported_actions.includes('gameday.stop'), 'v8 Agent');
             const { checkUnsupportedUpdate } = await import('../game-install/link-trial.mjs');
             await checkUnsupportedUpdate(origin, id, app, a.token);
             console.log('PASS: regular v7 Agent rejects GameDay update GET and POST as unsupported_action');
             const products = ['gameday', 'view', 'refine_plus', 'aimy'];
             for (const product of products) {
-                const query = await owner.softwareStatus(id, randomUUID(), a.token);
-                await waitFor(() => latest.recent_commands.find(c => c.id === query.id && c.outcome === 'software_checked'), 'ready');
+                const read = async () => {
+                    const requestKey = randomUUID();
+                    const query = await submitWithRetry(() => owner.softwareStatus(id, requestKey, a.token));
+                    await waitFor(() => latest.recent_commands.find(c => c.id === query.id && c.outcome === 'software_checked'), 'ready');
+                    const detail = await owner.command(query.id, a.token);
+                    const receipt = await waitFor(() => readFile(join(scratch, id, query.id + '.done'), 'utf8').catch(() => null), 'private receipt');
+                    assert.doesNotMatch(receipt, /Selected player|occupancy|products/);
+                    assert.doesNotMatch(JSON.stringify(latest), /Selected player|occupancy/);
+                    return detail.software;
+                };
+                assert.equal((await read()).occupancy.state, 'free');
                 const key = randomUUID();
                 const start = () => owner.startSoftware(id, product, key, a.token);
-                const command = await start();
+                const command = await submitWithRetry(start);
                 const complete = await waitFor(() => latest.recent_commands.find(c => c.id === command.id && c.outcome), product);
                 assert.equal(complete.state, 'succeeded');
                 assert.equal(complete.outcome, product + '_running');
                 assert.ok(complete.observed_at_ms > 0);
                 assert.equal((await submitWithRetry(start)).id, command.id);
                 assert.equal((await owner.command(command.id, a.token)).outcome, complete.outcome);
+                const report = await read();
+                assert.deepEqual(report.occupancy, { state: 'busy', product, players: ['Selected player'], stoppable: true });
+                const stopKey = randomUUID();
+                const close = () => owner.stopSoftware(id, product, report.revision, stopKey, a.token);
+                const closing = await submitWithRetry(close);
+                const closed = await waitFor(() => latest.recent_commands.find(c => c.id === closing.id && c.outcome), product + ' stop');
+                assert.equal(closed.outcome, 'game_stopped');
+                assert.equal((await submitWithRetry(close)).id, closing.id);
+                assert.equal((await owner.command(closing.id, a.token)).state, 'succeeded');
             }
             assert.equal(await readFile(join(scratch, 'starts'), 'utf8'), products.join('\n') + '\n');
-            console.log('PASS: v7 Windows Agent, verified pipe and simulated WPF, all four launches exactly once');
+            assert.equal(await readFile(join(scratch, 'stops'), 'utf8'), products.join('\n') + '\n');
+            console.log('PASS: v8 Windows Agent, private players, verified pipe and simulated WPF, four starts/stops exactly once');
             await restart(() => { latest = shared = undefined; });
             await waitFor(() => latest?.devices[0]?.online && shared?.devices[0]?.online, 'game history recovery');
             assert.ok(!JSON.stringify(shared).includes('.start'));
