@@ -1,10 +1,10 @@
-# 연습 리포트와 PC 문장 해석, Power-U 로컬 중계
+# 연습 리포트와 PC 문장 해석, Power-U 중계
 
-서울 DEV의 [일반 앱 경로](mobile.md#리포트-문장-해석)는 날짜별 리포트 조건, PC 동작과 사용 여부 질문을 해석한다. [027 검수 앱](../work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 전용 경로에서 대화와 휴대폰 요청을 동기화한다. 지정 계정에서 회사 Power-U 1건을 만들고 두 기기에서 같은 결과를 확인했다.
+[서울 통합 DEV](../work/028-unified-dev.md)는 `/shared`에서 날짜별 리포트 조건과 PC 동작을 해석한다. 지정 계정은 기기별 동의 후 대화 동기화와 폰 간 요청을 사용한다. [지정 계정의 새 Power-U 생성](../work/028-unified-dev.md#power-u-추가-생성)은 원본 기기에서 확인한 뒤에만 시작한다.
 
 ## 자연어로 평균 조회
 
-로컬 `shared-pc`의 [해석 계약 0.3.0](../api/assistant.yaml)과 [서울 DEV 1.13.0](../api/openapi.yaml)은 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 027 전용 앱은 지정 계정으로 `POST /shared/027/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
+로컬 `shared-pc`의 [해석 계약 0.3.0](../api/assistant.yaml)과 [서울 DEV 1.13.0](../api/openapi.yaml)은 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
 
 ~~~http
 POST /v1/assistant HTTP/1.1
@@ -51,7 +51,7 @@ Content-Type: application/json
 
 날짜는 `M월 D일`, `YYYY년 M월 D일`, `YYYY-MM-DD`를 받는다. 연도를 생략하면 오늘을 포함해 가장 최근에 해당하는 현지 날짜로 정한다. 명시한 미래 날짜와 유효하지 않은 날짜, 날짜·기간 중복은 조회하지 않는다. 날짜를 지정한 평균에는 최근 30일 연장을 표시하지 않는다.
 
-PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)만 받는다. [모바일 앱](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)은 리포트와 PC 해석을 구분하고, 거절된 문장을 다른 요청으로 바꾸지 않는다. PC 응답의 추가 필드, 입력·계정·대상·권한이 바뀐 뒤의 결과는 폐기한다. 현재 [앱 설정](../../../uneekor-mobileapp/src/data/client/link.ts)의 `pcInterpretationEnabled`는 두 서비스가 모두 로컬일 때만 켜진다. 서울 서버도 제안을 반환하지만 서울에 연결한 앱은 PC 문장에 기존 앱 규칙을 쓴다.
+PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)만 받는다. [모바일 앱](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)은 리포트와 PC 해석을 구분하고, 거절된 문장을 다른 요청으로 바꾸지 않는다. PC 응답의 추가 필드, 입력·계정·대상·권한이 바뀐 뒤의 결과는 폐기한다. 현재 [앱 설정](../../../uneekor-mobileapp/src/data/client/link.ts)의 `pcInterpretationEnabled`는 두 서비스가 모두 로컬이거나 서울 `/shared`와 회사 인증 서버 조합이면 켜진다.
 
 ## 모바일에서 확인할 데이터
 
@@ -65,11 +65,11 @@ PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)�
 | 4. 승인 | **리포트 만들기**를 누르면 승인한 이름과 세션별 `id`·`date`·`ball`·`shots`를 고정한다. | 요청 키와 함께 한 번 접수한다. 최대 100세션·총 2,000샷이다. Link가 원본 세션별로 클럽을 나누어 외부 형식으로 변환한다. 사진·영상은 보내지 않는다. |
 | 5. 진행과 완료 | Link에서 작업 ID·상태·단계·확인한 샷 수와 전체 수를 받는다. 완료 시 `result`에 `report_id`, `url_key`, `url`, `report_cnt`가 온다. | 진행 카드에는 서버가 확인한 수량을 표시한다. 완료 카드의 클럽별 평균 캐리(최대 5종)는 앱에서 계산한다. [열기·공유](../../../uneekor-mobileapp/src/features/agent/model/report-result.ts) 시 같은 계정의 완료 결과를 다시 읽는다. |
 
-[모바일 클라이언트](../../../uneekor-mobileapp/src/data/client/link.ts)는 로컬 주소 쌍과 서울 DEV·회사 REST의 고정 조합을 구분한다. `localReportsEnabled`는 로컬 또는 서울 검수용 `/shared/027` 조합에서만 켜진다. 서울의 `trial_creation`이 `available`이면 검토한 샷의 회사 전송을 승인할 수 있다. `disabled` 또는 상태 미확인은 검토만 허용한다. `used`는 기존 작업의 결과를 확인한다. [Android 모의 검증](../work/report-relay.md#앱과-로컬-중계-검증)에서 중지·재개·열기·공유를 검사했다.
+[모바일 클라이언트](../../../uneekor-mobileapp/src/data/client/link.ts)는 로컬 주소 쌍과 서울 DEV·회사 REST의 고정 조합에서만 `localReportsEnabled`를 켠다. 서울 DEV는 동기화를 켜고 수신함에서 `trial_creation=available`을 받으면 생성 버튼을 활성화한다. 오프라인·필드 누락·`disabled`·`used`이면 전송하지 않는다. [Android 모의 검증](../work/report-relay.md#앱과-로컬-중계-검증)에서 생성·중지·재개·공유를 검사한다.
 
 ## 기기 간 대화와 리포트 요청
 
-[대화 API 0.2.0](../api/chat-sync.yaml)와 [앱 동기화](../../../uneekor-mobileapp/src/features/agent/model/chat-sync.ts)를 참조한다. 루프백에 바인딩한 `shared-pc`에서 `LINK_CHAT_SYNC=1`로 켜고 폰 간 요청에는 `LINK_REPORT_REQUESTS=1`을 추가한다. 로컬은 HTTPS 127.0.0.1 계정과 모의 중계 키를 쓴다. [서울 027 서비스](../../deploy/shared/link-027.service)는 지정 계정의 32바이트 SHA-256 지문과 고정 회사 인증 주소를 요구한다. 중계 키 없이도 요청 수신과 검토가 가능하다. `/shared/027`은 PC 제어 경로를 받지 않는다.
+[대화 API 0.2.0](../api/chat-sync.yaml)와 [앱 동기화](../../../uneekor-mobileapp/src/features/agent/model/chat-sync.ts)를 참조한다. 루프백에 바인딩한 `shared-pc`에서 `LINK_CHAT_SYNC=1`로 켜고 폰 간 요청에는 `LINK_REPORT_REQUESTS=1`을 추가한다. 로컬은 HTTPS 127.0.0.1 계정과 모의 중계 키를 쓴다. [서울 공통 설정](../../deploy/shared/dev.conf)은 `LINK_CHAT_ACCOUNTS_FILE`의 계정별 32바이트 SHA-256 지문과 고정 회사 인증 주소를 요구한다. PC 권한은 대화 열람 권한을 부여하지 않는다.
 
 1. **Agent → 기록 → 대화**에서 기기별로 동기화를 켠다. 새 대화가 대상이고, 기존 대화는 열어서 선택한다. `POST /v1/chats/sync`에 첫 조회는 `{"cursor":0,"changes":[]}`를 보낸다. 비어 있으면 `{"cursor":0,"changes":[],"more":false,"deleted":[],"reset":false}`가 온다. 계정 Bearer와 해당 로그인에 발급된 Client-Id를 함께 보낸다. 앱 설치 ID를 PC 제어 자격과 공유하지 않는다.
 2. 변경 ID와 대화·발화 ID는 UUID다. `add`는 시각과 문장, `answer`는 표시할 결과, `delete`는 대화 ID를 담는다. 한 번에 32개까지 접수하고 다음 순번을 계정별 미전송 목록과 함께 저장한다. 응답 유실 시 같은 ID와 본문을 재전송한다. 삭제 시 서버는 발화와 답변을 지우고 삭제 표시를 유지한다. 폰의 50개 캐시 제한으로 밀려난 대화는 서버에서 삭제하지 않는다. 동기화를 끄면 송수신을 중지하고 서버에 이미 저장한 기록은 유지한다.
@@ -79,9 +79,10 @@ PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)�
 
 ## Power-U 리포트 중계
 
-[중계 API](../api/report-relay.yaml)는 PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다. 서울 DEV 027은 지정 계정의 작업 1건을 접수해 현재 `trial_creation=used`다. 기존 작업을 조회할 수 있고 다른 키로 새로 접수하면 `409 report_trial_limit`을 반환한다. [앱과 로컬 중계 검증](../work/report-relay.md#앱과-로컬-중계-검증)에서는 임시 인증서와 합성 계정을 쓴다.
+[중계 API](../api/report-relay.yaml)는 PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다. 서울 DEV 지정 계정은 승인한 샷으로 생성하고 본인 작업을 조회·중지·재개한다. 이전 결과가 있어도 새 키로 다음 작업을 시작할 수 있다. [앱과 로컬 중계 검증](../work/report-relay.md#앱과-로컬-중계-검증)에서는 임시 인증서와 합성 계정을 쓴다.
 
 1. 사용자가 승인한 [샷 데이터](../work/report-mapping.md)를 확정한다. `POST /v1/report-jobs`에 `request_key`(UUID), `name`, 날짜·볼·샷 배열을 포함한 `sessions`를 보낸다. [실행 예시](../../scripts/smoke-report.mjs)를 참조한다. 정상 접수는 HTTP 202와 `{"job_id":"…","state":"queued","phase":"report","sent":0,"total":3}`이다. 같은 요청이 이미 있으면 그 작업의 최신 상태가 온다.
 2. 응답을 잃으면 `GET /v1/report-jobs/by-key/{key}`로 찾는다. 재전송은 같은 키와 내용으로만 한다. 409는 내용 충돌 또는 별도 진행 작업, 413은 본문 초과다. 422의 `field`는 첫 오류 위치다. 예를 들어 `sessions[0].shots[2].clubSpeed`는 첫 세션 세 번째 샷의 클럽 속도다. 404는 비활성 또는 본인 작업 없음이다.
 3. `queued`, `sending`, `stopping` 동안만 `GET /v1/report-jobs/{id}`로 조회한다. 진행률은 `sent / total`이다. `POST /v1/report-jobs/{id}/stop`은 이미 보낸 요청 결과를 기록한 뒤 멈춘다. `paused`, `auth_required`에서는 유효한 로그인으로 `POST /v1/report-jobs/{id}/resume`을 호출한다. `profile_missing`은 프로필 생성이 필요하다. `failed`와 `unknown`에서는 외부 기록을 확인한다. 재개로 중복 전송하지 않는다.
-4. `done`에서만 result가 열린다. 완료 카드에는 job_id를 남기고 목록과 개수를 갱신한다. 열 때 본인 작업을 다시 읽어 뷰어에 report_id, url_key, name을 전달한다. 공유 창에는 result.url을 그대로 넘긴다. URL과 키를 로그나 채팅에 남기지 않는다.
+4. [첨부 지원 앱](mobile.md#파일-전송과-재시도)은 [서울 DEV](../work/028-unified-dev.md#power-u-샷-첨부-배포) 수신함에서 `trial_creation=available`과 `report_media=true`를 모두 확인한다. 사용자가 파일 포함을 선택하면 샷 등록 뒤 `state=files`에서 원본 폰이 파일을 하나씩 보낸다. `partial`이면 기존 작업의 실패분만 재전송하거나 성공한 첨부까지로 완료할 수 있다. 기존 Link DEV 앱은 측정값만 보낸다.
+5. `done`에서만 result가 열린다. 완료 카드에는 job_id를 남기고 목록과 개수를 갱신한다. 열 때 본인 작업을 다시 읽어 뷰어에 report_id, url_key, name을 전달한다. 공유 창에는 result.url을 그대로 넘긴다. URL과 키를 로그나 채팅에 남기지 않는다.

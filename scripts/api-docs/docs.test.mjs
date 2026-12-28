@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { after, test } from 'node:test';
 import Ajv from 'ajv';
 import SwaggerParser from '@apidevtools/swagger-parser';
+import { parse } from 'yaml';
 import { assets, build } from './build.mjs';
 import { docsServer } from './serve.mjs';
 
@@ -156,6 +157,8 @@ test('v8 adds four stops to the four v7 starts without changing earlier actions'
 });
 
 const ajv = new Ajv({ strict: false, formats: {
+    date: value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))
+        && new Date(value).toISOString().slice(0, 10) === value,
     uuid: /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i, int64: true,
 } });
 const check = (schema, value) => assert.ok(ajv.validate(schema, value), ajv.errorsText());
@@ -324,6 +327,41 @@ test('DEV chat and report jobs expose only the documented methods and paths on s
     assert.match(proxy, /handle @reportFile\s*\{\s*request_body\s*\{\s*max_size 5120000/);
 });
 
+test('the mobile guide renders the shared chat and report contracts with usable examples', async () => {
+    const html = await file('mobile.html');
+    const fields = new Map([...html.matchAll(/<details class="schema"><summary><code>([^<]+)<\/code>[^<]+<\/summary><pre><code>([\s\S]*?)<\/code><\/pre><\/details>/g)]
+        .map(([, route, yaml]) => [route, parse(yaml.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'))]));
+    assert.equal(fields.size, 12);
+    assert.match(html, /href="mobile.html#power-u-생성과-첨부"[^>]*report_media/);
+    assert.ok(html.includes('id="power-u-결과-조회"'));
+    assert.ok(html.includes('report_media=true'));
+    assert.doesNotMatch(html, /서울 미배포|추가 생성 배포본은 측정값만/);
+    for (const name of ['chat-sync', 'report-relay']) {
+        const doc = await SwaggerParser.validate(join(root, 'docs/api/' + name + '.yaml'), { resolve: { external: false } });
+        for (const [path, methods] of Object.entries(doc.paths)) {
+            for (const [method, op] of Object.entries(methods)) {
+                const route = method.toUpperCase() + ' ' + path;
+                const type = method === 'put' ? 'application/octet-stream' : 'application/json';
+                assert.deepEqual(fields.get(route)?.request, op.requestBody?.content[type].schema, route);
+                const success = op.responses[route === 'POST /v1/report-jobs' ? 202 : 200];
+                assert.deepEqual(fields.get(route)?.response, success.content['application/json'].schema, route);
+            }
+        }
+    }
+    assert.doesNotMatch(html, /link-schema:|\/shared\/027|LINK_REPORT_KEY_FILE|LINK_REPORT_LIVE/);
+    const guide = (await read('docs/integration/mobile.md')).split('## 게임 다운로드와 설치')[1];
+    const [batch, chat, request] = blocks(guide, 'json').map(JSON.parse);
+    assert.equal(batch.action, 'enqueue');
+    assert.equal(batch.items[0].action, 'start');
+    assert.match(guide, /gameday-update\?catalog=true/);
+    assert.ok(guide.includes('Link-Download-Queue') && guide.includes('Link-Permission-Revision'));
+    check(fields.get('POST /v1/chats/sync').request, chat);
+    check(fields.get('POST /v1/report-requests').request, request);
+    assert.equal(request.chat_id, chat.changes[0].chat_id);
+    assert.equal(request.turn_id, chat.changes[0].turn_id);
+    assert.ok(guide.includes('trial_creation') && guide.includes('disabled') && guide.includes('available'));
+});
+
 test('only game actions accept a revision, v8 stops require it and occupancy contains display names only', () => {
     const { Submission, SoftwareReport } = api.components.schemas;
     const stop = api.paths['/v1/commands'].post.requestBody.content['application/json'].examples.stopGame.value;
@@ -445,7 +483,9 @@ test('all pages, section anchors and operation links stay inside the static bund
     for (const page of assets.filter(name => name.endsWith('.html'))) {
         const html = await file(page);
         assert.deepEqual([...html.matchAll(/<a class="guide"[^>]+>([^<]+)<\/a>/g)].map(m => m[1]),
-            ['시작하기', '시스템 구조', '모바일 연동', 'Windows 연동', '기기 등록', '권한 관리', '원격 제어', 'Swagger', 'WebSocket', '문제 해결']);
+            ['시작하기', '시스템 구조', '모바일 연동', 'Windows 연동', '기기 등록', '권한 관리', '원격 제어',
+                '게임 다운로드와 설치', '문장 해석과 연습 기록', '대화 동기화', '휴대폰 간 리포트 요청', 'Power-U 생성·첨부·조회',
+                'Swagger', 'WebSocket', '문제 해결']);
         assert.doesNotMatch(html, /\/pilot|시험 계정|USB|first-pc|gameday\.status|createSharedTestClient/i);
         assert.ok(html.includes(spec.info['x-seoul-status']));
         assert.doesNotMatch(html, /서울 미지원|격리 v7|v7 전용 · 서울|게임 실행은 비활성|서울은 조회까지만|link-test\.example\.invalid/);

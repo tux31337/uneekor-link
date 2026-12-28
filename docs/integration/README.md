@@ -4,6 +4,10 @@
 
 ## 개발 환경 준비
 
+**서울 통합 DEV · 2026-12-28** · 모든 기능이 같은 `/shared` 주소를 사용한다. [모바일 연동](mobile.md)에서 기존 앱의 로그인부터 [검수 순서](mobile.md#모바일-연동-검수)까지 확인한다. 기본 API는 [Swagger](../api/openapi.yaml)에서, 아래 기능은 각 연동 안내에서 요청과 응답을 확인한다.
+
+[게임 다운로드와 설치](mobile.md#게임-다운로드와-설치) · [문장 해석과 평균 계산](mobile.md#리포트-문장-해석) · [대화 동기화](mobile.md#대화-동기화) · [휴대폰 간 리포트 요청](mobile.md#휴대폰-간-리포트-요청) · [Power-U 생성과 첨부](mobile.md#power-u-생성과-첨부) · [결과 조회](mobile.md#power-u-결과-조회)
+
 **모바일 연결은 PC 등록 전에도 확인할 수 있다.** [첫 HTTP 요청](mobile.md#로그인과-첫-요청)으로 로그인 상태를 확인한 뒤 [WebSocket 구독](../api/websocket.md#모바일-앱-구독)을 연다. 두 응답에서 `devices`, `access`, `recent_commands` 배열을 받으면 연결에 성공한 것이다.
 
 | 대상 | 준비할 것 |
@@ -20,6 +24,7 @@
 | 기능 | 필요한 조건 |
 | --- | --- |
 | [리포트와 PC 문장 해석](mobile.md#리포트-문장-해석) | 로그인한 앱에서 PC 등록 없이 기간·날짜별 조건, PC 동작 제안과 타석 사용 여부 질문을 해석한다. 평균은 휴대폰에서 계산한다. 해석으로 샷을 전송하거나 PC를 조작하지 않는다. |
+| [Power-U 생성과 첨부](mobile.md#power-u-생성과-첨부) | 지정 계정은 동기화를 켜고 수신함에서 `trial_creation=available`을 확인한다. `report_media=true`이면 지원 앱에서 파일 포함 여부를 선택할 수 있다. 사용자가 원본 기기에서 승인한 뒤에만 전송한다. |
 | 기본 5종 · v4 | 등록된 Owner 또는 승인 Member가 창 열기·최소화·최대화, 창·장비 조회를 사용한다. 버전 생략 시 이 범위로 제한된다. |
 | [계정별 선택 PC](mobile.md#계정별-선택-pc) | 목록의 `selected_device_id`를 같은 계정의 단말 간에 동기화한다. 명령을 보낼 때는 화면에서 확인한 대상의 `device_id`를 지정한다. |
 | [내 명령 이력](mobile.md#내-명령-이력) | 구독의 최근 20건보다 오래된 기록은 페이지 단위로 조회한다. 지금 접근할 수 있는 PC에서 본인이 요청한 명령만 보인다. |
@@ -71,7 +76,7 @@
 | 409 `device_offline`, `launcher_session_changed` | 최신 구독으로 Agent 재접속을 확인한다. 오프라인 명령은 예약되지 않는다. |
 | 409 `command_in_progress` | 진행 중인 다른 명령이 끝난 후 같은 사용자 요청이면 원래 키로 다시 제출한다. |
 | 409 `request_key_conflict`, `unsupported_action` | 원래 키에 연결된 PC·동작과 현재 `supported_actions`를 대조한다. 새 키로 자동 재실행하지 않는다. |
-| 400, 413, 415, 422 | JSON 구문, 4 KiB 제한, `Content-Type: application/json`, 빈 `args`와 UUID를 확인한다. `invalid_name`이면 앞뒤 공백과 제어 문자 없이 1~64자로 지정한다. |
+| 400, 413, 415, 422 | PC 명령은 JSON 구문, 4 KiB 제한, `Content-Type: application/json`, `args`와 UUID를 확인한다. `invalid_name`이면 앞뒤 공백과 제어 문자 없이 1~64자로 지정한다. [Power-U](mobile.md#power-u-생성과-첨부)는 생성 JSON 2 MiB, 파일당 5,120,000바이트와 `application/octet-stream`을 확인한다. |
 | 429 `rate_limited` | 응답 헤더 `Retry-After`의 초 단위 값만큼 기다린다. 헤더가 없으면 재시도 간격을 점차 늘린다. |
 | 500 `internal_error`, 503 `server_busy`, `account_unavailable` | 마지막 명령 ID를 먼저 조회한다. 응답을 받지 못했다면 원래 키를 유지하고 간격을 늘려 재시도한다. |
 | 202 이후 결과가 없음 | 구독의 `recent_commands`와 ID 조회를 대조한다. `unknown`이면 실행 여부를 단정하지 말고 [결과 코드](../api/websocket.md#결과-코드)를 확인한다. |

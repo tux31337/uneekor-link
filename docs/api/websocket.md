@@ -99,7 +99,16 @@ Agent는 20초마다 `{"type":"heartbeat"}`를 보내고 `{"type":"heartbeat_ack
 
 ## 제품별 다운로드 채널
 
-**2026-12-25 · 서울 DEV와 AppTeam PC 검수본** · v6·v7 Agent는 다운로드를 켜면 `Link-Game-Download: 1`과 `Link-Product-Catalog: 1`을 전송한다. [목록 조회·제어](game-download.md#제품별-다운로드) 단말도 새 목록을 지원하면 서버가 `game_download`에 `product_catalog: true`를 추가한다. Agent는 그대로 전달한다. WPF는 이 필드가 없으면 기존 네 제품만 반환한다. 기존 제품별 설치 세션과 최종 1회 허가는 그대로 적용한다.
+**[여러 제품 대기열](../integration/mobile.md#제품-선택과-접수) · 서울 통합 DEV** · v7·v8에서는 제품 목록과 `Link-Download-Queue: 1`을 함께 협상한다. 협상한 Agent의 최대 프레임은 8 KiB다. 기존 Agent의 4 KiB 제한과 모바일 구독 규격은 유지한다. 새 작업·조회·제어에는 기존 `game_download`와 `game_download_reply`를 사용한다.
+
+- 서버가 PC와 요청 계정에 한정한 `queue_owner`와 Agent 연결의 `queue_session`을 보낸다. WPF는 해당 범위의 `queue`와 PC에서 시작한 파일 작업 ID인 `pc_files`를 반환한다. 서버는 등록 정보와 현재 권한을 대조하고 휴대폰에 각 작업의 예정 동작을 붙여 보낸다. PC 파일에는 설치 권한을 발급하지 않는다.
+- 관리 승인 갱신은 기존 `management_context.job`에 한 번에 한 ID를 넣는다. Agent는 연속으로 확인된 작업별로 보낸다. 협상된 `management_renewal.queue_session`이 달라지면 기존 설치 의사를 이어받지 않는다. 제품마다 별도의 `game_install_check`로 최종 허가를 받는다.
+
+**[AIMY 설치 제안](game-download.md#aimy-설치-제안) · 서울 DEV는 파일 수신만 지원한다.** 로컬 시험에서는 제품 목록과 `Link-Aimy-Setup: 1` 또는 `Link-Aimy-Update: 1`을 양쪽에서 협상한다. 서버가 허용한 동작에 한해 `game_download`에 `aimy_setup_session` 또는 `aimy_update_session`을 넣는다. WPF가 해당 패키지와 서비스, 사용권, PC 상태를 확인한 경우에만 응답에 `aimy_setup_release` 또는 `aimy_update_release`를 넣는다. 세션은 설치 허가로 쓰지 않는다. 같은 연결·런처 인스턴스·요청·작업·배포 ID로 기존 `game_install_check`를 거쳐 일회성 허가를 받는다. 시험 설치와 일반 설치의 세션은 섞지 않는다.
+
+**용량과 예정 동작** · 제품 목록이 활성화된 Agent는 추가로 `Link-Download-Details: 1`을 제안한다. 단말도 지원하면 서버가 PC 요청에만 `download_details: true`를 넣는다. WPF가 [제품별 보관 후보와 공간](game-download.md#용량과-예정-동작)을 조회해 반환한다. 미협상 시 필드를 생략한다. WebView2의 `jobAction`은 WPF의 같은 작업에 기록된 설치 의도에서 읽는다. 이 옵션은 설치·실행 권한을 추가하지 않는다.
+
+**2026-12-25 · 서울 DEV와 AppTeam PC 검수본** · v6·v7 Agent는 다운로드를 켜면 `Link-Game-Download: 1`과 `Link-Product-Catalog: 1`을 전송한다. [목록 조회·제어](../integration/mobile.md#게임-다운로드와-설치) 단말도 새 목록을 지원하면 서버가 `game_download`에 `product_catalog: true`를 추가한다. Agent는 그대로 전달한다. WPF는 이 필드가 없으면 기존 네 제품만 반환한다. 기존 제품별 설치 세션과 최종 1회 허가는 그대로 적용한다.
 
 격리 호스트의 `Link-Product-Trial: 1`은 로컬 Debug 시험 설정과 새 목록 협상이 모두 있을 때만 `trial_session`으로 이어진다. 일반 Agent는 이 헤더를 보내지 않는다. 일반 설치 클라이언트는 시험 세션을 거절한다.
 

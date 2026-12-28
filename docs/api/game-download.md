@@ -2,11 +2,33 @@
 
 [앱 버튼별 사용법](../work/README.md#다운로드와-설치) · [제품별 원격 설치 범위](../remote-control.md#제품별-지원-범위) · [버튼과 요청 대조](../work/025-game-download.md#앱에서-선택한-동작)
 
-**서울 DEV** · 아래 v7·v8은 [통신 규격](../remote-control.md#버전별-원격-명령)이다. 기존 검수 기기에서는 Owner만 파일 전송과 설치를 제어할 수 있다. v8에서는 [권한 정책](../work/026-permissions.md)과 PC Owner의 부여 범위, 기존 관리 조건 및 현재 런처 계정의 기능별 동의가 모두 유효할 때만 승인된 Member의 등록 단말도 이용한다. 협상한 `Link-Protocol: 8`을 GET·POST 모두에 보낸다. `game_download`를 확인한다. 게임 제어 승인만으로는 수신할 수 없다. 수신 갱신과 최종 설치 시 원래 요청자·구성원·동의를 대조한다. `gameday-install` 격리 경로는 그대로 둔다.
+**서울 DEV** · 아래 v7·v8은 [통신 규격](../remote-control.md#버전별-원격-명령)이다. 통합 전 초기 검수 기기에서는 Owner만 파일 전송과 설치를 제어할 수 있다. v8에서는 [권한 정책](../work/026-permissions.md)과 PC Owner의 부여 범위, 기존 관리 조건 및 현재 런처 계정의 기능별 동의가 모두 유효할 때만 승인된 Member의 등록 단말도 이용한다. 협상한 `Link-Protocol: 8`을 GET·POST 모두에 보낸다. `game_download`를 확인한다. 게임 제어 승인만으로는 수신할 수 없다. 수신 갱신과 최종 설치 시 원래 요청자·구성원·동의를 대조한다. `gameday-install` 격리 경로는 그대로 둔다.
 
 **025 · 2026-12-25 · 서울 DEV** · [검수 PC와 최초 설정](../work/025-game-download.md#최초-승인-한-번과-view-무인-설치) · [설치 시험](../work/025-wpf-game-update.md#서명-시험과-최종-허가) · [HTTP 처리](../../crates/server/src/shared_pc/game_download.rs) · [메시지](../../crates/protocol/src/game_download.rs)
 
 [서울 DEV](../work/025-game-download.md#서울-dev와-pixel-실기)는 `/shared/v1/devices/{UUID}/gameday-update`의 GET·POST만 전달한다. `gameday-install`은 404다. 기존 정식판 수신 계약과 서명된 소형 패키지 설치 시험을 구분한다. [모의 API](game-update-trial.md)의 `/dev` 경로는 별도로 유지한다.
+
+## 여러 제품 대기열
+
+[2026-12-27 서울 통합 DEV 배포](../work/028-unified-dev.md) 기준으로 앱·SDK와 Agent가 기존 제품 목록과 함께 `Link-Download-Queue: 1`을 보낸다. v7과 v8에서 모두 쓸 수 있다. 서버와 WPF까지 지원하면 기존 `GET /v1/devices/{id}/gameday-update?catalog=true` 응답에 `queue`가 있다. 값이 빈 배열이면 새 요청을 받을 수 있다. 필드가 없으면 기존 한 건 계약을 따른다. 기존 단건이 진행 중이면 그 작업부터 마친다.
+
+같은 경로에 아래와 같이 POST한다. 기존 인증, 단말 토큰과 권한 개정 조건을 유지한다. 예시의 두 설치 제안이 모두 현재 PC에 있을 때만 전송한다.
+
+```json
+{
+  "action": "enqueue",
+  "items": [
+    {"action": "setup", "release_id": "view-release-setup-2026.7.30", "request_key": "34420f83-589a-4f01-a89c-1f1812e7fe20"},
+    {"action": "update", "release_id": "refine_plus-release-update-2.4.3", "request_key": "8a929668-d7fd-4cde-b25a-f01c2cf9d7ca"}
+  ]
+}
+```
+
+- 한 요청은 서로 다른 제품 1~5개다. 파일만 받을 때는 모두 `start`를 쓴다. 설치 요청은 제안된 `setup`과 `update`만 조합한다. 전체 업데이트는 현재 업데이트 대상에 한정한다. Refine 통합 배포는 한 번만 넣는다. 요청별 UUID를 보존해 묶음 전체를 재전송한다. 일부 키만 재사용하거나 같은 키의 대상·동작을 바꾸면 거절한다.
+- `queue[]`는 접수 순서의 기존 작업 필드와 개별 `job_action`으로 구성된다. 조회와 묶음 접수의 최상위 `job`은 null이다. 기존 단건 요청과 제어 응답은 요청한 작업을 `job`으로 돌려준다. 새 작업은 `queued`에서 시작한다. 설치 대상은 파일을 검증한 뒤 `install_wait`에서 차례를 기다린다. 최종 허가 전에는 다시 `verifying`이 될 수 있다. 전송 100%는 설치 완료를 뜻하지 않는다.
+- 일시정지·재개는 표시한 `job_id`, `seq`, 새 `request_key`를 보낸다. 취소는 `job_id`와 새 키를 보낸다. 전체 제어는 누른 시점에 제어 가능한 개별 작업을 대상으로 한다. 요청 사이에 허가된 설치는 취소되지 않는다. 새로 추가된 작업에도 적용되지 않는다.
+- 설치 권한과 단말은 제품별로 확인한다. WPF가 관리하는 PC 시작 파일도 같은 계정의 Owner가 조회하고 제어할 수 있다. 이 파일에는 설치 의사가 없다. 별도 설치 요청이 필요하다. 구형 앱은 대기열을 조회·제어할 수 없고 기존 단일 작업 조회로 임의의 대기열 항목을 받지 않는다.
+- [재시작과 권한 검증](../work/025-game-download.md#여러-제품-대기열)을 참고한다. 앱이 다시 접속하면 먼저 목록을 조회한다. 미확인 설치 결과는 자동으로 재시도하지 않는다. [WebSocket 확장](websocket.md#제품별-다운로드-채널)은 기존 채널을 사용한다.
 
 ## 전송 제어와 재접속
 
@@ -105,7 +127,7 @@ Owner가 `install_supported=true`, `setup_release="view-release-setup-2026.7.30"
 
 | `job.phase` | 사용자에게 보일 상태 | 수치와 게이지 |
 | --- | --- | --- |
-| `downloading` | 다운로드 중 | `floor(100 × received / total)`, 수신량과 전체 용량. `total > 0`일 때만 계산한다. |
+| `downloading` | 다운로드 중 | `floor(100 × received / total)`, 수신량과 전체 용량. `total > 0`일 때만 계산한다. [12월 27일 작업본](#용량과-예정-동작)은 수신 속도와 파일 전송 예상 시간도 계산한다. |
 | `paused` / `interrupted` | 일시정지됨 / 전송 중단 | 마지막 수신량과 퍼센트를 고정한다. 재개 후 새 응답에 맞춰 갱신한다. |
 | `verifying` | 파일 확인 중 | 용량과 숫자를 숨기고 움직이는 게이지를 보인다. 설치 허가를 기다리는 시간도 포함한다. |
 | `installing` | 설치 중 | 설치기 실행을 확인한 상태다. 움직이는 게이지만 보이고 취소와 재시작을 제공하지 않는다. |
@@ -118,18 +140,60 @@ Owner가 `install_supported=true`, `setup_release="view-release-setup-2026.7.30"
 - `job=null`이면 작업 게이지를 숨긴다. 재접속하면 GET으로 현 상태를 확인한다. 조회가 끊기면 마지막으로 확인한 단계와 연결 상태를 구분하고 설치가 진행 중이거나 끝났다고 추정하지 않는다.
 - [실기 사례](../work/025-game-download.md#refine-243-설치-결과와-진행-표시)의 Refine+는 15.43 GiB 수신 뒤 설치에 8분 56초가 걸렸다. 이때 `installing` → `checking` → `completed`에서 수신량 표시는 모두 숨긴다. `operation`, `install_supported`, `catalog.products[].state`는 요청 종류나 지원 상태를 판별할 때 사용한다.
 
+## 용량과 예정 동작
+
+**2026-12-27 · 로컬 검수 후보** · 기존 v7·v8 제품 목록 요청에 앱·SDK가 `Link-Download-Details: 1`을 추가할 수 있다. 아래 두 필드는 선택 사항이다. 서울 DEV에 적용하기 전에는 값이 없을 수 있다. 제어 본문, 작업 키, DB 스키마와 허가 조건은 그대로다.
+
+- **응답 최상위 `job_action`** · 요청한 단말에 작업이 보이고 서버에 해당 PC·작업 ID의 선택이 남아 있을 때만 보낸다. `start`는 파일만 받기, `setup`과 `update`는 파일 확인 후 설치를 시도한다. 재조회해도 같은 선택을 유지한다. 값이 없으면 배포 ID나 설치 가능 표시로 의도를 추정하지 않는다. 설치 후 게임 실행은 요청한 앱 화면에만 보관하며 복귀 시 복원하지 않는다.
+- **`catalog.products[].storage`** · [Agent와 서버가 함께 지원](websocket.md#제품별-다운로드-채널)하는 PC에서 실행 가능한 제안을 조회할 때 받는다. 다음 예시는 보관 파일이 없는 VIEW 제안의 예시 수치다. 모든 용량은 바이트이며 경로와 파일 지문은 보내지 않는다.
+
+```json
+{
+  "total": 1380713424,
+  "reusable": 0,
+  "download_required": 1649148880,
+  "download_free": 10737418240,
+  "same_volume": true,
+  "install_required": 5675680720,
+  "install_free": 10737418240
+}
+```
+
+| 필드 | 계산과 표시 |
+| --- | --- |
+| `total`, `reusable` | 전체 파일 크기와 재검증할 보관 후보 크기. 추가 수신 예상량은 두 값의 차이다. 부분 재사용은 승인된 Refine 통합판 2.4.3의 공통 16,571,745,508바이트만 허용한다. |
+| `download_required`, `download_free` | 파일만 받을 때 필요한 공간과 보관 드라이브의 여유 공간. 전부 재사용하면 필요 공간은 0이다. 나머지는 파일 전체와 256 MiB 여유분을 확보한다. |
+| `install_required`, `install_free`, `same_volume` | 설치에 필요한 추가 공간과 설치 드라이브의 여유 공간, 보관 드라이브와 같은지 여부다. 설치 정보 두 값은 함께 생략할 수 있다. 설치 허가가 없으면 제거한다. |
+
+자동 설치 시 보관본 또는 통합판 공통 부분을 서비스에 직접 전달하면 별도 보관 공간이 필요 없다. 새 파일을 보관하면 다운로드와 설치 양쪽의 조건을 검사한다. 같은 드라이브에서는 파일 크기에 설치 필요량을 더해 검사하고 256 MiB 여유분과 설치 필요량 중 큰 쪽을 확보한다. 서로 다른 드라이브는 각 부족분을 구한다. 앱은 부족한 동작만 막는다. PC가 수신 전 남은 분량과 실제 여유 공간을 확인하고 설치 서비스가 설치 직전에 다시 검사한다. 목록의 숫자는 사용권, 파일 무결성, 최종 허가를 대신할 수 없다.
+
+속도와 남은 시간은 전송 중에만 각 화면이 계산한다. 1초 이상 간격의 실제 수신량 변화에 4초 기준 지수 이동 평균을 적용한다. 5초 넘게 증가가 없거나 작업·단계·연결이 바뀌면 다시 측정한다. 검증과 설치 시간은 추정하지 않는다.
+
+## AIMY 설치 제안
+
+**2026-12-27 로컬 계약 · 서울 DEV 미배포** · [실물 검증](../work/025-game-download.md#aimy-무인-설치-검증) 전에는 두 동작 모두 비활성이다. 기존 `/v1/devices/{device_id}/gameday-update?catalog=true`와 인증·등록 단말·PC별 관리 권한 검사를 그대로 사용한다. 앱과 [Agent](websocket.md#제품별-다운로드-채널)가 모두 `Link-Product-Catalog: 1`과 해당 동작의 헤더를 보내고 서버가 그 동작을 허용해야 한다. 헤더는 기능 이해 여부만 알린다.
+
+| 요청 동작 | 앱·Agent 헤더 | WPF가 검증한 응답 필드 | 허용하는 배포 ID | EXE와 NSISBIN 합계 |
+| --- | --- | --- | --- | ---: |
+| `setup` | `Link-Aimy-Setup: 1` | `aimy_setup_release` | `aimy-release-setup-0.1.22` | 3,529,745,647 |
+| `update` | `Link-Aimy-Update: 1` | `aimy_update_release` | `aimy-release-update-0.1.22` | 3,529,744,680 |
+
+- `LINK_GAME_DOWNLOAD=1` 아래에서 `LINK_AIMY_SETUP`과 `LINK_AIMY_UPDATE`는 별도 설정으로 기본값은 꺼짐이다. 해당 제안이 AIMY 행의 상태·버전·배포 ID와 일치해야 한다. 용량을 제공한 경우 합계까지 일치해야 한다. 서버는 신규 설치 의도가 있는 작업에 해당 제안이 빠진 PC 응답을 거절하고 시작 허가를 발급하지 않는다.
+- 일반 파일 수신은 기존 `start`를 쓴다. 제안이 없거나 다운로드만 허용된 계정은 목록에서 설치 동작을 추론하지 않는다. 이미 받은 파일을 적용하려면 새 요청 키와 같은 동작의 제안이 필요하다. 완료는 설치기 시작 1회와 실제 확인한 `0.1.22`가 기준이다. 설치 후 실행 예약은 현재 화면에만 유지한다.
+- v7·v8 각각의 기존 명령과 별도로 협상한다. 미지원 단말에는 새 제안과 이해할 수 없는 설치 단계를 숨긴다. 격리 시험의 `1.0.1`과 `trial_releases`는 실제 배포 ID로 받아들이지 않는다.
+
 ## 제품별 다운로드
 
 **2026-12-25 · 서울 DEV와 AppTeam PC 검수본** · `?catalog=true`의 GET·POST와 [Agent 연결](websocket.md#제품별-다운로드-채널) 양쪽에서 `Link-Product-Catalog: 1`을 보내면 새 WPF는 `gameday`, `view`, `refine`, `refine_plus`, `aimy`를 한 번씩 반환한다. 구형 WPF·서버의 네 제품 응답도 허용한다. 이전 단말에는 AIMY와 그 작업을 숨기고 AIMY 제어를 거절한다. 제품 목록 지원과 설치 허가는 별도로 확인한다.
 
-- **버튼 문구와 요청** · 제품 상태가 `update`여도 원격 적용이 허용되지 않으면 앱은 PC 설치 안내를 표시하고 `start`만 보낸다. [서버](../../crates/server/src/shared_pc/game_download.rs)는 수신만 허용되면 목록의 다운로드용 `release_id`와 별개로 원격 적용용 `setup_release`·`gameday_setup_release`·`refine_setup_release`·`update_release`를 응답에서 뺀다. `install_supported`만으로 판단하지 말고 해당 제품·배포 ID와 동작별 필드를 대조한다.
+- **버튼 문구와 요청** · 제품 상태가 `update`여도 원격 적용이 허용되지 않으면 앱은 **업데이트 파일만 다운로드**와 PC 설치 안내를 표시하고 `start`만 보낸다. [서버](../../crates/server/src/shared_pc/game_download.rs)는 수신만 허용되면 목록의 다운로드용 `release_id`와 별개로 원격 적용용 `setup_release`·`gameday_setup_release`·`refine_setup_release`·`update_release`·`aimy_setup_release`·`aimy_update_release`를 응답에서 뺀다. `install_supported`만으로 판단하지 말고 해당 제품·배포 ID와 동작별 필드를 대조한다.
 - **파일만 다운로드**는 설치 제안이 있어도 `start`만 보낸다. 같은 배포 ID의 `downloaded` 작업은 **다운로드 완료 · 설치 안 함**으로 표시한다. 설치 제안이 남아 있으면 파일만 받기 버튼을 숨기고 **지금 설치** 또는 **업데이트**를 유지한다. 보관 파일을 적용할 때는 새 키로 요청하고 사용권과 파일을 다시 확인한다. 다른 제품의 완료 이력으로는 이 표시나 설치 권한을 부여하지 않는다.
 - Refine 단독판에서 2.4 이상 통합판으로 전환하면 `refine`의 표시 상태가 `update`여도 배포 ID는 `*-release-setup-*`이다. 기존 단독판을 남겨 두고 통합판을 새로 설치한다. 서버와 앱 모두 2.4 미만의 설치 파일을 이런 전환으로 제안하면 거절한다. 통합판이 이미 있으면 해당 버전의 업데이트를 선택한다. 두 권한 모두 있고 같은 파일이면 Plus의 ID 하나를 공유한다. Refine 권한만 있으면 `refine` ID를 쓰고 Plus 실행을 예약하지 않는다.
-- [격리 시험](../work/025-game-download.md#제품별-모바일-제어)에서만 `simulated=true`와 `trial_releases` 배열이 함께 온다. 배열에는 해당 목록에서 선택 가능한 시험 배포 ID만 중복 없이 넣는다. 일반 제품 응답은 `simulated=false`이고 이 배열이 없다. 자동 적용은 `setup_release`(VIEW), `gameday_setup_release`(GameDay), `update_release`(Refine+ 업데이트), [`refine_setup_release`(통합판 신규 설치)](#refine-통합판-신규-설치) 중 해당 배포와 일치하는 값이 있어야 허용한다. 별도 `gameday-install` 시험은 이 배열을 사용하지 않는다.
+- [격리 시험](../work/025-game-download.md#제품별-모바일-제어)에서만 `simulated=true`와 `trial_releases` 배열이 함께 온다. 배열에는 해당 목록에서 선택 가능한 시험 배포 ID만 중복 없이 넣는다. 일반 제품 응답은 `simulated=false`이고 이 배열이 없다. 자동 적용은 `setup_release`(VIEW), `gameday_setup_release`(GameDay), `update_release`(Refine+ 업데이트), [`refine_setup_release`(통합판 신규 설치)](#refine-통합판-신규-설치), [AIMY의 동작별 제안](#aimy-설치-제안) 중 해당 배포와 일치하는 값이 있어야 허용한다. 별도 `gameday-install` 시험은 이 배열을 사용하지 않는다.
 
 **2026-12-24 Link WPF 작업본** · 현재 PC에 활성화된 제품별 사용권이 있으면 장비 미선택·미연결 상태에서도 `catalog.products`에서 설치·업데이트·최신 여부를 확인할 수 있다. 사용권이 없으면 `license_required`, 조회가 실패하면 `check_failed`다. 앱은 전송 버튼을 이 목록과 배포 ID로 결정한다. 게임 시작에는 별도로 새 실행 가능 여부 조회와 장비 확인이 필요하다. AppTeam PC에서는 장비를 연결해 실기로 검수했고, [미선택·미연결 조건](../work/025-game-download.md#장비-없이-다운로드-가능-여부-확인)은 격리 환경에서 검사했다.
 
-**2026-12-23 [서울 DEV 배포](../work/025-game-download.md#네-제품-서울-dev-배포)** · [기존 인증·제어 본문](#요청)과 PC별 활성화 설정을 유지한다. 등록된 Owner 앱과 SDK의 `softwareDownload(deviceId, controllerToken, control?)`는 GET·POST 모두 `/v1/devices/{device_id}/gameday-update?catalog=true`를 쓴다. Caddy는 경로로만 매칭하고 쿼리를 전달하므로 [서울 설정](../../deploy/shared/025-download.caddy)을 그대로 쓴다. 설치 경로와 다른 메서드를 열지 않는다. 기존 `gameDownload`는 쿼리를 붙이지 않는다.
+**2026-12-23 [서울 DEV 배포](../work/025-game-download.md#네-제품-서울-dev-배포)** · [기존 인증·제어 본문](#요청)과 PC별 활성화 설정을 유지한다. 등록된 Owner 앱과 SDK의 `softwareDownload(deviceId, controllerToken, control?)`는 GET·POST 모두 `/v1/devices/{device_id}/gameday-update?catalog=true`를 쓴다. Caddy는 경로로만 매칭하고 쿼리를 전달하므로 [서울 설정](../../deploy/shared/routes.caddy)을 그대로 쓴다. 설치 경로와 다른 메서드를 열지 않는다. 기존 `gameDownload`는 쿼리를 붙이지 않는다.
 
 - Agent v6 이상에서 기존 `Link-Game-Download: 1`과 `game_download` 프레임을 쓴다. 새 서버는 목록 요청에만 `catalog: true`를 추가한다. C# Agent가 필드를 그대로 파이프로 전달한다. 이전 서버나 WPF의 응답에 `catalog`가 없으면 GameDay 전용으로 표시한다.
 - `catalog.pending=true`이면 `products=[]`이고 조회만 반복한다. 완료 후 제품별 `state`는 `setup`(Download), `update`(Update), `current`, `downloaded`, `license_required`, `check_failed` 중 하나다. 처음 두 상태에서만 제품의 `release_id`를 시작 요청에 사용한다. 표시 버전은 `version`이다. Refine과 Refine+는 2.4.0 이상에서 공통 배포 ID를 제시할 수 있다. 구형 Refine의 통합 전환은 Update 표시와 Setup 패키지를 함께 사용한다.
