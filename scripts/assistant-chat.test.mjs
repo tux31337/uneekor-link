@@ -2,9 +2,12 @@
 // Only the Link identity is real to this local server. No PC is registered.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appClient, load, mobile, parser } from './assistant-app.mjs';
+import { appClient, clubs, databases, load, mobile, parser, shotChat } from './assistant-app.mjs';
 import { localAssistant } from './assistant-local.mjs';
-import { cleanup, waitFor } from './processes.mjs';
+import { mockReports, result, seedReport } from './assistant-report.mjs';
+import { cleanup, stop, waitFor } from './processes.mjs';
+
+test.after(cleanup);
 
 const { hookRuntime } = mobile('./scripts/tests/lib/hook-runtime.cjs');
 const software = load('src/features/agent/model/software-chat.ts', {});
@@ -117,10 +120,10 @@ function gameCard(t, props) {
     assert.deepEqual(commands, ['software.status', props.action]);
 }
 
-function chat(t, client, restored = []) {
+function chat(t, client, restored = [], data) {
     const runtime = hookRuntime();
     t.after(runtime.unmount);
-    const account = load('src/data/account-scope.ts', {});
+    const account = data?.scope ?? load('src/data/account-scope.ts', {});
     account.setAccountScopeRaw('local-A');
     const device = { id: 'pc', name: 'PC', online: true, role: 'owner', permission_revision: 'first',
         launcher: { state: 'normal', control: { software_revision: 'r1' } }, game_control: { state: 'approved' },
@@ -140,6 +143,7 @@ function chat(t, client, restored = []) {
         './components/ask-bar', './components/chat/command-turn', './components/chat/job-reply', './components/chat/occupancy-reply',
         './components/chat/average-reply', './components/chat/clarify-reply', './components/chat/install-turn',
         './components/chat/past-reply', './components/chat/report-turn', './components/chat/said-reply',
+        './components/chat/shot-reply',
         './components/pc-picker-sheet', './components/suggestion-row',
     ];
     const { default: Screen } = load('src/features/agent/agent-chat-screen.tsx', {
@@ -153,6 +157,9 @@ function chat(t, client, restored = []) {
         'react-native-keyboard-controller': {},
         'react-native-reanimated': { ScrollView: 'scroll', useAnimatedRef: () => ({}) },
         '@/data/account-scope': account,
+        '@/data/local-db': data?.local ?? {},
+        '@/data/user': { useUser: () => ({ data: { settings: { distance: 'meter', speed: 'm/s' } } }) },
+        '@/hooks/auth-context': { useAuth: () => ({}) },
         '@/data/link/link-actions': link,
         '@/utils/auth-utils': auth,
         '@/data/client/link': client,
@@ -171,6 +178,7 @@ function chat(t, client, restored = []) {
         './components/chat/bubble': { __esModule: true, default: 'reply', UserBubble: 'user' },
         './model/agent-request': parser,
         './model/assistant-request': load('src/features/agent/model/assistant-request.ts', { './agent-request': parser, './software-chat': software }),
+        './model/shot-chat': shotChat,
         './model/software-chat': software,
         './model/pc-view': view,
         './model/pc-manage': pc,
@@ -196,12 +204,93 @@ function chat(t, client, restored = []) {
     return { ask, type, send, find, history, device, account };
 }
 
+test('Agent handles local shot follow-ups without uploading results or issuing commands', { skip: !shotChat }, async t => {
+    const reports = mockReports();
+    const { origin, mock, server } = await localAssistant({ relay: reports.relay });
+    const data = databases();
+    t.after(async () => {
+        await data.local.setLocalDbAccount(null);
+        mock.closeAllConnections();
+        mock.close();
+        await stop(server.child);
+    });
+    await data.local.setLocalDbAccount('local-A');
+    const db = await data.local.getDb();
+    const at = Date.now() - 1;
+    await db.runAsync("INSERT INTO live_range_sessions(id, started_at, mode) VALUES(1, ?, 'range')", at);
+    await db.runAsync(`INSERT INTO live_range_shots(id, session_id, created_at, club_id, carry, total, ball_speed, back_spin, ball_flight_type)
+        VALUES(53, 1, ?, 'DRIVER', 213.75, 225.25, 72.5, 2576, 'SLICE')`, at);
+    const client = appClient(origin);
+    const screen = chat(t, client, [], data);
+    const last = () => screen.find('shot-reply').at(-1);
+    const send = async text => {
+        assert.deepEqual(await screen.send(text), { kind: 'shots' }, text);
+        return last().answer;
+    };
+    assert.equal((await screen.send('최근 30일 드라이버 평균 캐리 알려줘')).kind, 'average');
+    assert.equal((await send('볼스피드 65m/s 이상인 샷의 평균 캐리 알려줘')).kind, 'period');
+    const prompt = last();
+    prompt.onChoice('Last 30 days', '30일');
+    await waitFor(() => screen.history.at(-1).request.kind === 'shots', 'local period');
+    assert.equal(last().answer.result.groups[0].values[0].value, 213.75);
+    prompt.onChoice('Yesterday', '어제');
+    assert.equal(screen.history.length, 3);
+    assert.equal((await send('최근 7일 가장 멀리 간 샷 5개 보여줘')).kind, 'distance');
+    const ranked = (await send('총거리')).result;
+    assert.equal(ranked.args.list.limit, 5);
+    assert.equal(ranked.args.list.order_by, 'total');
+    assert.equal(ranked.shots[0].shot_id, 53);
+    assert.equal((await send('오늘 슬라이스 비율 알려줘')).result.ratios[0].percentage, 100);
+    assert.equal((await send('클럽별 평균 백스핀 비교해줘')).kind, 'period');
+    assert.equal((await send('최근 7일')).result.groups[0].values[0].value, 2576);
+    assert.equal((await send('7번 아이언으로 150m 넘긴 샷 몇 개야?')).kind, 'distance');
+    assert.equal((await send('캐리')).kind, 'period');
+    assert.equal((await send('최근 30일')).result.groups[0].values[0].count, 0);
+    assert.equal((await send('가장 멀리 친 샷 10개 보여줘')).kind, 'distance');
+    assert.equal((await send('캐리')).kind, 'period');
+    assert.equal((await send('오늘')).result.args.list.order_by, 'carry');
+    assert.equal((await screen.send('Power U 리포트 만들어줘')).kind, 'report');
+    assert.equal((await screen.send('게임데이 켜줘')).kind, 'command');
+    assert.equal(client.calls.length, 12);
+    for (const call of client.calls) {
+        assert.equal(call.url, '/v1/assistant');
+        assert.deepEqual(Object.keys(call.data).sort(), ['message', 'time_zone']);
+        assert.equal(call.headers['Link-Software-Intent'], '1');
+        assert.equal(call.headers['Link-Shot-Query'], '2');
+    }
+    assert.doesNotMatch(JSON.stringify([screen.history, client.calls.map(c => c.data)]), /213\.75|2576|shot_id|session_id|225\.25|72\.5/);
+    assert.equal(reports.calls.length, 0);
+    await t.test('separately confirmed Power-U uses the current app serializer and loopback relay', async () => {
+        const upload = load('src/features/agent/model/report-upload.ts', {
+            '@/data/live-range/settings/launcher-club-type': load('src/data/live-range/settings/launcher-club-type.ts', {}),
+            '@/constant/report-club-catalog': load('src/constant/report-club-catalog.ts', {}),
+            '@/theme/clubs': clubs,
+        });
+        await seedReport(db, 2);
+        const shots = await data.local.getSessionShots(3);
+        const { body } = upload.reportUploadOf(crypto.randomUUID(), 'Synthetic', [{ id: 3, startedAt: at, shots }], ['IRON7']);
+        const { job_id } = await client.linkClient.createReportJob(body);
+        const done = await waitFor(async () => {
+            const job = await client.linkClient.reportJob(job_id);
+            assert.ok(!['failed', 'unknown'].includes(job.state), job.state);
+            return job.state === 'done' && job;
+        }, 'synthetic Power-U');
+        assert.equal(done.sent, 2);
+        assert.equal(reports.shots.length, 2);
+        assert.equal(done.result.report_id, result.report_id);
+    });
+    const answer = last();
+    data.scope.setAccountScopeRaw('local-B');
+    assert.equal(answer.owned(), false);
+    assert.equal(screen.find('shot-reply').length, 0);
+});
+
 test('Agent chat resolves PC phrases through Link once and never submits a command', async (t) => {
-    const { origin, mock } = await localAssistant();
+    const { origin, mock, server } = await localAssistant();
     t.after(async () => {
         mock.closeAllConnections();
         mock.close();
-        await cleanup();
+        await stop(server.child);
     });
     const client = appClient(origin);
     const screen = chat(t, client);
@@ -225,6 +314,7 @@ test('Agent chat resolves PC phrases through Link once and never submits a comma
     for (const call of client.calls) {
         assert.equal(call.url, '/v1/assistant');
         assert.equal(call.headers['Link-Software-Intent'], '1');
+        if (shotChat) assert.equal(call.headers['Link-Shot-Query'], '2');
         assert.deepEqual(Object.keys(call.data).sort(), ['message', 'time_zone']);
     }
 

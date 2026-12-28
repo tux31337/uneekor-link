@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 
 export const mobile = createRequire(new URL('../../uneekor-mobileapp/package.json', import.meta.url));
 export const { load } = mobile('./scripts/tests/lib/connection-test-harness.cjs');
+// The phone's v2 client is a separate checkout. Older clients still exercise the original API.
+export const shotChat = existsSync(new URL('../../uneekor-mobileapp/src/features/agent/model/shot-chat.ts', import.meta.url))
+    ? mobile('./scripts/tests/lib/shot-chat.cjs').chat : undefined;
 export const clubs = load('src/theme/clubs.ts', { './club-colors': load('src/theme/club-colors.ts', {}) });
 export const parser = load('src/features/agent/model/agent-request.ts', { '@/theme/clubs': clubs });
 
