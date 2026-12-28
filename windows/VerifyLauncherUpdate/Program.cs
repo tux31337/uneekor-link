@@ -8,7 +8,7 @@ if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
 if (args is not ["--product-host"]) Console.WriteLine("WPF " + typeof(LauncherUpdate).Assembly.Location + " (non-elevated)");
 try
 {
-    if (args is ["--downloads" or "--installed-catalog" or "--product-host"])
+    if (args is ["--downloads" or "--installed-catalog" or "--product-host" or "--queue"])
     {
         // LinkSession and LocalChecks share dependencies with the isolated launcher.
         var home = Environment.GetEnvironmentVariable("LINK_WPF_DIR");
@@ -18,7 +18,8 @@ try
             var path = Path.Combine(home, name.Name + ".dll");
             return File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
         };
-        if (args[0] == "--product-host") await ProductTrialHost.Run();
+        if (args[0] == "--queue") await ProductTrialHost.CheckQueue();
+        else if (args[0] == "--product-host") await ProductTrialHost.Run();
         else if (args[0] == "--installed-catalog") RefineChecks.InstalledCatalog();
         else
         {

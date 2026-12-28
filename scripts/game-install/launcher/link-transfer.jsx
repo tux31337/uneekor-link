@@ -6,6 +6,7 @@ import { HomeTile } from '@/features/home/components/home-tile';
 import { HOME_TILES, getTileKey } from '@/features/home/lib/home-tiles';
 import { DownloadEvents } from '@/features/software';
 import { UneekorSoftwareRow } from '@/features/software/components/uneekor-software-row';
+import { LinkQueueControls, SoftwareProgressControl } from '@/features/software/components/software-task-control';
 import { SoftwareDetails } from '@/features/software/components/software-details';
 import { useDownloadProgressStore } from '@/features/software/store/download-progress-store';
 import { setLaunchMonitorScanData, markLaunchMonitorDisconnected } from '@/queries/device';
@@ -28,13 +29,13 @@ const trial = sync && query.has('trial');
 const standalone = query.has('refine') && !trial;
 // The unified release installs RefinePlus even when the lower grant owns the job.
 // A separate pre-2.4 Refine entry remains intact while the unified card refreshes.
-const setup = trial ? query.get('trial') !== 'old' : game || query.has('view');
+const setup = trial ? query.get('trial') !== 'old' : game || query.has('view') || (aimy && query.has('setup'));
 const online = manual || sync;
 const connected = { status: 'activated', serialNumber: 'fixture', model: 'EYEMINI' };
 const product = game ? 'Gameday' : aimy ? 'Aimy' : query.has('view') ? 'View' : standalone ? 'Refine' : 'RefinePlus';
 const [previous, target] = {
     Gameday: ['2026.11.9', trial ? '2026.11.10' : '2026.11.9'],
-    Aimy: ['1.0.0', '1.0.1'],
+    Aimy: trial ? ['1.0.0', '1.0.1'] : ['0.1.21', '0.1.22'],
     View: ['2026.7.29', '2026.7.30'],
     Refine: ['2.3.8', '2.3.9'],
     RefinePlus: ['2.4.2', '2.4.3'],
@@ -85,12 +86,18 @@ function publish(phase, notify = true) {
 if (sync) window.transfer = {
     requests: [],
     current: () => useDownloadProgressStore.getState().link,
-    receive({ job_id, release_id, seq, phase, received, total, version, reason }, notify) {
-        Object.assign(job, { jobId: job_id, releaseId: release_id, seq, received, total, version, reason });
+    receive({ job_id, release_id, seq, phase, received, total, version, reason, job_action }, notify) {
+        Object.assign(job, { jobId: job_id, releaseId: release_id, seq, received, total, version, reason, jobAction: job_action });
         publish(phase, notify);
     },
 };
 
+const multiple = query.has('queue');
+const queue = [
+    { ...job, jobAction: 'update' },
+    { ...job, jobId: crypto.randomUUID(), releaseId: 'view-release-setup-2026.7.30', total: 1380713424, received: 1380713424, phase: 'install_wait', jobAction: 'setup' },
+    { ...job, jobId: crypto.randomUUID(), releaseId: 'aimy-release-setup-0.1.22', total: 3529745647, received: 0, phase: 'queued', jobAction: 'start' },
+];
 let subscriptions = 0;
 host.postMessage = ({ action, requestId, param }) => {
     if (action === BridgeAction.LinkDownload) {
@@ -100,9 +107,32 @@ host.postMessage = ({ action, requestId, param }) => {
             document.body.dataset.subscriptions = String(++subscriptions);
             if (setup && !sync && subscriptions === 1) return; // Simulate a WebView starting before login.
             job.viewId = param.viewId;
+            if (multiple) for (const row of queue) row.viewId = job.viewId;
             host.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
                 requestId, status: BridgeStatus.OK, message: action,
-                data: { viewId: param.viewId, job: job.phase ? job : null },
+                data: { viewId: param.viewId, job: job.phase ? job : null, ...(multiple && { queue, filePicker: true }) },
+            }) }));
+            return;
+        }
+        if (multiple && ['listFiles', 'stageFile'].includes(param.operation)) {
+            const releaseId = 'gameday-release-setup-2026.11.9';
+            if (param.viewId !== job.viewId || param.ownerUid !== 'test-owner' || !param.snapshot ||
+                (param.operation === 'stageFile' && param.releaseId !== releaseId))
+                throw Error('Wrong local file selection');
+            document.body.dataset.fileAction = param.operation;
+            host.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+                requestId, status: BridgeStatus.OK, message: action,
+                data: { viewId: param.viewId, offers: [releaseId], error: null },
+            }) }));
+            return;
+        }
+        if (multiple) {
+            const current = queue.find(row => row.jobId === param.jobId && row.seq === param.seq && row.viewId === param.viewId);
+            if (!current) throw Error('Wrong queue entry');
+            current.phase = { pause: 'paused', resume: 'downloading', cancel: 'stopped' }[param.operation];
+            current.seq++;
+            host.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+                status: 'notification', message: 'gameDayDownloadNotification', requestId: '', data: { viewId: job.viewId, queue },
             }) }));
             return;
         }
@@ -132,6 +162,12 @@ sessionStore.setState({ status: 'signedIn', ownerUid: 'test-owner' });
 if (online) setLaunchMonitorScanData({ launchMonitorInfo: connected });
 function Screens() {
     const path = usePathname();
+    if (multiple) return <main className="bg-home-gradient" style={{ minHeight: '100vh', flexDirection: 'column' }}>
+        <section style={{ width: 960 }}><LinkQueueControls />
+        {['RefinePlus','View','Aimy'].map(name => <div id={name} key={name} className="mb-4 flex items-center justify-between rounded-xl bg-white/5 p-6 text-xl text-white">
+            {name}<SoftwareProgressControl software={name} action={{type:'downloading'}} />
+        </div>)}</section>
+    </main>;
     return <main className="bg-home-gradient" style={{ minHeight: '100vh', gap: 40 }}>
         {(!(setup || sync) || path === '/home') &&
             <section id="tile"><HomeTile tile={tile} deviceReadiness={online ? 'ready' : 'notFound'} onResolveSetup={() => {}} /></section>}

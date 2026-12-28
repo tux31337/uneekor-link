@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { openTransferPage } from './launcher.mjs';
 
-const output = resolve(import.meta.dirname, '../../target/025-refine/screens');
+const output = resolve(process.env.LINK_TEST_SCREENS || resolve(import.meta.dirname, '../../target/025-refine/screens'));
 await mkdir(output, { recursive: true });
 const { browser, page, errors } = await openTransferPage();
 try {
@@ -188,6 +188,70 @@ try {
             assert.doesNotMatch(await page.locator('main').innerText(), /설치 완료/);
             console.log('PASS', product, 'from Settings to Home, dropped subscribe, install and completion, confirmed', version);
         }
+        await page.goto('https://launcher.test/launcher/?sync&view#/settings/software');
+        await page.waitForFunction(() => Number(document.body.dataset.subscriptions) > 0);
+        const publish = (seq, phase, received) => page.evaluate(status => window.transfer.receive(status, true), {
+            job_id: 'ccdb80e2-dfb2-470c-9551-7af5fdf87032', release_id: 'view-release-setup-2026.7.30',
+            job_action: 'setup', seq, phase, received, total: 1380713424,
+        });
+        await publish(1, 'downloading', 650000000);
+        await page.getByText('다운로드 후 자동 설치', { exact: false }).first().waitFor();
+        await page.waitForTimeout(1150); // Two real samples at least one second apart.
+        await publish(2, 'downloading', 690356712);
+        await onlyProgress('#settings', '50%', '50');
+        await page.getByText(/초 · 약/).first().waitFor({ timeout: 3500 });
+        await page.screenshot({ path: join(output, 'launcher-planned.png'), animations: 'disabled' });
+        await page.getByRole('button', { name: '다운로드 취소' }).click();
+        await page.getByRole('alertdialog').waitFor();
+        await page.screenshot({ path: join(output, 'launcher-cancel.png'), animations: 'disabled' });
+        await publish(3, 'verifying', 1380713424);
+        await onlyProgress('#settings', '파일 검증 중');
+        await page.getByRole('alertdialog').waitFor({ state: 'detached', timeout: 3000 });
+        assert.doesNotMatch(await page.locator('main').innerText(), /초 · 약/);
+        assert.deepEqual(await page.evaluate(() => window.transfer.requests), []);
+        console.log('PASS planned action, sampled speed and ETA, stale cancel confirmation dismissed');
+        for (const [action, total] of [['setup', 3529745647], ['update', 3529744680]]) {
+            await page.goto('https://launcher.test/launcher/?sync&aimy&' + action + '#/settings/software');
+            await page.waitForFunction(() => Number(document.body.dataset.subscriptions) > 0);
+            const send = (seq, phase, version) => page.evaluate(status => window.transfer.receive(status, true), {
+                job_id: 'ccdb80e2-dfb2-470c-9551-7af5fdf87032', release_id: 'aimy-release-' + action + '-0.1.22',
+                job_action: action, seq, phase, received: total, total, version,
+            });
+            await send(1, 'verifying');
+            await onlyProgress('#settings', '파일 검증 중');
+            await send(2, 'installing');
+            await onlyProgress('#settings', '설치 중');
+            await page.screenshot({ path: join(output, 'aimy-' + action + '.png'), animations: 'disabled' });
+            await changePage('/home');
+            await send(3, 'checking');
+            await onlyProgress('#tile', '설치 버전 확인 중');
+            await send(4, 'completed', '0.1.22');
+            await page.locator('#tile').getByText('0.1.22 · 설치 완료').waitFor({ timeout: 6000 });
+            assert.deepEqual(await page.evaluate(() => window.transfer.requests), []);
+            console.log('PASS AIMY', action, 'verified installation phases and version on settings and home');
+        }
+        await page.goto('https://launcher.test/launcher/?queue');
+        await page.locator('#Aimy').getByText('다운로드 대기').waitFor({timeout:6000});
+        await page.locator('#View').getByText('설치 대기').waitFor();
+        await page.screenshot({path:join(output,'queue.png'),animations:'disabled'});
+        await page.locator('#View').getByRole('button',{name:'다운로드 일시정지'}).click();
+        await page.locator('#View').getByText('일시정지됨').waitFor();
+        await page.locator('#Aimy').getByText('다운로드 대기').waitFor();
+        await page.getByText('전체 일시정지').click();
+        await page.waitForFunction(()=>document.querySelectorAll('button[aria-label="다운로드 재개"]').length===3);
+        await page.getByText('전체 재개').click();
+        await page.waitForFunction(()=>document.querySelectorAll('button[aria-label="다운로드 일시정지"]').length===3);
+        await page.getByText('전체 취소').click();
+        await page.getByRole('alertdialog').getByText('그대로 두기').click();
+        await page.getByRole('alertdialog').waitFor({state:'hidden'});
+        assert.equal(await page.getByRole('button',{name:'다운로드 일시정지'}).count(),3);
+        await page.getByText('전체 취소').click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'전체 취소'}).click();
+        await page.waitForFunction(()=>document.querySelectorAll('button[aria-label="다운로드 일시정지"]').length===0);
+        await page.getByRole('button',{name:'파일만 다운로드'}).click();
+        await page.getByRole('button',{name:/2026\.11\.9/}).click();
+        await page.waitForFunction(()=>document.body.dataset.fileAction==='stageFile');
+        console.log('PASS queue, installation wait, per-job and all controls, native file picker');
         assert.deepEqual(errors, []);
     } catch (error) {
         console.error(errors.slice(0,3), (await page.locator('body').innerText()).slice(0,420));

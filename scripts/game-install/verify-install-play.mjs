@@ -23,7 +23,7 @@ export function pcScreen(runtime, mobile, actions, productId) {
     const hooks = { react, '@/data/client/link-error': load('src/data/client/link-error.ts', {}) };
     const install = load('src/features/agent/use-game-install.ts', {
         ...hooks, 'expo-crypto': { randomUUID }, '@/utils/auth-utils': { getAuthGeneration: () => 1 },
-        '@/data/link/game-install': mobile,
+        '@/data/link/game-install': mobile, '@/data/link/software-policy': load('src/data/link/software-policy.ts', {}),
     });
     const software = load('src/features/agent/use-pc-software.ts', {
         ...hooks, '@/data/link/link-snapshot': snapshots, '@/data/link/link-actions': actions,

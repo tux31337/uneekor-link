@@ -128,7 +128,8 @@ internal static class SetupTests
 
     private static void VerifyCompatibility(string dir)
     {
-        Check(LinkClient.Protocol(null) == 4 && LinkClient.Protocol(["8"]) == 4 &&
+        Check(LinkClient.Protocol(null) == 4 && LinkClient.Protocol(["9"]) == 4 &&
+            LinkClient.Protocol(["8"]) == 8 && LinkClient.Protocol(["7", "8", "6"]) == 8 &&
             LinkClient.Protocol(["5"]) == 5 && LinkClient.Protocol(["6"]) == 6 &&
             LinkClient.Protocol(["5", "7", "6"]) == 7, "protocol negotiation");
         var folder = Directory.CreateDirectory(Path.Combine(dir, "journal")).FullName;

@@ -6,7 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import https from 'node:https';
 import { createRequire } from 'node:module';
-import { launch as launchServer, scratch, cleanup, waitFor } from '../processes.mjs';
+import { launch as launchServer, scratch, cleanup, waitFor, stop } from '../processes.mjs';
 import { createCertificates, startProxy, listen, root } from '../local-tls.mjs';
 import { pcRequest } from '../account-qr/shared-pc.mjs';
 import { createLinkClient } from '../../packages/mobile-client/src/index.ts';
@@ -19,6 +19,7 @@ async function verify() {
     // In the optional probe, stdout carries only JSON to the headless WPF copy.
     const play = process.argv.includes('--install-play');
     const products = process.argv.includes('--products');
+    const aimy = process.argv.includes('--aimy-setup') ? 'setup' : process.argv.includes('--aimy-update') ? 'update' : null;
     const log = play ? console.error : console.log;
     if (play) assert.ok(!(process.argv.includes('--gameday') && process.argv.includes('--view')) &&
         !process.stdin.isTTY && !process.stdout.isTTY, 'Run check_starts.py with --install-play');
@@ -44,7 +45,7 @@ async function verify() {
         },
     );
     const api = await listen(auth);
-    const server = launchServer('link-server', [], {
+    const serverEnv = {
         LINK_MODE: 'shared-pc',
         LINK_BIND: '127.0.0.1',
         LINK_PORT: '0',
@@ -54,13 +55,17 @@ async function verify() {
         LINK_ACCOUNT_CA: root,
         LINK_SERVER_DB: join(scratch, 'link.sqlite3'),
         LINK_GAME_START: '1',
+        ...(process.argv.includes('--queue-v8') && { LINK_MANAGEMENT_POLICY: 'ApprovedOwner' }),
         LINK_GAME_DOWNLOAD: '1',
         LINK_REFINE_UPDATE: '1',
         LINK_REFINE_SETUP: '1',
         LINK_VIEW_SETUP: '1',
         LINK_GAMEDAY_SETUP: '1',
+        LINK_AIMY_SETUP: aimy === 'setup' ? '1' : '0',
+        LINK_AIMY_UPDATE: aimy === 'update' ? '1' : '0',
         ...(products && { LINK_TEST_GAME_UPDATE: '1', LINK_TEST_PRODUCT_INSTALL: '1' }),
-    });
+    };
+    let server = launchServer('link-server', [], serverEnv);
     const port = await waitFor(
         () => {
             if (server.output.error) throw server.output.error;
@@ -85,7 +90,16 @@ async function verify() {
     await owner.decideAccess((await owner.devices()).access[0].id, 'approve', a);
     if (products) {
         const { verifyProducts } = await import('./verify-products.mjs');
-        return verifyProducts({ origin, account: sessions[0], phone: a, owner, id, token, WebSocket });
+        const restart = async () => {
+            // Reopen only this run's temporary database and preserve the TLS proxy.
+            await stop(server.child);
+            server = launchServer('link-server', [], { ...serverEnv, LINK_PORT: port });
+            await waitFor(() => {
+                if (server.child.exitCode !== null) throw Error(server.output.text);
+                return server.output.text.includes('http://127.0.0.1:' + port);
+            }, 'restart same loopback server');
+        };
+        return verifyProducts({ origin, account: sessions[0], phone: a, owner, id, token, WebSocket, restart });
     }
     const view = process.argv.includes('--view');
     const gameday = process.argv.includes('--gameday');
@@ -94,17 +108,20 @@ async function verify() {
     const unified = basic || process.argv.includes('--plus-setup');
     const alias = basic ? 'refine' : 'refine_plus';
     const viewSetup = 'view-release-setup-2026.7.30';
-    const [release, total, version, header, offer, sessionField, productId] = unified
+    const [release, total, version, header, offer, sessionField, productId] = aimy
+        ? ['aimy-release-' + aimy + '-0.1.22', aimy === 'setup' ? 3529745647 : 3529744680, '0.1.22',
+            aimy === 'setup' ? 'Link-Aimy-Setup' : 'Link-Aimy-Update', 'aimy_' + aimy + '_release', 'aimy_' + aimy + '_session', 'aimy']
+        : unified
         ? [alias + '-release-setup-2.4.3', 16572094484, '2.4.3', 'Link-Refine-Setup', 'refine_setup_release', 'refine_setup_session', alias]
         : gameday
         ? ['gameday-release-setup-2026.11.9', 7681889413, '2026.11.9', 'Link-GameDay-Setup', 'gameday_setup_release', 'gameday_setup_session', 'gameday']
         : view
           ? [viewSetup, 1380713424, '2026.7.30', 'Link-View-Setup', 'setup_release', 'setup_session', 'view']
           : ['refine_plus-release-update-2.4.3', 16572093511, '2.4.3', 'Link-Refine-Update', 'update_release', 'update_session', 'refine_plus'];
-    const action = gameday || view || unified ? 'setup' : 'update';
+    const action = aimy ?? (gameday || view || unified ? 'setup' : 'update');
     const catalog = {
         pending: false,
-        products: ['gameday', 'view', 'refine', 'refine_plus'].map((product) =>
+        products: ['gameday', 'view', 'refine', 'refine_plus', ...(aimy ? ['aimy'] : [])].map((product) =>
             (product === productId || (productId === 'refine_plus' && product === 'refine'))
                 ? { product, state: action, release_id: release, version }
                 : { product, state: 'license_required', release_id: null, version: null },
@@ -129,6 +146,7 @@ async function verify() {
             'Link-Device-Id': id,
             'Link-Protocol': '7',
             'Link-Game-Download': '1',
+            ...(aimy && { 'Link-Product-Catalog': '1', 'Link-Aimy-Setup': '1', 'Link-Aimy-Update': '1' }),
             ...(both && { 'Link-View-Setup': '1', 'Link-Product-Catalog': '1', 'Link-Product-Trial': '1' }),
             [header]: '1',
         },
@@ -139,6 +157,7 @@ async function verify() {
         calls = 0;
     let session;
     const failures = [];
+    let omitOffer = false;
     let setupBlock;
     function control(action, id, seq) {
         assert.equal(id, job.job_id);
@@ -154,7 +173,7 @@ async function verify() {
         const frame = JSON.parse(data);
         if (frame.type !== 'game_download') return;
         calls++;
-        const legacy = (both && !frame.gameday_setup_session) || (unified && !frame.refine_setup_session);
+        const legacy = (both && !frame.gameday_setup_session) || (unified && !frame.refine_setup_session) || (aimy && !frame[sessionField]);
         const fields = both ? (legacy ? ['setup_session'] : [sessionField, 'setup_session']) : legacy ? [] : [sessionField];
         assert.ok(frame.catalog && fields.every((key) => frame[key]));
         assert.deepEqual(Object.keys(frame).filter((key) => key.endsWith('_session')).sort(), fields);
@@ -183,11 +202,11 @@ async function verify() {
         if (req?.job_id) control(req.action, req.job_id, req.seq);
         if (frame.replay_job_id) assert.equal(frame.replay_job_id, job.job_id);
         const result = { catalog, job, new_job: fresh };
-        if (frame.product_catalog) result.catalog = { ...catalog, products: [...catalog.products,
+        if (!aimy && frame.product_catalog) result.catalog = { ...catalog, products: [...catalog.products,
             { product: 'aimy', state: 'update', release_id: 'aimy-release-update-1.0.1', version: '1.0.1' }] };
         if (both) result.setup_release = viewSetup;
         if (setupBlock) result.refine_setup_blocked = setupBlock;
-        else if (!legacy && job?.phase !== 'completed') result[offer] = release;
+        else if (!legacy && !omitOffer && job?.phase !== 'completed') result[offer] = release;
         send({ type: 'game_download_reply', call_id: frame.call_id, result });
     });
     await once(ws, 'open');
@@ -247,6 +266,7 @@ async function verify() {
             'Client-Id': sessions[0].client_id,
             'Link-Controller-Token': a,
             'Link-View-Setup': '1',
+            ...(aimy && { 'Link-Product-Catalog': '1' }),
             'Content-Type': 'application/json',
         },
         method: request ? 'POST' : 'GET',
@@ -256,7 +276,27 @@ async function verify() {
     assert.equal(offers[offer], release);
     assert.equal(offers.simulated, false);
     assert.equal(offers.trial_releases, undefined);
-    assert.equal(offers.catalog.products.length, both ? 5 : 4);
+    assert.equal(offers.catalog.products.length, both || aimy ? 5 : 4);
+    if (aimy) {
+        assert.equal((await (await oldPhone()).json())[offer], undefined);
+        assert.equal((await oldPhone(launch)).status, 409);
+        const opposite = action === 'setup' ? 'update' : 'setup';
+        await assert.rejects(read({ ...launch, action: opposite }), { status: 409 });
+        await assert.rejects(read({ ...launch, action: opposite, release_id: release.replace(action, opposite) }),
+            { status: 409, code: 'unsupported_action' });
+        await assert.rejects(read({ ...launch, release_id: release.replace('0.1.22', '1.0.1') }), { status: 409 });
+        const row = catalog.products.find(p => p.product === 'aimy');
+        row.storage = { total: total + 1, reusable: 0, download_required: total + 1 + 256 * 1024 * 1024,
+            download_free: 10_000_000_000, same_volume: true };
+        await assert.rejects(read(), { status: 502, code: 'invalid_download_status' });
+        delete row.storage;
+        omitOffer = true;
+        const unoffered = { ...launch, request_key: randomUUID() };
+        await assert.rejects(read(unoffered), { status: 502, code: 'invalid_download_status' });
+        assert.equal(await ask(unoffered), false);
+        omitOffer = false;
+        job = null;
+    }
     if (both) {
         assert.equal(offers.setup_release, viewSetup);
         await assert.rejects(read({ ...launch, action: 'update', release_id: 'aimy-release-update-1.0.1' }), { status: 409 });
@@ -296,6 +336,21 @@ async function verify() {
     assert.equal(await ask(canceled), false);
     const task = (await read(launch)).job;
     assert.equal((await read(launch)).job.job_id, task.job_id);
+    if (aimy) {
+        const change = async (action) => (await read({
+            action, job_id: task.job_id, seq: job.seq, request_key: randomUUID(),
+        })).job;
+        job = { ...job, seq: job.seq + 1, received: 12345 };
+        assert.equal((await change('pause')).phase, 'paused');
+        assert.equal((await read()).job.received, 12345);
+        assert.equal((await change('resume')).phase, 'downloading');
+        job = { ...job, seq: job.seq + 1, phase: 'interrupted' };
+        const restored = (await read()).job;
+        assert.equal(restored.job_id, task.job_id);
+        assert.equal(restored.phase, 'interrupted');
+        assert.equal(restored.starts, 0);
+        assert.equal((await change('resume')).received, 12345);
+    }
     failures.push('other-job');
     await assert.rejects(read({ action: 'pause', job_id: task.job_id, seq: task.seq, request_key: randomUUID() }),
         { status: 409, code: 'state_changed' });
@@ -359,6 +414,7 @@ async function verify() {
     assert.equal(done.job.starts, 1);
     assert.equal(done.job.job_id, task.job_id);
     assert.equal(done.catalog.products.find((item) => item.product === productId).state, 'current');
+    if (aimy) assert.equal((await (await oldPhone()).json()).job, null);
     if (unified) {
         const previous = await (await oldPhone()).json();
         assert.equal(previous.job, null);

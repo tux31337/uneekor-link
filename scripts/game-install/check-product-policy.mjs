@@ -28,7 +28,7 @@ const install = load('src/data/link/game-install.ts', {
 const component = defaultExport => ({ __esModule: true, default: defaultExport });
 let labels;
 const { default: Row } = load('src/features/agent/components/game-install.tsx', {
-    'react/jsx-runtime': require('react/jsx-runtime'),
+    'react/jsx-runtime': require('react/jsx-runtime'), react: require('react'), '@/ui/dialog': component('Dialog'),
     'react-native': { View: 'View', ActivityIndicator: 'Indicator' },
     'react-i18next': { useTranslation: () => ({ t: key => labels[key.split('.')[1]] }) },
     '@/data/link/game-install': install,
@@ -47,12 +47,23 @@ for (let mask = 0; mask < 16; ++mask) {
     const inputs = [1, 2, 4, 8].map(bit => !!(mask & bit));
     assert.deepEqual({ ...appPolicy.releaseAction(...inputs) }, { ...policy.releaseAction(...inputs) });
 }
-for (const phase of ['downloading', 'paused', 'interrupted', 'verifying', 'installing', 'checking', 'downloaded',
+for (const phase of ['queued', 'install_wait', 'downloading', 'paused', 'interrupted', 'verifying', 'installing', 'checking', 'downloaded',
     'stopped', 'repair_required', 'completed']) {
     assert.equal(appPolicy.transferProgress(phase), policy.transferProgress(phase));
     assert.equal(appPolicy.transferProgress(phase) === 'amount', showLinkDownloadAmount(phase));
 }
 for (const bytes of [0, 1024, 1380713424, 16572093511]) assert.equal(appPolicy.downloadSize(bytes), policy.downloadSize(bytes));
+let sample;
+for (const [at, received, phase] of [[0, 0, 'downloading'], [1150, 2048, 'downloading'], [2700, 6112, 'downloading'],
+    [3000, 6112, 'paused'], [3700, 6112, 'downloading'], [4000, 8192, 'verifying']]) {
+    const job = { job_id: 'one', received, total: 8192, phase };
+    const expected = appPolicy.sampleDownload(sample, job, at);
+    const pc = policy.sampleDownload(sample, job, at);
+    assert.equal(JSON.stringify(pc), JSON.stringify(expected));
+    sample = expected;
+}
+assert.equal(policy.remainingTime(3902), '01:05:02');
+assert.equal(appPolicy.remainingTime(3902), '01:05:02');
 for (const [id, software] of Object.entries(products)) {
     const base = { software, deviceReadiness: 'ready', license: 'available', hasDualDisplay: true, isInstalled: true,
         version: { installed: { version: '1.0.0' }, release: { version: '1.0.0', url: 'release' } } };
@@ -82,7 +93,7 @@ for (const [id, software] of Object.entries(products)) {
                 assert.equal(entry.type, 'Row');
                 return entry.props;
             };
-            const action = row().trailing?.props;
+            const action = row().trailing?.props ?? elements(row().children).find(node => node.type === 'Button')?.props;
             if (release_id) {
                 const input = { ...base, isInstalled: state !== 'setup', updateStatus: 'required',
                     version: { installed: base.version.installed, release: { version, url: 'release' } } };
@@ -104,7 +115,7 @@ for (const [id, software] of Object.entries(products)) {
                 assert.equal(card.action.type, state === 'setup' ? 'install' : 'update');
                 assert.equal(card.canStart, false);
                 assert.ok(linkProducts(release_id).includes(software));
-                assert.equal(action.label, labels[state === 'setup' ? 'install-download' : 'install-update']);
+                assert.equal(action.label, labels[state === 'setup' ? 'install-download-only' : 'install-update-files']);
                 assert.equal(action.disabled, false);
                 const request = () => install.installControl(install.forProduct(data, id), 'start', 'test');
                 assert.equal(request().action, 'start');

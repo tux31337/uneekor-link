@@ -56,7 +56,8 @@ internal partial class StartWindowProbe
     {
         if (legacy)
             return StartGameForLinkAsync(() => allowed ? null : new("start_deadline_elapsed"), () => null, default);
-        var action = Enum.GetValues<LinkAction>().Single(a => a.Product() is { } p && LinkSoftware.ModelFor(p) == model);
+        var action = Enum.GetValues<LinkAction>().Single(a =>
+            !a.IsStop() && a.Product() is { } p && LinkSoftware.ModelFor(p) == model);
         if (software == null)
         {
             var id = Guid.NewGuid();

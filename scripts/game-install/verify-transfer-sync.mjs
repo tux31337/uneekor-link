@@ -15,11 +15,16 @@ async function showJob(page, job, notify = true) {
     const pc = await page.evaluate(() => window.transfer.current());
     assert.deepEqual([pc.phase, pc.releaseId, pc.received, pc.total, pc.version],
         [job.phase, job.release_id, job.received, job.total, job.version]);
+    if (job.job_action) assert.equal(pc.jobAction, job.job_action);
     return pc;
 }
 
 async function clickControl(page, action, before) {
     await page.getByRole('button', { name: buttons[action] }).click();
+    if (action === 'cancel') {
+        assert.equal(await page.evaluate(() => window.transfer.requests.length), 0);
+        await page.getByRole('alertdialog').getByRole('button', { name: buttons.cancel }).click();
+    }
     const requests = await page.evaluate(() => window.transfer.requests.splice(0));
     assert.equal(requests.length, 1);
     const [request] = requests;
@@ -131,6 +136,12 @@ export async function transferScreens({ current, control }, render, advance, ask
             props.label === labels[action] || props.accessibilityLabel?.endsWith(' ' + labels[action]))?.props;
         assert.ok(button && !button.disabled, 'phone ' + action);
         button.onPress();
+        if (action === 'cancel') {
+            assert.equal(current(), before);
+            const { dialog } = render();
+            assert.equal(dialog.primary.label, 'pc.install-cancel-confirm');
+            dialog.primary.onPress();
+        }
         await waitFor(() => current() !== before && current()?.phase === phase[action], 'phone ' + action, 8000);
         if (action !== operation) {
             const request = submissions.at(-1);

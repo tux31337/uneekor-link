@@ -13,10 +13,12 @@ internal sealed partial class ProductTrialHost : ICatalogInstaller, IAsyncDispos
     private readonly HashSet<Model> grants = [];
     private readonly TaskCompletionSource finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource confirm = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource releaseFiles = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private GameDayDownload? pc;
+    private string? queueOwner;
     private DownloadChoice[] choices = [];
     private int starts, checks;
-    private bool revoked, revokeAtPermit;
+    private bool revoked, revokeAtPermit, failFirst;
     private string? applied;
     private static readonly Dictionary<Model, (string Old, string Target)> versions = new()
     {
@@ -134,6 +136,7 @@ internal sealed partial class ProductTrialHost : ICatalogInstaller, IAsyncDispos
         started();
         starts++;
         await finish.Task.WaitAsync(TimeSpan.FromSeconds(25), stop);
+        if (failFirst && starts == 1) return 1;
         Write(Physical(plan), plan.Version);
         applied = Name(Physical(plan));
         return 0;
@@ -158,6 +161,14 @@ internal sealed partial class ProductTrialHost : ICatalogInstaller, IAsyncDispos
     private async Task<object> Handle(JsonElement frame)
     {
         var type = frame.GetProperty("type").GetString();
+        if (type == "jobs") return pc?.ManagedJobs ?? [];
+        if (type == "management_renewal")
+        {
+            var ok = pc!.RenewQueue(frame.GetProperty("job").GetGuid(), frame.GetProperty("approved").GetBoolean(),
+                frame.GetProperty("expires_at_ms").GetInt64(), frame.GetProperty("queue_session").GetGuid());
+            return new { ok };
+        }
+        if (type == "game_install_poll" && pc == null) return new { target = (object?)null };
         if (type == "software")
         {
             var station = new Readiness(false, frame.GetProperty("connected").GetBoolean(), true, true,
@@ -174,9 +185,16 @@ internal sealed partial class ProductTrialHost : ICatalogInstaller, IAsyncDispos
         }
         if (type == "init")
         {
-            await Init(frame.GetProperty("product").GetString()!, frame.GetProperty("state").GetString()!,
+            if (frame.TryGetProperty("queue",out _)) await AllProducts();
+            else await Init(frame.GetProperty("product").GetString()!, frame.GetProperty("state").GetString()!,
                 frame.GetProperty("rights").GetInt32());
             source.Hold = frame.TryGetProperty("hold", out var hold) && hold.GetBoolean();
+            if (frame.TryGetProperty("hold_files", out var products))
+            {
+                var names = products.Deserialize<string[]>()!;
+                source.BeforeRead = (uri, stop) => names.Any(name => uri.AbsolutePath.Contains(
+                    "/" + name + "/", StringComparison.OrdinalIgnoreCase)) ? releaseFiles.Task.WaitAsync(stop) : Task.CompletedTask;
+            }
             source.Interrupt = frame.TryGetProperty("interrupt", out var interrupt) && interrupt.GetBoolean();
             revokeAtPermit = frame.TryGetProperty("revoke", out var revoke) && revoke.GetBoolean();
         }
@@ -189,8 +207,12 @@ internal sealed partial class ProductTrialHost : ICatalogInstaller, IAsyncDispos
                 _ => throw new InvalidOperationException(), http, reserved: () => true,
                 resolve: id => choices.FirstOrDefault(c => c.Plan?.Id == id)?.Plan,
                 recheck: Recheck, updater: this, confirm: Confirm);
+            queueOwner = call.queue_owner;
             var result = (await pc.HandleAsync(call, default)).Deserialize<Dictionary<string, JsonElement>>()!;
-            result["catalog"] = JsonSerializer.SerializeToElement(new { pending = false, products = choices.Select(c => c.Offer) });
+            if (source.BeforeRead != null) pc.SuperviseQueue();
+            bool details = frame.TryGetProperty("download_details", out var flag) && flag.GetBoolean() && pc.Current?.Busy != true;
+            result["catalog"] = JsonSerializer.SerializeToElement(new { pending = false, products = choices.Select(c =>
+                details ? pc.Describe(c.Offer, c.Plan, true) : c.Offer) });
             return result;
         }
         else if (type is "game_install_poll" or "game_install_decision") return pc!.Permission(frame);
@@ -201,7 +223,17 @@ internal sealed partial class ProductTrialHost : ICatalogInstaller, IAsyncDispos
                 shown = shown with { JobId = job.GetString()!, Seq = frame.GetProperty("seq").GetInt64() };
             pc.LocalControl(shown, type);
         }
-        else if (type == "release") source.Hold = false;
+        else if (type == "stage")
+        {
+            return pc!.StageLocal(queueOwner!, [frame.GetProperty("release_id").GetString()!]);
+        }
+        else if (type == "restart")
+        {
+            pc!.EndSession(true);
+            await pc.WhenIdle;
+            pc = null;
+        }
+        else if (type == "release") { source.Hold = false; releaseFiles.TrySetResult(); }
         else if (type == "finish") finish.TrySetResult();
         else if (type == "mismatch") File.WriteAllText(Record(DownloadCatalog.Downloads[applied!], "registration"), "0.0.1");
         else if (type == "confirm") confirm.TrySetResult();
@@ -210,7 +242,7 @@ internal sealed partial class ProductTrialHost : ICatalogInstaller, IAsyncDispos
         return new { starts, checks, reads = source.Reads, applied,
             standalone = Read(Model.Refine).Version?.ToString(),
             installed = applied == null ? null : Read(DownloadCatalog.Downloads[applied]).Version?.ToString(),
-            status = s == null ? null : new { id = s.JobId, seq = s.Seq, phase = s.WirePhase,
+            status = s == null ? null : new { id = s.JobId, seq = s.Seq, phase = s.WirePhase, jobAction = pc?.JobAction(s.JobId),
                 received = s.Received, total = s.Total, percent = s.DownloadPercent } };
     }
 

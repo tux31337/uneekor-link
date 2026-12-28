@@ -27,12 +27,13 @@ export async function preparePending(env, origin) {
     assert.equal((await once(setup.child, 'exit'))[0], 0);
 }
 
-export async function startLauncher({ env, origin, agent, folder = scratch }, role, session, controller) {
+export async function startLauncher({ env, origin, agent, folder = scratch, onHost }, role, session, controller) {
     const host = launch('mock-launcher', [role], {
         ...env, LINK_TEST_CA: root, LINK_TEST_ORIGIN: origin, LINK_TEST_LOGIN: session.access_token,
         LINK_TEST_CLIENT: session.client_id,
         ...(controller && { LINK_TEST_CONTROLLER: controller }),
-    }, Launcher);
+    }, Launcher, onHost ? 'pipe' : 'ignore');
+    onHost?.(host.child);
     const token = await waitFor(async () => {
         for (const child of [agent, host]) {
             if (child.output.error) throw child.output.error;

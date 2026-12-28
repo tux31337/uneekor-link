@@ -46,6 +46,26 @@ string? runningGame = null;
 var exitTest = Path.Combine(folder, "test-exit");
 var management = File.Exists(Path.Combine(folder, "test-management")) ? new RemoteManagement(instance) : null;
 var sharedGames = File.Exists(Path.Combine(folder, "test-management-games"));
+var queue = File.Exists(Path.Combine(folder, "test-member-queue"));
+if (queue)
+{
+    Check(management != null && owner && !cold, "isolated Member queue");
+    stop.CancelAfter(TimeSpan.FromMinutes(10));
+}
+// The parent routes frames to the isolated WPF product host. Never pass a real
+// account, installer path or an external URL through this fixture.
+using var relay = new SemaphoreSlim(1);
+async Task<JsonElement> ProductFrame(object frame, CancellationToken cancellation)
+{
+    await relay.WaitAsync(cancellation);
+    try
+    {
+        Console.WriteLine(JsonSerializer.Serialize(frame));
+        var line = await Console.In.ReadLineAsync(cancellation) ?? throw new EndOfStreamException();
+        return JsonSerializer.Deserialize<JsonElement>(line);
+    }
+    finally { relay.Release(); }
+}
 var pairedPhones = sharedGames && countActions && args is ["--registered-launcher"];
 // Two cold emulators also exercise the permissions editor after the game races.
 if (pairedPhones) stop.CancelAfter(TimeSpan.FromMinutes(10));
@@ -63,9 +83,12 @@ _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, canc
     if (management != null)
     {
         if (request.Sample && request.Action == LinkAction.LauncherStatus && request.ManagementDevice is Guid device)
+        {
+            var jobs = queue ? (await ProductFrame(new { type = "jobs" }, cancellation)).Deserialize<string[]>() : null;
             return new("window_normal", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), instance,
                 sharedGames ? revision : null, game_start: sharedGames, game_stop: sharedGames,
-                management: management.Sample(device, session.Login, true, null));
+                management: management.Sample(device, session.Login, true, null, jobs));
+        }
         if (sharedGames && (request.Action == LinkAction.SoftwareStatus || request.Action.Product() != null))
         {
             var software = request.Software ?? throw new InvalidOperationException("missing software");
@@ -88,10 +111,13 @@ _ = Task.Run(() => pipe.Listen<WindowRequest, WindowResult>(async (request, canc
         }
         if (request.Action == LinkAction.GameDownload && request.Download is { } frame)
         {
+            if (queue && frame.GetProperty("type").GetString() is "management_renewal" or "game_install_poll" or "game_install_decision")
+                return new("game_download", download: await ProductFrame(frame, cancellation));
             var caller = new SoftwareRequest(frame.GetProperty("call_id").GetGuid(), Guid.Empty,
                 frame.GetProperty("requester_tag").GetString()!);
-            Check(caller.Matches("one") && management.AllowsDownload(frame, frame.GetProperty("device_id").GetGuid(),
+            Check(caller.Matches(queue ? "two" : "one") && management.AllowsDownload(frame, frame.GetProperty("device_id").GetGuid(),
                 session.Login, caller), "management permit");
+            if (queue) return new("game_download", download: await ProductFrame(frame, cancellation));
             return new("game_download", download: JsonSerializer.SerializeToElement(new { job = (string?)null }));
         }
     }
@@ -272,6 +298,20 @@ Check(registered.pcName == name && registered.ownerHint == ownerHint, "registere
 File.WriteAllText(Path.Combine(Path.GetDirectoryName(AgentPipe.Config)!, args[0] + ".test"), controller);
 if (management != null)
 {
+    if (queue)
+    {
+        while ((await Wait("registered")).management != "required") await Task.Delay(300, token);
+        Check(await session.SharedSettingsAsync(view, "approveManagement") != null, "management");
+        Check((await Wait("registered")).memberDownload == "required", "download permission");
+        Check(await session.SharedSettingsAsync(view, "approveMemberDownload") != null, "approve download");
+        Check((await Wait("registered")).memberInstall == "required", "install permission");
+        Check(await session.SharedSettingsAsync(view, "approveMemberInstall") != null, "approve install");
+        Check((await Wait("registered")).memberInstall == "approved", "approved install");
+        Check(await session.SharedSettingsAsync(view, "create", name) != null, "Member invitation");
+        var invite = await Wait("pending");
+        File.WriteAllText(Path.Combine(folder, "invite.test"), Decode(invite.qrPng!));
+        await Task.Delay(Timeout.Infinite, token);
+    }
     foreach (var (state, operation) in new[] { ("required", "approveManagement"), ("approved", "revokeManagement") })
     {
         while (!File.Exists(Path.Combine(folder, operation))) await Task.Delay(50, token);

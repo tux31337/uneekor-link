@@ -17,18 +17,22 @@ internal static class ProductDownloads
     {
         internal int Reads;
         internal bool Hold;
+        internal Func<Uri, CancellationToken, Task>? BeforeRead;
         internal bool SingleFile;
         internal bool Interrupt;
+        internal Action? AfterRead;
         internal bool Corrupt;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
         {
             Interlocked.Increment(ref Reads);
+            if (BeforeRead != null) await BeforeRead(request.RequestUri!, stop);
             if (SingleFile || request.RequestUri!.AbsolutePath.EndsWith(".nsisbin"))
             {
                 if (Interrupt) { Interrupt = false; throw new HttpRequestException(); }
                 if (Hold) await Task.Delay(Timeout.Infinite, stop);
             }
+            AfterRead?.Invoke();
             var range = request.Headers.Range!.Ranges.Single();
             long first = range.From!.Value, last = range.To!.Value;
             var reply = new HttpResponseMessage(HttpStatusCode.PartialContent)

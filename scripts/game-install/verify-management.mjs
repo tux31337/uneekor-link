@@ -18,7 +18,8 @@ const apiKey = randomUUID(),
     key = join(scratch, 'account.key');
 const sockets = new Set();
 let auth;
-try {
+async function verify() {
+    const queue = process.argv.includes('--member-queue');
     await createCertificates();
     await writeFile(key, apiKey);
     auth = https.createServer(
@@ -61,6 +62,7 @@ try {
             LINK_GAME_START: '1',
             LINK_GAME_DOWNLOAD: '1',
             LINK_VIEW_SETUP: '1',
+            ...(queue && { LINK_TEST_GAME_UPDATE: '1', LINK_TEST_PRODUCT_INSTALL: '1' }),
             LINK_MANAGEMENT_POLICY: policy,
             LINK_MEMBER_PERMISSIONS: permissions,
         });
@@ -71,8 +73,10 @@ try {
         }, 'local policy server');
         await admin.connect(server);
     }
-    await boot('ApprovedOwner');
-    const origin = await startProxy(port);
+    await boot('ApprovedOwner', queue ? 'games,downloads' : 'games');
+    // Only the loopback proxy can negotiate the small generated packages with
+    // the Debug server. The shipping Agent never advertises trial installers.
+    const origin = await startProxy(port, queue ? '\n\trequest_header /v1/agent Link-Product-Trial 1' : '');
     const [owner, member] = sessions.map((s) => createLinkClient(origin, () => s));
     let phone;
     const release = 'view-release-setup-2026.7.30';
@@ -234,6 +238,10 @@ try {
         };
     }
 
+    if (queue) {
+        const { checkMemberQueue } = await import('./check-member-queue.mjs');
+        return checkMemberQueue({ origin, owner, member, sessions });
+    }
     const first = await register('Bay A');
     const { id } = first;
     const share = await first.pc('/qr', { device_id: id, name: first.name });
@@ -499,6 +507,10 @@ try {
             if (cold) await unlink(marker);
         }
     }
+}
+
+try {
+    await verify();
 } finally {
     for (const socket of sockets) socket.terminate();
     auth?.closeAllConnections();
