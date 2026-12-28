@@ -2,6 +2,10 @@
 
 모바일 hj/new-app-test의 src/data/local-db.ts (LiveRangeShotRow), live-range/recording/recorder.ts, sensor-api/launch-monitor/shot-ingest.ts, features/stats/model/report-club-catalog.ts와 shot-view.ts, 제공 HTML의 업로드 표를 대조했다. 측정값은 12월 23일 대조본이며 아래에 12월 28일 첨부 계약을 추가했다. 실제 사용자 DB 덤프는 제공되지 않았다.
 
+## 공통 필드와 기존 앱
+
+[0.5.0 공통 입력](report-relay.md#power-u-공통-입력)은 아래 표의 Power-U 필드로 [세션과 샷](../integration/mobile.md#power-u-생성-요청-예시)을 받는다. 원본 ID 부여와 단위 변환, 세션 구분은 클라이언트에서 한다. [파일 정보](../integration/mobile.md#파일-전송과-재시도)에는 회사의 경로 종류와 필드명을 사용한다. 아래의 모바일 DB 변환과 모델 번호별 매핑은 이전 앱의 호환 기준이다.
+
 ## 일괄 입력과 생성
 
 - 계정과 UUID request_key는 Link에서만 사용한다. POST /report 선택값 name은 승인한 이름이다. 측정값만 보낼 때는 webcam, swingoptix, uid를 생략한다. deviceModelId는 UID로 쓰지 않는다.

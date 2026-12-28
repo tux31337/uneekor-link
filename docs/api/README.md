@@ -2,7 +2,9 @@
 
 [시작하기](https://d22om9ns9k2910.cloudfront.net/) · [Swagger](https://d22om9ns9k2910.cloudfront.net/http.html) · [WebSocket](https://d22om9ns9k2910.cloudfront.net/websocket.html) · [019 v7 게시 기록](../work/019-launcher-software.md#서울-v7-배포-결과)
 
-**2026-12-28 · [사내 개발 문서 게시 완료](../work/028-unified-dev.md#사내-모바일-문서-게시)** · [Power-U 생성과 첨부](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성과-첨부)에서 생성·중지·재개, 파일 전송·완료와 실패 복구를 확인한다. [서울 DEV 서버](../work/028-unified-dev.md#power-u-샷-첨부-배포)와 같은 [중계 0.4.0](report-relay.yaml)을 반영했다. 기본 OpenAPI 1.13.0은 유지했다. 사무실 허용망에서 20개 주소 모두 로그인 없이 200, 외부망에서 403을 확인했다.
+**2026-12-28 12:51 · [Power-U 중계 0.5.0 게시 완료](../work/028-unified-dev.md#공통-입력-문서-게시)** · [서울 DEV](../work/028-unified-dev.md#power-u-공통-입력-배포)에서 [공통 생성 예시](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)와 [중계 명세](report-relay.yaml)를 사용한다. 리포트·세션·샷에 회사 Power-U API의 필드를 쓴다. 아래 0.4.0은 이전 앱 호환용이다. 사무실망 20개 주소의 응답과 지문, 외부망 20개 주소의 접근 차단을 확인했다.
+
+**2026-12-28 09:37 · [사내 개발 문서 게시 완료](../work/028-unified-dev.md#사내-모바일-문서-게시)** · [Power-U 생성과 첨부](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성과-첨부)에서 생성·중지·재개, 파일 전송·완료와 실패 복구를 확인한다. [서울 DEV 서버](../work/028-unified-dev.md#power-u-샷-첨부-배포)와 같은 [중계 0.4.0](report-relay.yaml)을 반영했다. 기본 OpenAPI 1.13.0은 유지했다. 사무실 허용망에서 20개 주소 모두 로그인 없이 200, 외부망에서 403을 확인했다.
 
 **2026-12-27 · [서울 통합 DEV 사내 문서 게시](../work/028-unified-dev.md#12월-27일-게시본)** · 제품별 다운로드와 대기열, 대화 동기화, 두 휴대폰의 요청과 기존 Power-U 결과 조회를 반영했다. 12월 28일 교체 전에 사무실망에서 직전 게시본과 응답을 대조했다.
 

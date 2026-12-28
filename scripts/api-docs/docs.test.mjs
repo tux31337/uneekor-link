@@ -350,13 +350,25 @@ test('the mobile guide renders the shared chat and report contracts with usable 
     }
     assert.doesNotMatch(html, /link-schema:|\/shared\/027|LINK_REPORT_KEY_FILE|LINK_REPORT_LIVE/);
     const guide = (await read('docs/integration/mobile.md')).split('## 게임 다운로드와 설치')[1];
-    const [batch, chat, request] = blocks(guide, 'json').map(JSON.parse);
+    const [batch, chat, request, report] = blocks(guide, 'json').map(JSON.parse);
     assert.equal(batch.action, 'enqueue');
     assert.equal(batch.items[0].action, 'start');
     assert.match(guide, /gameday-update\?catalog=true/);
     assert.ok(guide.includes('Link-Download-Queue') && guide.includes('Link-Permission-Revision'));
     check(fields.get('POST /v1/chats/sync').request, chat);
     check(fields.get('POST /v1/report-requests').request, request);
+    const input = fields.get('POST /v1/report-jobs').request;
+    check(input, report);
+    const shot = report.sessions[0].shots[0];
+    assert.equal(shot.client_session_id, report.sessions[0].client_session_id);
+    const schema = input.properties.sessions.items.properties.shots.items;
+    assert.equal(schema.required.length, 23);
+    for (const key of ['clubId', 'ballSpeed', 'session_id', 'descent_angle']) {
+        assert.equal(ajv.validate(schema, { ...shot, [key]: 'unexpected' }), false);
+    }
+    const part = { endpoint: 'images/mini', field: 'sideview00', sha256: 'a'.repeat(64) };
+    check(schema, { ...shot, media: { files: [part] } });
+    assert.equal(ajv.validate(schema, { ...shot, media: { files: [{ ...part, field: 'topview00' }] } }), false);
     assert.equal(request.chat_id, chat.changes[0].chat_id);
     assert.equal(request.turn_id, chat.changes[0].turn_id);
     assert.ok(guide.includes('trial_creation') && guide.includes('disabled') && guide.includes('available'));

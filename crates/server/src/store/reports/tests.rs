@@ -5,26 +5,26 @@ fn trial_allows_same_key_but_never_a_second_report() {
     let db = Connection::open_in_memory().unwrap();
     let plan = |key: &str| mapping::Plan {
         key: key.into(),
-        name: "trial".into(),
+        report: json!({"name":"trial"}),
         total: 1,
         files: vec![],
         groups: vec![],
     };
     init(&db).unwrap();
-    let (first, start) = admit(&db, "owner", plan("one"), &[1], true).unwrap();
+    let (first, start) = admit(&db, "owner", &plan("one"), &[1], true).unwrap();
     assert!(start);
     assert!(Job::by_key(&db, "other", "one", None).unwrap().is_none());
     assert!(Job::read(&db, "other", &first.id).is_err_and(|e| e.code == "not_found"));
-    assert!(admit(&db, "owner", plan("one"), &[2], true)
+    assert!(admit(&db, "owner", &plan("one"), &[2], true)
         .is_err_and(|e| e.code == "request_key_conflict"));
     for state in ["unknown", "failed", "done"] {
         db.execute("UPDATE report_jobs SET status=?1", [state])
             .unwrap();
         init(&db).unwrap();
-        let (again, start) = admit(&db, "owner", plan("one"), &[1], true).unwrap();
+        let (again, start) = admit(&db, "owner", &plan("one"), &[1], true).unwrap();
         assert!(!start);
         assert_eq!(again.id, first.id);
-        assert!(admit(&db, "owner", plan("two"), &[2], true)
+        assert!(admit(&db, "owner", &plan("two"), &[2], true)
             .is_err_and(|e| e.code == "report_trial_limit"));
     }
 }
@@ -35,12 +35,12 @@ fn recovery_between_calls_keeps_acknowledged_ids_and_clears_input_on_completion(
     init(&db).unwrap();
     let plan = mapping::Plan {
         key: "demo".into(),
-        name: "demo".into(),
+        report: json!({"name":"demo"}),
         total: 2,
         files: vec![],
         groups: vec![json!({"session":{},"shots":[{"client_shot_id":"4"},{"client_shot_id":"2"}]})],
     };
-    let (accepted, _) = admit(&db, "owner", plan, &[1], false).unwrap();
+    let (accepted, _) = admit(&db, "owner", &plan, &[1], false).unwrap();
     let id = accepted.id.as_str();
     let report = json!({"report_id":"11","url_key":"abcdefghijkl","report_cnt":1,
                       "url":"https://my.uneekor.com/power-u-report?id=11&key=abcdefghijkl"});

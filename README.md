@@ -156,7 +156,7 @@ dotnet run --project windows/GameService/Tests -c Release -p:EnableSourceControl
 ## 내부 개발과 운영
 
 - SDK의 [PC 선택](docs/integration/mobile.md#계정별-선택-pc)과 [명령 이력](docs/integration/mobile.md#내-명령-이력)은 최초 목록 조회 후 사용한다. 등록 단말과 계정별 권한을 확인한다.
-- [Power-U 리포트 중계](docs/integration/assistant.md#power-u-리포트-중계)는 지정 계정의 생성·중지·재개·본인 결과 조회를 지원한다. 대화 동기화를 켜고 원본 기기에서 샷을 확인한 뒤 직접 승인한다. [첨부 전송과 재시도](docs/integration/mobile.md#파일-전송과-재시도)는 지원 앱에서 수신함의 `trial_creation=available`과 `report_media=true`를 확인하고 파일 포함을 선택한 경우에 사용한다.
+- [Power-U 리포트 중계](docs/integration/assistant.md#power-u-리포트-중계)는 지정 계정의 생성·중지·재개·본인 결과 조회를 지원한다. [생성 요청](docs/integration/mobile.md#power-u-생성-요청-예시)은 Power-U의 세션과 샷 필드를 쓴다. 대화 동기화를 켜고 원본 기기에서 샷을 확인한 뒤 직접 승인한다. [첨부 전송과 재시도](docs/integration/mobile.md#파일-전송과-재시도)는 지원 앱에서 수신함의 `trial_creation=available`과 `report_media=true`를 확인하고 파일 포함을 선택한 경우에 사용한다.
 - [모의 검증](docs/work/report-relay.md#샷-첨부-검증)은 로컬 서버 빌드 후 `node scripts/smoke-report.mjs`로 SDK를, `node --test scripts/assistant-report.test.mjs scripts/assistant-media.test.mjs scripts/assistant-sync.test.mjs`로 인접 앱과 합성 Power-U를 검사한다. 임시 에뮬레이터는 `node scripts/assistant-android.mjs --media`로 파일 전송을, `--result`로 상세 화면과 공유 창을 확인한다. [필드 대조](docs/work/report-mapping.md)를 참고한다.
 - [대화 동기화와 다른 폰에 요청](docs/integration/assistant.md#기기-간-대화와-리포트-요청)은 로컬과 서울 DEV 지정 계정에서 켤 수 있다. `node --test scripts/assistant-sync.test.mjs scripts/assistant-trial.test.mjs`로 연속 생성, 중복 방지, 미승인 DB와 다른 계정 차단, 재시도·취소·삭제를 검사한다. `node scripts/assistant-android.mjs --sync`는 임시 에뮬레이터 두 대 전용이다.
 

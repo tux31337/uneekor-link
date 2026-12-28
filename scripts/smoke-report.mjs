@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { join } from 'node:path';
@@ -17,6 +17,7 @@ const input = (shots = [shot]) => ({ request_key: randomUUID(), name: 'Test',
     sessions: [{ id: 5, date: '2026-12-23', ball: 'MEDIUM', shots }] });
 let mock, server, mode, release, port, client, other;
 const calls = [];
+const files = [];
 let session = 0, next = 0;
 async function start() {
     const key = join(scratch, 'account-key'), relay = join(scratch, 'relay-key');
@@ -51,6 +52,12 @@ try {
         }
         assert.equal(req.headers['api-key'], 'relay');
         assert.equal(req.headers.authorization, undefined);
+        if (req.url.endsWith('/images/mini')) {
+            const form = await new Response(req, { headers: req.headers }).formData();
+            const field = [...form.keys()][0];
+            files.push([req.url, field, Buffer.from(await form.get(field).arrayBuffer())]);
+            return res.end(JSON.stringify({ uploaded: [field], failed: [] }));
+        }
         assert.match(req.url, /^\/v2\/oldmyuneekor\/report(\/session(\/shots)?)?$/);
         let text = '';
         for await (const chunk of req) text += chunk;
@@ -69,6 +76,48 @@ try {
         res.writeHead(201).end(JSON.stringify(value));
     });
     port = await listen(mock);
+    await start();
+    // Submit the published example unchanged, then exercise the optional Power-U
+    // fields without deriving any value from a mobile club or sensor catalog.
+    const guide = await readFile(new URL('../docs/integration/mobile.md', import.meta.url), 'utf8');
+    const sample = JSON.parse(guide.split('### Power-U 생성 요청 예시')[1].split('```json')[1].split('```')[0]);
+    const original = sample.sessions[0];
+    const { shots, ...sessionFields } = original;
+    const submitted = await client.createReportJob(sample);
+    assert.deepEqual((await until(submitted.job_id,'done')).result, report);
+    assert.deepEqual(calls.splice(0), [
+        { name: sample.name, swingoptix: 'X' },
+        { ...sessionFields, report_id: report.report_id },
+        { session_id: String(session), shots },
+    ]);
+    const jpeg = Buffer.from('ffd8ff01ffd9','hex');
+    const file = { endpoint: 'images/mini', field: 'sideview34', sha256: createHash('sha256').update(jpeg).digest('hex') };
+    const sid = '9007199254740993';
+    const full = { ...shots[0], show: 0, client_shot_id: '9223372036854775807', client_session_id: sid,
+        optix_x: '0.21', optix_y: '-3', lie_angle: '3.0', type: 'Fade', sensor_name: 'EYEMINI' };
+    const group = { ...sessionFields, client_session_id: sid, ball_type: '8', ball_name: 'Test', show: 0 };
+    const input2 = { request_key: randomUUID(), uid: 'test-device', webcam: 'A', swingoptix: 'O',
+        sessions: [{ ...group, shots: [{ ...full, media: { files: [file] } }] }] };
+    for (const invalid of [
+        { ...full, impact_x: null }, { ...full, clubId: 'IRON7' }, { ...full, session_id: '1' },
+        { ...full, client_session_id: '3' }, { ...full, optix_x: 1 },
+        { ...full, media: { files: [{ ...file, field: 'topview00' }] } },
+    ]) {
+        await assert.rejects(client.createReportJob({ ...input2, sessions: [{ ...group, shots: [invalid] }] }), { status: 422 });
+    }
+    assert.equal(calls.length,0);
+    const mediaJob = await client.createReportJob(input2);
+    await until(mediaJob.job_id, 'files');
+    assert.deepEqual(calls.splice(0), [
+        { uid: input2.uid, webcam: 'A', swingoptix: 'O' },
+        { ...group, report_id: report.report_id },
+        { session_id: String(session), shots: [full] },
+    ]);
+    const finished = await client.uploadReportFile(mediaJob.job_id, 0, Uint8Array.from(jpeg).buffer);
+    assert.equal(finished.state, 'done');
+    assert.deepEqual(files, [[`/v2/oldmyuneekor/shot/${next}/images/mini`, 'sideview34', jpeg]]);
+    assert.deepEqual(await client.createReportJob(input2), finished);
+    await stop(server.child);
     await start();
     await assert.rejects(client.createReportJob(input([{...shot, impactPositionX:null}])), {status:422,field:'sessions[0].shots[0].impactPositionX'});
     await assert.rejects(client.createReportJob(input([shot,shot])), {status:422});

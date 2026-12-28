@@ -4,6 +4,14 @@
 
 [027 서울 실기](027-chat-report-sync.md#서울-dev와-pixel-검수)에서 에뮬레이터의 요청을 Pixel로 받아 합성 17샷 중 7번 아이언 12샷으로 실제 Power-U 1건을 생성했다. 두 기기에서 지난 대화와 통계 목록을 통해 평균 154 yd와 샷별 값을 확인했다. 공유 창의 주소가 회사 응답과 일치했고 외부로 보내지 않았다.
 
+## Power-U 공통 입력
+
+[서울 DEV 12:09 배포](028-unified-dev.md#power-u-공통-입력-배포)부터 [생성 요청](../integration/mobile.md#power-u-생성-요청-예시)에 제공된 「Power-U 리포트 API 이관 안내」와 [회사 업로드 DTO](../../../uneekor-api/src/oldmyuneekor/report/dto/upload-report.dto.ts)의 필드를 사용한다. Link가 받아야 하는 값은 리포트 선택 필드 4개, 회사 발급 `report_id`를 뺀 세션 필드 10개와 샷 필수 23개·선택 5개다. `type`의 의미는 회사 DTO와 담당자 답변의 구질을 따른다. 입력 문자열을 그대로 보낸다.
+
+- [접수](../../crates/server/src/store/reports/mapping.rs) 시 한 작업의 세션과 샷 ID는 각각 고유한 BIGINT 문자열로 검사한다. 각 샷은 상위 세션 ID와 일치해야 한다. 입력 순서와 표시 여부, 클럽·볼 정보, 선택 문자열을 유지한다. 외부 회원 ID나 리포트·세션·샷 ID, URL은 클라이언트에서 지정할 수 없다.
+- [기존 앱의 변환](report-mapping.md#일괄-입력과-생성)은 첫 세션에 기존 `id`가 있는 요청에서만 사용한다. 한 요청에서 두 형식을 섞으면 접수를 거절한다. 재시도는 최초 본문과 요청 키를 유지한다. [다른 기기의 요청](../../crates/server/src/store/chats/requests.rs)은 두 형식 모두 실제 전송할 클럽과 샷을 확인한다.
+- [파일 예약](../../crates/server/src/store/reports/media.rs)은 Power-U의 업로드 경로 종류와 multipart 필드, SHA-256을 사용한다. [SDK 모의 시험](../../scripts/smoke-report.mjs)은 가이드 예시, 큰 ID와 음수·0, 선택 필드, MINI 파일의 순서·해시, 외부 필드 주입 거절, 이전 앱 호환을 검사한다. 기존 실기 기록과 [샷 첨부 검증](#샷-첨부-검증)을 구분한다.
+
 ## 현재 앱과의 차이
 
 **[서울 통합 DEV](028-unified-dev.md#power-u-추가-생성)** · 지정된 두 계정은 대화 동기화를 켜고 수신함에서 `trial_creation=available`을 받으면 사용자 확인 후 새 리포트를 만들 수 있다. 한 번 승인할 때 리포트 한 건을 접수한다. 이전 작업을 완료한 뒤에도 다시 만들 수 있다. 진행·중지·재인증 대기는 계정당 한 작업이며 같은 요청 키로는 중복 생성하지 않는다.
@@ -95,10 +103,10 @@ node scripts/assistant-android.mjs --result
 
 ## 전송 단위와 역할
 
-**리포트 정보와 세션·샷, 승인한 파일 목록을 JSON으로 한 번에 접수한다.** [입력 명세](../api/report-relay.yaml)의 `media`에는 모델 번호, 종류, 원본 SHA-256만 넣는다. 파일 본문은 측정값 등록 후에 보낸다. 목록을 더해 2 MiB를 넘으면 앱에서 측정값만 선택할 수 있다.
+**리포트 정보와 세션·샷, 승인한 파일 목록을 JSON으로 한 번에 접수한다.** [입력 명세](../api/report-relay.yaml)의 `media`에는 `files`의 `endpoint`, `field`, 원본 `sha256`만 넣는다. 파일 본문은 측정값 등록 후에 보낸다. 목록을 더해 2 MiB를 넘으면 앱에서 측정값만 선택할 수 있다.
 
 1. 앱은 선택 결과를 고정하고 `request_key`를 만든다. 자체 클라이언트로 `POST /v1/report-jobs`에 키, 이름, 세션별 샷 배열을 보낸다. 앱에서 외부 회원 ID, 외부 리포트 ID, 업로드 대상 URL을 지정할 수 없다.
-2. Link는 계정과 요청 크기, 모든 필수값, 중복 ID, 클럽 매핑을 먼저 검사한다. 오류는 해당 세션·샷·필드와 함께 돌려주고 외부 생성은 하지 않는다. 유효하면 작업과 입력을 저장하고 [HTTP 202와 작업 상태](../integration/assistant.md#power-u-리포트-중계)를 반환한다.
+2. Link는 계정과 요청 크기, 모든 필수값, 중복 ID, 세션 연결과 요청 조건을 먼저 검사한다. 오류는 해당 세션·샷·필드와 함께 돌려주고 외부 생성은 하지 않는다. 유효하면 작업과 입력을 저장하고 [HTTP 202와 작업 상태](../integration/assistant.md#power-u-리포트-중계)를 반환한다.
 3. Link 작업자가 접수 시 검증한 자격으로 아래 순서를 진행한다. 앱은 진행 중에 `GET /v1/report-jobs/{job_id}`로 상태를 조회하고, 완료 카드를 열거나 공유할 때 결과를 다시 확인한다. 접수 응답을 잃으면 같은 키로 기존 작업을 찾는다.
 4. 샷 등록 후 `files.next` 순서로 [파일 전송](../integration/mobile.md#파일-전송과-재시도)을 진행한다. Link는 원본 샷과 회사 샷 ID를 연결한 뒤 승인한 파일의 형식·크기·지문을 검사한다. 본인 작업의 지정된 필드로만 중계하고 파일 본문은 저장하지 않는다.
 5. 작업 결과에 `report_id`, `url_key`, `url`, 생성 당시 `report_cnt`를 포함한다. 앱은 완료 후 기존 목록을 갱신한다. 최신 개수는 필요할 때 `GET /report?limit=1`의 `total`로 확인한다. 개수만으로 한도나 생성 성공을 판단하지 않는다.
@@ -112,7 +120,7 @@ node scripts/assistant-android.mjs --result
 | 순서 | 외부 요청 | 처리 기준 |
 | --- | --- | --- |
 | 1 | `POST /report` | 이름, 실제 장비 정보에 따라 webcam·swingoptix 등을 전달한다. 201의 ID와 링크를 즉시 보관한다. 이때는 아직 내용이 비어 있다. |
-| 2 | `POST /report/session` | 원본 세션 안에서 클럽별로 분리한다. 날짜, 이름, 표시 여부, 색, 클럽 종류·코드·이름, 볼 종류·이름과 report_id를 보낸다. 그룹마다 고유한 client_session_id를 부여하고 응답 session_id를 기록한다. |
+| 2 | `POST /report/session` | 클라이언트가 클럽·볼별로 세션을 구성한다. 날짜, 이름, 표시 여부, 색, 클럽 종류·코드·이름, 볼 종류·이름과 report_id를 보낸다. 그룹마다 고유한 client_session_id를 부여하고 응답 session_id를 기록한다. |
 | 3 | `POST /report/session/shots` | 그룹별 session_id와 순서가 고정된 shots 배열을 보낸다. 각 샷에 그룹의 client_session_id와 client_shot_id를 넣는다. 응답 shot_ids 개수·중복을 검사한 뒤 입력 순서대로 연결한다. |
 | 4 | `POST /shot/{shot_id}/images`, `/images/mini`, `/videos` | 파일당 최대 5000KB. 이미지와 mp4를 구분한다. HTTP 200이어도 uploaded와 failed를 필드별로 대조해 실패분만 다시 보낸다. |
 

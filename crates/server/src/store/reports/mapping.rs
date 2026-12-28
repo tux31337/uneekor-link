@@ -1,6 +1,8 @@
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
+// The second column is the Power-U measurement contract. The first is used only
+// when reading an older Link DEV request, never to infer a Power-U value.
 const METRICS: &[(&str, &str)] = &[
     ("ballSpeed", "ball_speed"),
     ("clubSpeed", "club_speed"),
@@ -101,45 +103,221 @@ fn id(v: &Value) -> Option<u64> {
 
 pub(super) struct Plan {
     pub key: String,
-    pub name: String,
+    pub report: Value,
     pub groups: Vec<Value>,
     pub total: usize,
     pub files: Vec<super::media::File>,
 }
 
 pub(super) fn plan(body: &Value) -> Result<Plan, String> {
-    if !fields(
-        body,
-        &["request_key", "name", "sessions", "report_request_id"],
-    ) {
-        return Err("body".into());
-    }
     let key = body["request_key"]
         .as_str()
         .and_then(|s| s.parse::<uuid::Uuid>().ok())
         .filter(|k| !k.is_nil())
         .ok_or("request_key")?
         .to_string();
-    let name = body["name"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty() && s.len() <= 256)
-        .ok_or("name")?
-        .to_owned();
     let sessions = body["sessions"]
         .as_array()
         .filter(|s| !s.is_empty() && s.len() <= 100)
         .ok_or("sessions")?;
+    let requested = body.get("report_request_id").is_some();
+    for (i, s) in sessions.iter().enumerate() {
+        if s.get("ended_date").is_some() != requested
+            || requested && !s["ended_date"].as_str().is_some_and(date)
+        {
+            return Err(format!("sessions[{i}].ended_date"));
+        }
+    }
+    // Select a single format for the entire job. Never retry a malformed
+    // Power-U request through the mobile converter.
+    if sessions[0].get("id").is_some() {
+        return mobile_plan(body, key, sessions);
+    }
+    if !fields(
+        body,
+        &[
+            "request_key",
+            "report_request_id",
+            "name",
+            "webcam",
+            "swingoptix",
+            "uid",
+            "sessions",
+        ],
+    ) {
+        return Err("body".into());
+    }
+    let mut report = json!({});
+    for field in ["name", "webcam", "swingoptix", "uid"] {
+        if let Some(value) = body.get(field) {
+            let text = value.as_str().ok_or(field)?;
+            if text.chars().count() > 255 || field == "swingoptix" && !matches!(text, "O" | "X") {
+                return Err(field.into());
+            }
+            report[field] = value.clone();
+        }
+    }
+    if requested
+        && !report["name"]
+            .as_str()
+            .is_some_and(|n| !n.trim().is_empty() && n.len() <= 256)
+    {
+        return Err("name".into());
+    }
+    let mut session_ids = HashSet::new();
+    let mut shot_ids = HashSet::new();
+    let mut groups = Vec::with_capacity(sessions.len());
+    let mut files = Vec::new();
+    for (i, s) in sessions.iter().enumerate() {
+        let p = format!("sessions[{i}]");
+        if !fields(
+            s,
+            &[
+                "client_created_date",
+                "client_session_id",
+                "name",
+                "show",
+                "color",
+                "club_type",
+                "club",
+                "club_name",
+                "ball_type",
+                "ball_name",
+                "ended_date",
+                "shots",
+            ],
+        ) {
+            return Err(p);
+        }
+        let sid = client_id(&s["client_session_id"])
+            .filter(|id| session_ids.insert(*id))
+            .ok_or_else(|| format!("{p}.client_session_id"))?;
+        if !s["client_created_date"].as_str().is_some_and(date) {
+            return Err(format!("{p}.client_created_date"));
+        }
+        if !matches!(s["show"].as_u64(), Some(0 | 1)) {
+            return Err(format!("{p}.show"));
+        }
+        for field in [
+            "name",
+            "color",
+            "club_type",
+            "club",
+            "club_name",
+            "ball_type",
+            "ball_name",
+        ] {
+            let max = if field == "color" { 50 } else { 255 };
+            if !s[field]
+                .as_str()
+                .is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= max)
+            {
+                return Err(format!("{p}.{field}"));
+            }
+        }
+        let shots = s["shots"]
+            .as_array()
+            .filter(|a| !a.is_empty() && shot_ids.len() + a.len() <= 2000)
+            .ok_or_else(|| format!("{p}.shots"))?;
+        let mut batch = Vec::with_capacity(shots.len());
+        for (j, v) in shots.iter().enumerate() {
+            let q = format!("{p}.shots[{j}]");
+            const OPTIONAL: &[&str] = &[
+                "optix_x",
+                "optix_y",
+                "lie_angle",
+                "sensor_name",
+                "shot_type",
+            ];
+            if !v.as_object().is_some_and(|o| {
+                o.keys().all(|k| {
+                    matches!(
+                        k.as_str(),
+                        "client_shot_id" | "client_session_id" | "show" | "type" | "media"
+                    ) || OPTIONAL.contains(&k.as_str())
+                        || METRICS.iter().any(|(_, dest)| dest == k)
+                })
+            }) {
+                return Err(q);
+            }
+            let shot = client_id(&v["client_shot_id"])
+                .filter(|id| shot_ids.insert(*id))
+                .ok_or_else(|| format!("{q}.client_shot_id"))?;
+            if v["client_session_id"] != sid {
+                return Err(format!("{q}.client_session_id"));
+            }
+            if !matches!(v["show"].as_u64(), Some(0 | 1)) {
+                return Err(format!("{q}.show"));
+            }
+            if !v["type"]
+                .as_str()
+                .is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= 20)
+            {
+                return Err(format!("{q}.type"));
+            }
+            for &(_, field) in METRICS {
+                if !v[field].is_number() {
+                    return Err(format!("{q}.{field}"));
+                }
+            }
+            for &field in OPTIONAL {
+                if v.get(field)
+                    .is_some_and(|x| !x.as_str().is_some_and(|s| s.chars().count() <= 50))
+                {
+                    return Err(format!("{q}.{field}"));
+                }
+            }
+            let mut item = v.clone();
+            if let Some(media) = item.as_object_mut().unwrap().remove("media") {
+                super::media::power_u(shot, media, &mut files)
+                    .ok_or_else(|| format!("{q}.media"))?;
+            }
+            batch.push(item);
+        }
+        let session: serde_json::Map<_, _> = s
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "ended_date" | "shots"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        groups.push(json!({"session":session, "shots":batch}));
+    }
+    Ok(Plan {
+        key,
+        report,
+        groups,
+        files,
+        total: shot_ids.len(),
+    })
+}
+
+// Power-U stores both IDs in BIGINT. Do not round them through a JS number
+// or allow two spellings of the same ID to claim different attachments.
+fn client_id(v: &Value) -> Option<&str> {
+    let s = v.as_str()?;
+    let id = s.parse::<i64>().ok()?;
+    (id >= 0 && id.to_string() == s).then_some(s)
+}
+
+fn mobile_plan(body: &Value, key: String, sessions: &[Value]) -> Result<Plan, String> {
+    if !fields(
+        body,
+        &["request_key", "name", "sessions", "report_request_id"],
+    ) {
+        return Err("body".into());
+    }
+    let name = body["name"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+        .ok_or("name")?;
     let mut session_ids = HashSet::new();
     let mut shot_ids = HashSet::new();
     let mut groups: Vec<Value> = vec![];
     let mut files = Vec::new();
     for (i, s) in sessions.iter().enumerate() {
         let p = format!("sessions[{i}]");
-        if !fields(s, &["id", "date", "ball", "shots", "ended_date"])
-            || (s.get("ended_date").is_some() != body.get("report_request_id").is_some())
-            || s.get("ended_date")
-                .is_some_and(|v| !v.as_str().is_some_and(date))
-        {
+        if !fields(s, &["id", "date", "ball", "shots", "ended_date"]) {
             return Err(p);
         }
         let sid = id(&s["id"])
@@ -239,9 +417,13 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
             groups[index]["shots"].as_array_mut().unwrap().push(item);
         }
     }
+    let mut report = json!({"name": name});
+    if files.iter().any(|f| f.endpoint == "videos") {
+        report["swingoptix"] = json!("O");
+    }
     Ok(Plan {
         key,
-        name,
+        report,
         groups,
         files,
         total: shot_ids.len(),

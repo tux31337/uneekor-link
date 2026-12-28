@@ -3,6 +3,7 @@
 **2026-12-28 KST · 출시 전 개발본** · [기능 안내](features.html) · [다운로드와 설치 선택](features.html#downloads) · [기능별 근거](work/README.md) · [제품 기준](remote-control.md) · [개발 문서](api/README.md) · [025 배포·복구 기록](work/025-game-download.md#서울-일반-dev와-기기-배포)
 
 ## 다음 단계
+> **[Power-U 공통 입력 · 앱 전환 검증](work/report-relay.md#power-u-공통-입력)** · [서울 DEV 서버](work/028-unified-dev.md#power-u-공통-입력-배포)와 [사내 문서](work/028-unified-dev.md#공통-입력-문서-게시) 배포를 완료했다. 별도 앱 전환 시 [요청 예시](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)와 세션·샷 ID, 첨부 필드를 대조하고 [모의 중계와 기기 간 요청](work/report-relay.md#power-u-공통-입력)을 확인한다.
 
 **[다음 작업 · 024 평균 조건 저장](work/024-assistant.md#배포-점검-뒤-평균-조건-저장)** · [저장 검증 기준](work/next-features.md#우선-추가할-기능)에 맞춰 [모바일 테스트](../../uneekor-mobileapp/tests/practice-average.cjs)에 계정 전환과 날짜 변경 사례를 먼저 추가한다. 025 개발은 완료했고 [실장비 검수](work/025-game-download.md#다음-작업)는 별도 일정이다.
 
@@ -54,7 +55,9 @@
 
 | 대상 | 반영한 기능과 제한 |
 | --- | --- |
-| [12월 28일 사내 개발 문서](work/028-unified-dev.md#사내-모바일-문서-게시) | [모바일 가이드](https://d22om9ns9k2910.cloudfront.net/mobile.html)에 Power-U 생성·중지·재개·첨부·완료와 실패 복구를 게시했다. 사무실망에서 로그인 없이 20개 주소의 응답·보안 헤더·지문을 확인했다. 외부망은 모두 403이다. |
+| [12월 28일 12:51 Power-U 사내 문서](work/028-unified-dev.md#공통-입력-문서-게시) | [생성 예시와 공통 필드](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)를 게시했다. 사무실망 20개 주소에서 200과 파일 지문 일치, 외부망 20개 주소에서 403을 확인했다. |
+| [12월 28일 12:09 Power-U 공통 입력](work/028-unified-dev.md#power-u-공통-입력-배포) | 서울 DEV 서버에 [Power-U 세션과 샷 필드](integration/mobile.md#power-u-생성-요청-예시)를 반영했다. 기존 앱 호환과 완료 결과를 유지했다. 샷 조건 조회와 앱 변경은 제외했다. |
+| [12월 28일 09:37 사내 개발 문서](work/028-unified-dev.md#사내-모바일-문서-게시) | [모바일 가이드](https://d22om9ns9k2910.cloudfront.net/mobile.html)에 Power-U 생성·중지·재개·첨부·완료와 실패 복구를 게시했다. 사무실망에서 로그인 없이 20개 주소의 응답·보안 헤더·지문을 확인했다. 외부망은 모두 403이다. |
 | [12월 28일 09:13 Power-U 샷 첨부](work/028-unified-dev.md#power-u-샷-첨부-배포) | 서버·프록시에 파일 전송과 남은 파일 없이 완료하는 경로를 추가했다. 기존 승인·완료 결과를 보존했다. Agent 재접속과 Owner 통신을 확인했다. Member 재접속·기기 화면과 실파일 전송은 미검수다. |
 | [12월 28일 Power-U](work/028-unified-dev.md#power-u-추가-생성) | 기존 지정 계정 2개의 추가 생성·중지·재개 허용. 서버·프록시 반영과 기존 결과 보존 확인. 실제 신규 생성은 미시행. |
 | [12월 27일 통합 DEV](work/028-unified-dev.md) | 단일 서버·공통 앱으로 Owner·Member 재접속, 권한 변경, 실제 파일 수신, 동기화와 리포트 조회 확인. 027 서비스와 경로 종료. |
@@ -116,7 +119,7 @@
 
 | 구분 | 대조 기준 |
 | --- | --- |
-| [현재 통합 DEV](work/028-unified-dev.md#power-u-샷-첨부-배포) | `link-shared` `20c310e6…`, 프록시 `1e100afe…`. [12월 27일 검수본](work/028-unified-dev.md#배포-지문)인 Link DEV 1.0.12(82) `c01890c2…`와 AppTeam PC `e06092ab…`를 유지했다. |
+| [현재 통합 DEV](work/028-unified-dev.md#power-u-공통-입력-배포) | `link-shared` `0190bb1d…`, 프록시 `1e100afe…`. [12월 27일 검수본](work/028-unified-dev.md#배포-지문)인 Link DEV 1.0.12(82) `c01890c2…`와 AppTeam PC `e06092ab…`를 유지했다. |
 | [통신 규격](remote-control.md#버전별-원격-명령) | 서울 DEV v4~v8. 12월 27일 AppTeam PC와 Link DEV는 v8이다. |
 | [12월 27일 일반 DEV와 025 기기](work/025-game-download.md#서울-일반-dev와-기기-배포) | `274e45f` 기반 작업본과 인접 저장소 변경분. 일반 서비스만 교체했다. 런처 3.0.4.0·정적 웹 26.12.3·동봉 Agent와 서비스·Link 025 DEV 1.0.12(82)의 최종 지문은 작업 문서에 있다. |
 | [직전 서울 서버](work/027-chat-report-sync.md#서울-dev-서버-교체) · [개발 문서](work/024-assistant.md#개발-문서-1130-게시) | 12월 26일 23:10:56~58 일반·027 서버 `062fc7c` 전환, 정책 1·`ApprovedOwner` 유지. 23:13:45 OpenAPI 1.13.0 게시. [직전 024](work/024-assistant.md#서울-dev-배포와-검증) · [직전 027](work/027-chat-report-sync.md#서울-dev와-pixel-검수) |

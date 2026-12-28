@@ -27,6 +27,62 @@ struct Entry {
     sha256: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PowerUMedia {
+    files: Vec<PartSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartSpec {
+    endpoint: String,
+    field: String,
+    sha256: String,
+}
+
+fn frame(field: &str, prefix: &str) -> bool {
+    field
+        .strip_prefix(prefix)
+        .is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit()) && n <= "34")
+}
+
+// Accept only the fixed routes and multipart names from the upload API.
+// The actual URL and shot ID always come from the relay.
+pub(super) fn power_u(shot: &str, value: Value, out: &mut Vec<File>) -> Option<()> {
+    let media: PowerUMedia = serde_json::from_value(value).ok()?;
+    if !(1..=38).contains(&media.files.len()) {
+        return None;
+    }
+    let mut camera = None;
+    let mut seen = HashSet::new();
+    for part in media.files {
+        let field = part.field;
+        let endpoint = match part.endpoint.as_str() {
+            "images" if field == "ballimpact" || frame(&field, "topview") => "images",
+            "images/mini" if field == "ballimpact" || frame(&field, "sideview") => "images/mini",
+            "videos" if matches!(field.as_str(), "left" | "right") => "videos",
+            _ => return None,
+        };
+        if endpoint != "videos" && *camera.get_or_insert(endpoint) != endpoint {
+            return None;
+        }
+        let digest = data_encoding::HEXLOWER
+            .decode(part.sha256.as_bytes())
+            .ok()?;
+        if digest.len() != 32 || !seen.insert(field.clone()) {
+            return None;
+        }
+        out.push(File {
+            shot: shot.to_owned(),
+            endpoint,
+            field,
+            digest,
+        });
+    }
+    Some(())
+}
+
 // The mobile player uses the same model groups. A left-handed player or a
 // display flip does not change which camera recorded the shot.
 pub(super) fn plan(shot: u64, value: &Value, out: &mut Vec<File>) -> Option<Option<u16>> {
@@ -420,12 +476,12 @@ mod tests {
         plan(1, &manifest(3, &["impact", "club00"]), &mut files).unwrap();
         let payload = mapping::Plan {
             key: "k".into(),
-            name: "n".into(),
+            report: json!({"name":"n"}),
             total: 1,
             groups: vec![],
             files,
         };
-        let (mut job, _) = admit(&db, "a", payload, &[1], false).unwrap();
+        let (mut job, _) = admit(&db, "a", &payload, &[1], false).unwrap();
         let id = &job.id;
         db.execute("UPDATE report_jobs SET status='sending'", [])
             .unwrap();

@@ -369,31 +369,59 @@ export type Interpretation =
     | { status: 'clarify'; reason: 'confirm_change'; candidate: AverageArgs }
     | { status: 'unsupported' };
 
+type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+type Frame = `${0 | 1 | 2}${Digit}` | `3${0 | 1 | 2 | 3 | 4}`;
+export type ReportFile = { sha256: string } & (
+    | { endpoint: 'images'; field: 'ballimpact' | `topview${Frame}` }
+    | { endpoint: 'images/mini'; field: 'ballimpact' | `sideview${Frame}` }
+    | { endpoint: 'videos'; field: 'left' | 'right' }
+);
+
 export interface ReportShot {
-    id: number;
-    media?: { model_id?: number; files: { kind: string; sha256: string }[] };
-    clubId: string | null;
-    isPutt: boolean;
-    ballFlightType: string | null;
-    ballSpeed: number | null;
-    clubSpeed: number | null;
-    clubFaceAngle: number | null;
-    sideSpin: number | null;
-    backSpin: number | null;
-    sideAngle: number | null;
-    launchAngle: number | null;
-    dynamicLoft: number | null;
-    attackAngle: number | null;
-    impactPositionX: number | null;
-    impactPositionY: number | null;
-    clubPath: number | null;
-    clubLieAngle: number | null;
-    carry: number | null;
-    total: number | null;
-    sideCarry: number | null;
-    descentAngle: number | null;
-    apex: number | null;
-    flightTime: number | null;
+    client_shot_id: string;
+    client_session_id: string;
+    show: 0 | 1;
+    ball_speed: number;
+    club_speed: number;
+    club_face_angle: number;
+    side_spin: number;
+    back_spin: number;
+    side_angle: number;
+    launch_angle: number;
+    dynamic_loft: number;
+    attack_angle: number;
+    impact_x: number;
+    impact_y: number;
+    club_path: number;
+    club_lie: number;
+    carry_distance: number;
+    total_distance: number;
+    side_distance: number;
+    decent_angle: number;
+    apex: number;
+    flight_time: number;
+    type: string;
+    optix_x?: string;
+    optix_y?: string;
+    lie_angle?: string;
+    sensor_name?: string;
+    shot_type?: string;
+    media?: { files: ReportFile[] };
+}
+
+export interface ReportSession {
+    client_created_date: string;
+    client_session_id: string;
+    ended_date?: string;
+    name: string;
+    show: 0 | 1;
+    color: string;
+    club_type: string;
+    club: string;
+    club_name: string;
+    ball_type: string;
+    ball_name: string;
+    shots: ReportShot[];
 }
 
 export type ChatOutcome =
@@ -440,8 +468,11 @@ export interface ReportInbox {
 export interface ReportInput {
     request_key: string;
     report_request_id?: string;
-    name: string;
-    sessions: { id: number; date: string; ended_date?: string; ball: 'PREMIUM' | 'MEDIUM'; shots: ReportShot[] }[];
+    name?: string;
+    webcam?: string;
+    swingoptix?: 'O' | 'X';
+    uid?: string;
+    sessions: ReportSession[];
 }
 
 export interface ReportResult {
