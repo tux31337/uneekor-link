@@ -26,13 +26,17 @@ function showSystem(data) {
         el('div', 'pair', el('h2', '', 'Link 서버'), health_http === 204
             ? el('span', 'badge online', '응답 정상') : el('span', 'badge failed', '응답 확인 필요')),
         info({
-            ...(seoul ? { '환경': '서울 개발 · 읽기 전용' } : { '격리 시험': el('code', '', data.trial) }),
+            ...(seoul ? { '환경': '서울 DEV · link-shared · /shared' } : { '격리 시험': el('code', '', data.trial) }),
             '조회 시각 · KST': time(at_ms, true),
             '서버 패키지': 'link-server ' + data.version,
             '관리 서버 가동': Math.floor(data.uptime_s / 3600) + '시간 ' + Math.floor(data.uptime_s / 60) % 60 +
                 '분 ' + data.uptime_s % 60 + '초',
             '로컬 /healthz': health_http == null ? '응답 없음' : 'HTTP ' + health_http,
-            '게임 시작': data.game_start ? 'v7 켜짐' : '꺼짐',
+            '게임 시작': data.game_start ? 'v7 · v8 지원' : '꺼짐',
+            '게임 다운로드': data.game_download ? '켜짐' : '꺼짐',
+            '대화 동기화': data.chat_sync ? '켜짐' : '꺼짐',
+            '휴대폰 간 리포트 요청': data.report_requests ? '켜짐' : '꺼짐',
+            'Power-U': data.report_relay ? '중계 설정됨' : data.report_lookup ? '기존 결과 조회만 가능' : '꺼짐',
             ...(seoul ? { '외부 HTTPS': '도달 여부 미확인' } : { '모의 이메일 OTP': data.mock_otp ? '켜짐' : '꺼짐' }),
         }));
     const expires = data.test_certificate_expires_ms;

@@ -32,7 +32,7 @@ test('HTTP operations and both sockets match the shared router exposed by the Se
     assert.equal(assistantPath, '/v1/assistant');
     assert.match(proxy, /handle @assistant \{\s*reverse_proxy 127\.0\.0\.1:8789\s*\}/);
     assert.ok(!publicPaths.includes(assistantPath));
-    assert.doesNotMatch(proxy, /report-jobs/);
+    assert.doesNotMatch(proxy, /8791|shared\/027/);
     const unlink = new RegExp(proxy.match(/@unlink \{\s*method POST\s*path_regexp (\S+)/)[1]);
     const devicePath = '/v1/devices/00000000-0000-4000-8000-000000000002';
     assert.ok(!publicPaths.some(p => p.startsWith('/v1/devices/')));
@@ -288,19 +288,19 @@ test('Seoul and local interpretation agree on dates, PC proposals and report fil
     assert.doesNotMatch(JSON.stringify(spec), /report-jobs|LINK_REPORT_/);
 });
 
-test('027 chat and report routes stay behind the trial proxy and out of public Swagger', async () => {
-    const proxy = await read('deploy/shared/027-chat.caddy');
-    const allowed = [...proxy.matchAll(/method (GET|POST)\s+path_regexp (\S+)/g)]
+test('DEV chat and report jobs expose only the documented methods and paths on shared', async () => {
+    const proxy = (await read('deploy/shared/routes.caddy')).split('            @chatPost {')[1].split('@shared path')[0];
+    const allowed = [...proxy.matchAll(/method (GET|POST|PUT)\s+path_regexp (\S+)/g)]
         .map(([, verb, pattern]) => [verb.toLowerCase(), new RegExp(pattern)]);
     const uuid = '00000000-0000-4000-8000-000000000001';
     const operations = [];
     for (const name of ['chat-sync', 'report-relay']) {
         const trial = await SwaggerParser.validate(join(root, 'docs/api/' + name + '.yaml'), { resolve: { external: false } });
-        assert.ok(trial.servers.some(server => server.url === spec.servers[0].url + '/027'));
+        assert.ok(trial.servers.some(server => server.url === spec.servers[0].url));
         assert.deepEqual(trial.security, api.security);
         for (const [path, methods] of Object.entries(trial.paths)) {
             assert.ok(!api.paths[path]);
-            const concrete = path.replace(/\{(id|key)\}/, uuid);
+            const concrete = path.replace(/\{(id|key)\}/, uuid).replace('{file_id}', '0');
             assert.deepEqual(allowed.filter(([, re]) => re.test(concrete)).map(([verb]) => verb).sort(), Object.keys(methods).sort());
             for (const method of Object.keys(methods)) operations.push(method + ' ' + path);
         }
@@ -308,16 +308,20 @@ test('027 chat and report routes stay behind the trial proxy and out of public S
     const rust = [];
     for (const file of ['chats', 'chats/requests', 'reports']) {
         const source = await read('crates/server/src/store/' + file + '.rs');
-        for (const [, path, handlers] of source.matchAll(/\.route\(\s*"(\/v1\/[^"]+)",\s*limits\.route\(Group::\w+, ([^\n]+)/g)) {
-            for (const [, verb] of handlers.matchAll(/(get|post)\(/g)) {
-                for (const action of path.includes('{action}') ? ['stop', 'resume'] : ['']) {
+        for (const [, path, handlers] of source.matchAll(/\.route\(\s*"(\/v1\/[^"]+)",\s*limits\.route\(\s*Group::\w+,\s*([^\n]+)/g)) {
+            for (const [, verb] of handlers.matchAll(/(get|post|put)\(/g)) {
+                for (const action of path.includes('{action}') ? ['stop', 'resume', 'finish'] : ['']) {
                     rust.push(verb + ' ' + path.replace('{action}', action));
                 }
             }
         }
     }
     assert.deepEqual(operations.sort(), rust.sort());
-    assert.ok(allowed.every(([, re]) => !re.test('/v1/commands') && !re.test('/v1/devices')));
+    for (const path of ['/v1/commands', '/v1/devices', '/v1/report-jobs/bad-id/resume', `/v1/report-jobs/${uuid}/delete`, '/v1/report-jobs/']) {
+        assert.ok(allowed.every(([, re]) => !re.test(path)), path);
+    }
+    assert.match(proxy, /handle @reportCreate\s*\{\s*request_body\s*\{\s*max_size 2097152/);
+    assert.match(proxy, /handle @reportFile\s*\{\s*request_body\s*\{\s*max_size 5120000/);
 });
 
 test('only game actions accept a revision, v8 stops require it and occupancy contains display names only', () => {

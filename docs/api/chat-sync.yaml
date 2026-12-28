@@ -1,13 +1,13 @@
 openapi: 3.0.3
 info:
-  title: Uneekor Link · 대화와 휴대폰 요청 (격리 검수)
+  title: Uneekor Link · 대화와 휴대폰 간 리포트 요청
   version: 0.2.0
   description: >
-    shared-pc의 격리 시험용이다. 로그인 응답의 Client-Id로 기기를 판정한다.
+    서울 DEV shared-pc의 승인된 검수 계정 및 로컬 격리 시험용이다. 로그인 응답의 Client-Id로 기기를 판정한다.
     대화만 켜거나 리포트 수신 경로까지 켤 수 있다. 요청 본문은 최대 256 KiB다.
 servers:
   - url: http://127.0.0.1:8787
-  - url: https://54.180.163.150/shared/027
+  - url: https://54.180.163.150/shared
     description: 서울 DEV 지정 검수 계정 전용
 security:
   - Login: []
@@ -91,10 +91,11 @@ paths:
                       trial_creation:
                         type: string
                         enum: [disabled, available, used]
-                        description: 서울 DEV 027 전용. 외부 생성 꺼짐, 한 건 접수 가능, 이미 접수됨. 생성 가능 여부는 접수할 때 다시 검사한다.
+                        description: 서울 DEV는 available일 때만 사용자 확인 후 생성할 수 있다. disabled 또는 생략이면 생성 버튼을 비활성화한다. used는 이전 단건 시험에서만 사용한다. 서버는 접수할 때 권한을 다시 확인한다.
                       targets:
                         type: array
                         items: { type: string, format: uuid }
+                      report_media: { type: boolean, description: 서울 DEV에서 trial_creation이 available이고 이 값이 true일 때만 파일 포함을 선택할 수 있다. 누락되거나 false이면 첨부하지 않는다. }
                       requests:
                         type: array
                         items:
@@ -108,10 +109,18 @@ paths:
                             date: { type: string, format: date }
                             club: { type: string }
                             expires_at_ms: { type: integer, format: int64 }
-                            state: { type: string, enum: [pending, expired, cancelled, declined, no_records, queued, sending, stopping, paused, auth_required, unknown, failed, profile_missing, done] }
+                            state: { type: string, enum: [pending, expired, cancelled, declined, no_records, queued, sending, files, partial, stopping, paused, auth_required, unknown, failed, profile_missing, done] }
                             job_id: { type: string, format: uuid }
                             sent: { type: integer }
                             total: { type: integer }
+                            files:
+                              type: object
+                              required: [sent, total, failed, next]
+                              properties:
+                                sent: { type: integer, minimum: 0 }
+                                total: { type: integer, minimum: 1 }
+                                failed: { type: integer, minimum: 0 }
+                                next: { type: integer, minimum: 0, nullable: true }
         default: { $ref: '#/components/responses/Error' }
     post:
       operationId: requestReport

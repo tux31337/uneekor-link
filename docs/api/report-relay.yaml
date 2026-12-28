@@ -1,15 +1,18 @@
 openapi: 3.0.3
 info:
-  title: Uneekor Link · 데이터 전용 Power-U 중계 (격리 검수)
-  version: 0.2.0
+  title: Uneekor Link · Power-U 샷과 첨부 중계
+  version: 0.4.0
   description: >
-    계정 모드 전용. 서울 DEV 027은 지정 계정의 시험 작업 1건만 허용한다.
-    기존 작업은 조회할 수 있고 한도 사용 후 다른 키로 접수하면 409 report_trial_limit을 반환한다.
+    서울 DEV 지정 계정은 수신함의 trial_creation이 available이면 사용자 승인 후 새 작업을 접수한다.
+    JSON은 최대 2 MiB다. 완료 후 다른 키로 새 작업을 접수할 수 있다. 진행 중인 작업은 계정당 하나다.
+    서울 DEV는 샷 이미지·영상 첨부를 지원한다. 지원 앱은 report_media=true일 때만 파일 포함 여부를 묻는다.
+    측정값만 보내는 경우 media를 생략한다. 파일은 샷 등록 후 승인 목록 순서로 하나씩 전송한다.
+    격리된 단건 생성 시험에서 한도 사용 후 다른 키로 접수하면 409 report_trial_limit을 반환한다.
     비활성 중계와 본인 작업이 아닌 조회는 404로 응답한다.
 servers:
   - url: http://127.0.0.1:8787
-  - url: https://54.180.163.150/shared/027
-    description: 서울 DEV 검수 계정 전용. 실제 생성 한도 1건 사용 완료.
+  - url: https://54.180.163.150/shared
+    description: 서울 DEV 지정 계정 전용. 생성·조회·중지·재개·파일 전송·완료는 본인 작업에 한한다.
 security:
   - Login: []
     ClientId: []
@@ -65,7 +68,47 @@ paths:
   /v1/report-jobs/{id}/resume:
     post:
       operationId: resumeReportJob
-      summary: 중지 또는 인증 만료 후 재개
+      summary: 중지 또는 인증 만료 후 재개, partial이면 실패 파일만 다시 예약
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-jobs/{id}/files/{file_id}:
+    put:
+      operationId: uploadReportFile
+      summary: 승인 목록의 다음 원본 파일 전송
+      description: >
+        state가 files일 때 files.next 번호의 원본 한 개를 최대 5120000바이트까지 보낸다.
+        접수 순서대로 세션, 샷, media.files를 펼친 0부터 시작하는 번호다.
+        승인 후 사라지거나 달라진 파일은 빈 본문으로 실패 처리한다.
+        앞서 처리한 번호로 재전송하면 외부 재호출 없이 현재 상태를 돌려준다.
+        결과는 files.sent와 files.failed로 구분한다. 전송 결과를 잃으면 작업 상태를 다시 조회한다.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: file_id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0, maximum: 75999 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary, maxLength: 5120000 }
+      responses:
+        '200': { $ref: '#/components/responses/Status' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/report-jobs/{id}/finish:
+    post:
+      operationId: finishReportJob
+      summary: 등록을 마친 샷과 성공한 첨부만으로 완료
+      description: 파일 단계에서 사용자 확인 후 호출한다. 전송 중인 파일은 먼저 응답을 기다린다. 완료 후 남은 파일은 재개할 수 없다.
       parameters:
         - name: id
           in: path
@@ -80,12 +123,12 @@ components:
     ClientId: { type: apiKey, in: header, name: Client-Id }
   responses:
     Status:
-      description: 전체 샷 등록 확인 후에만 result를 포함한다.
+      description: 전체 샷과 첨부 처리가 끝나거나 남은 첨부 없이 완료한 뒤에만 result를 포함한다.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Job' }
     Error:
-      description: 400 JSON 오류, 401 인증, 404 없음, 409 키 충돌·진행 중·검수 한도 사용, 413 본문 초과, 422 필드 오류, 429 요청 제한, 5xx 서버 오류
+      description: 400 JSON 오류, 401 인증, 404 없음, 409 키 충돌·진행 중·전송 순서·검수 한도 사용, 413 본문 초과, 415 파일 본문 형식, 422 필드 오류, 429 요청 제한, 5xx 서버 오류
       content:
         application/json:
           schema:
@@ -129,6 +172,24 @@ components:
       properties:
         id: { type: integer, minimum: 1 }
         clubId: { type: string, example: IRON7 }
+        media:
+          type: object
+          additionalProperties: false
+          required: [files]
+          description: 파일이 없으면 media를 생략한다. 이미지에는 장비 모델 번호가 필요하다. 같은 샷 안에서 kind는 한 번만 허용한다.
+          properties:
+            model_id: { type: integer, enum: [3, 15, 4110, 4410, 4520, 5010, 4221, 4222, 4211, 4212, 4251] }
+            files:
+              type: array
+              minItems: 1
+              maxItems: 38
+              items:
+                type: object
+                additionalProperties: false
+                required: [kind, sha256]
+                properties:
+                  kind: { type: string, pattern: '^(impact|club([0-2][0-9]|3[0-4])|left|right)$' }
+                  sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
         isPutt: { type: boolean }
         ballFlightType: { type: string, enum: [STRAIGHT, DRAW, FADE, HOOK, SLICE, PULL, PUSH, PULL_HOOK, PULL_DRAW, PULL_FADE, PULL_SLICE, PUSH_HOOK, PUSH_DRAW, PUSH_FADE, PUSH_SLICE] }
         ballSpeed: { type: number }
@@ -155,8 +216,16 @@ components:
       required: [job_id, state, phase, sent, total]
       properties:
         job_id: { type: string, format: uuid }
-        state: { type: string, enum: [queued, sending, stopping, paused, auth_required, unknown, failed, profile_missing, done] }
-        phase: { type: string, enum: [report, session, shots, done] }
+        state: { type: string, enum: [queued, sending, files, partial, stopping, paused, auth_required, unknown, failed, profile_missing, done] }
+        phase: { type: string, enum: [report, session, shots, files, done] }
+        files:
+          type: object
+          required: [total, sent, failed, next]
+          properties:
+            total: { type: integer, minimum: 1 }
+            sent: { type: integer, minimum: 0 }
+            failed: { type: integer, minimum: 0 }
+            next: { type: integer, nullable: true, minimum: 0, description: files 상태에서 전송할 번호. partial과 done은 null }
         sent: { type: integer, minimum: 0 }
         total: { type: integer, minimum: 1 }
         result:
