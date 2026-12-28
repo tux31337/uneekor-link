@@ -9,8 +9,8 @@ import { cleanup, waitFor } from './processes.mjs';
 const { hookRuntime } = mobile('./scripts/tests/lib/hook-runtime.cjs');
 const software = load('src/features/agent/model/software-chat.ts', {});
 const pc = load('src/features/agent/model/pc-manage.ts', {});
-const install = load('src/features/agent/model/software-install.ts', {});
 const errors = load('src/data/client/link-error.ts', {});
+const install = load('src/features/agent/model/software-install.ts', { '@/data/client/link-error': errors });
 const view = load('src/features/agent/model/pc-view.ts', {});
 const words = load('src/features/agent/model/command-message.ts', {});
 
@@ -63,10 +63,13 @@ function installCard(t, props, catalog, { retry = false, fresh = catalog } = {})
     };
     const hooks = load('src/features/agent/use-pc-installs.ts', {
         react: common.react, 'expo-crypto': { randomUUID: () => crypto.randomUUID() },
+        '@/data/account-scope': { getAccountScope: () => 'local-A', subscribeAccountScope: () => () => {} },
+        '@/utils/auth-utils': { getAuthGeneration: () => 1 },
         '@/data/client/link-error': errors, '@/data/link/link-actions': actions, './model/software-install': install,
     });
     const { default: InstallTurn } = load('src/features/agent/components/chat/install-turn.tsx', {
-        ...common, '../../model/software-install': install, '../../use-pc-installs': hooks, '../install-sheet': 'sheet',
+        ...common, '../../model/software-install': install, '../../use-pc-installs': hooks,
+        '../install-sheet': 'sheet', '../install-issue': 'issue',
     });
     const find = render(InstallTurn, props);
     const open = async () => {
@@ -74,8 +77,8 @@ function installCard(t, props, catalog, { retry = false, fresh = catalog } = {})
         review.onPress();
         const sheet = find('sheet');
         assert.equal(sheet.pcName, 'PC');
-        assert.equal(sheet.version, '1.0');
-        assert.equal(sheet.allowDownloadOnly, false);
+        assert.equal((sheet.row ?? sheet).version, '1.0');
+        if (!sheet.row) assert.equal(sheet.allowDownloadOnly, false);
         assert.equal(posts.length, 0);
         return sheet;
     };
@@ -242,7 +245,7 @@ test('Agent chat resolves PC phrases through Link once and never submits a comma
         assert.ok(client.calls.every(call => call.url === '/v1/assistant'));
     });
 
-    await t.test('Only the reviewed release is submitted. A lost reply reuses the key. A follow-up still requires confirmation', async (t) => {
+    await t.test('Only the reviewed release is submitted. A follow-up still requires confirmation', async (t) => {
         const screen = chat(t, client);
         for (const [text, product, action, operation, proposal] of [
             ['게임데이 설치해줘', 'gameday', 'install', 'setup', 'gameday_setup_release'],
@@ -252,14 +255,15 @@ test('Agent chat resolves PC phrases through Link once and never submits a comma
             await screen.send(text);
             const entry = { product, state: operation === 'update' ? 'update' : 'setup', release_id: product + '-1', version: '1.0' };
             const catalog = { [proposal]: entry.release_id, catalog: { products: [entry] }, ...(action === 'update' ? {} : { queue: [] }) };
-            const card = installCard(t, screen.find('install-turn').at(-1), catalog, { retry: true });
+            const card = installCard(t, screen.find('install-turn').at(-1), catalog);
             const sheet = await card.open();
             assert.equal(sheet.offer, action);
-            await sheet.onConfirm(action === 'download' ? 'install' : 'download');
+            // The newer sheet can offer download-only as an explicit second choice.
+            const invalid = action === 'download' ? 'install' : action === 'install' ? 'update' : 'install';
+            await sheet.onConfirm(sheet.row ? invalid : action === 'download' ? 'install' : 'download');
             assert.equal(card.posts.length, 0);
             await Promise.all([sheet.onConfirm(action), sheet.onConfirm(action)]);
-            assert.equal(card.posts.length, 2);
-            assert.deepEqual(card.posts[0], card.posts[1]);
+            assert.equal(card.posts.length, 1);
             assert.equal(card.posts[0].action, operation);
             assert.equal(card.posts[0].release_id, entry.release_id);
             assert.equal(card.jobs.size, 1);
@@ -280,6 +284,25 @@ test('Agent chat resolves PC phrases through Link once and never submits a comma
         assert.equal(screen.find('command-turn').at(-1).action, 'view.start');
         assert.equal(client.calls.length, calls);
     });
+});
+
+test('A lost reply never creates a second job or an unconfirmed new request', async t => {
+    const proposal = { status: 'ready', intent: 'manage_software', args: { product: 'view', action: 'install' } };
+    const screen = chat(t, { linkClient: { interpret: async () => proposal } });
+    await screen.send('VIEW 설치해줘');
+    const catalog = { setup_release: 'v1', queue: [], catalog: { products: [{ product: 'view', state: 'setup', release_id: 'v1', version: '1.0' }] } };
+    const card = installCard(t, screen.find('install-turn')[0], catalog, { retry: true });
+    const sheet = await card.open();
+    await sheet.onConfirm('install');
+    if (sheet.row) {
+        // Newer clients refresh after a lost response and wait for another confirmation.
+        await waitFor(() => card.find('issue'), 'install error');
+        assert.equal(card.posts.length, 1);
+    } else {
+        assert.equal(card.posts.length, 2);
+        assert.deepEqual(card.posts[0], card.posts[1]);
+    }
+    assert.equal(card.jobs.size, 1);
 });
 
 for (const event of ['release', 'version', 'permission', 'account', 'pc', 'cancel', 'mismatched offer']) {
