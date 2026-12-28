@@ -71,7 +71,7 @@ test('024 authenticated shared-pc HTTP → mobile client → account SQLite', as
             },
             body: JSON.stringify({ message: 'VIEW 설치', time_zone: zone }),
         });
-        for (const [version, shots] of [['2', '1'], ['1, 1', '2'], ['1', '3']]) {
+        for (const [version, shots] of [['2', '1'], ['1, 1', '1'], ['1', '3']]) {
             assert.equal((await post(version, shots)).status, 400);
         }
         const response = await post('1', '1');
