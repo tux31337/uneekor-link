@@ -790,9 +790,18 @@ async fn interpret(
     {
         return Err(invalid());
     }
+    use link_protocol::assistant::shots;
+    let mut versions = headers.get_all(shots::HEADER).iter();
+    let reply = match (versions.next(), versions.next()) {
+        (None, None) => link_server::assistant::interpret(&request.message),
+        (Some(v), None) if v == shots::VERSION => {
+            link_server::assistant::interpret_with_shots(&request.message)
+        }
+        _ => return Err(invalid()),
+    };
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],
-        Json(link_server::assistant::interpret(&request.message)),
+        Json(reply),
     ))
 }
 

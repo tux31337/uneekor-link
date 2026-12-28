@@ -1,12 +1,16 @@
-use link_server::assistant::interpret;
+use link_server::assistant::{interpret, interpret_with_shots};
 use std::io::{self, BufRead, IsTerminal};
 
-fn print_result(message: &str) {
-    println!("{}", serde_json::to_string(&interpret(message)).unwrap());
-}
-
 fn main() -> io::Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args = std::env::args().skip(1).peekable();
+    let parse = if args.next_if(|arg| arg == "--shots").is_some() {
+        interpret_with_shots
+    } else {
+        interpret
+    };
+    let print_result =
+        |message: &str| println!("{}", serde_json::to_string(&parse(message)).unwrap());
+    let args: Vec<_> = args.collect();
     if !args.is_empty() {
         print_result(&args.join(" "));
         return Ok(());

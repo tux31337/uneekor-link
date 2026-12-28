@@ -256,13 +256,37 @@ test('Seoul and local interpretation agree on dates, PC proposals and report fil
     assert.deepEqual(op.requestBody, source.requestBody);
     const media = op.responses[200].content['application/json'];
     const localSchema = source.responses[200].content['application/json'].schema;
-    assert.deepEqual(media.schema, localSchema);
+    // Keep the published schema intact. The extra branch is negotiated only in local builds.
+    assert.deepEqual(localSchema, { oneOf: [...media.schema.oneOf, local.components.schemas.ShotInterpretation] });
+    assert.equal(source.parameters[0].name, 'Link-Shot-Query');
+    assert.equal(source.parameters[0].required, false);
+    assert.deepEqual(source.parameters[0].schema.enum, ['1']);
     assert.deepEqual(op.responses[200].headers, source.responses[200].headers);
     const proposals = media.schema.oneOf.find(v => v.properties.intent?.enum.includes('pc_command'));
     assert.deepEqual([...proposals.properties.args.properties.action.enum].sort(),
         api.components.schemas.Action.enum.filter(action => !action.endsWith('.status')).sort());
     const date = { month: 12, day: 20 };
     const ready = (intent, args) => ({ status: 'ready', intent, args });
+    const shots = args => ready('query_shots', args);
+    const cases = JSON.parse(await read('crates/server/tests/shot-query-cases.json'));
+    for (const patch of cases.valid) {
+        const response = shots({ ...cases.base, ...patch });
+        check(localSchema, response);
+        assert.equal(ajv.validate(media.schema, response), false);
+    }
+    const example = JSON.parse(blocks(await read('docs/work/024-shot-query.md'), 'json')[0]);
+    assert.deepEqual(example, shots(local.components.schemas.ShotQuery.example));
+    check(localSchema, example);
+    check(localSchema, { status: 'clarify', missing: ['shot_period'], args: cases.base });
+    check(localSchema, { status: 'clarify', missing: ['distance_metric'] });
+    for (const change of [
+        { account_id: 'A' }, { group_by: 'hand' }, { calendar_month: 'current' }, { period_days: 91 },
+        { filters: [{ field: 'club', operator: 'eq', value: 'PUTTER' }] },
+        { filters: [{ field: 'carry', operator: 'gte', value: 20, unit: 'mph' }] },
+        { filters: [{ field: 'ball_flight_type', operator: 'gt', value: 'FADE' }] },
+        { filters: [{ field: 'club_path', operator: 'between', value: [0] }] },
+        { aggregations: [{ field: 'image_src_path', function: 'count' }] },
+    ]) assert.equal(ajv.validate(localSchema, shots({ ...example.args, ...change })), false);
     for (const response of [
         { status: 'clarify', missing: ['report_kind'], args: { date } },
         ready('create_report', { date, club: 'IRON7' }),

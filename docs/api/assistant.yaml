@@ -1,19 +1,25 @@
 openapi: 3.0.3
 info:
   title: Uneekor Link · 연습 리포트와 PC 요청 해석
-  version: 0.3.0
-  description: shared-pc 해석 계약이다. 서울 DEV OpenAPI 1.13.0과 같은 요청과 응답을 사용한다.
+  version: 0.4.0
+  description: 로컬 shared-pc 해석 계약이다. 헤더를 생략하면 서울 DEV OpenAPI 1.13.0의 기존 요청과 응답을 유지한다.
 servers:
   - url: http://127.0.0.1:8787
 paths:
   /v1/assistant:
     post:
       operationId: interpret
-      summary: 연습 평균과 Power-U 생성 조건, PC 동작과 타석 사용 여부 질문 해석
+      summary: 연습 평균, 샷 조회 조건, Power-U 생성 조건, PC 동작과 타석 사용 여부 질문 해석
       description: 4 KiB 이하로 보낸다. PC 등록 없이 사용한다. 메시지와 시간대만 보낸다. 서버는 원문을 저장하지 않으며 샷 조회, 리포트 생성, PC 명령을 실행하지 않는다. 같은 요청을 다시 보낼 수 있다.
       security:
         - Login: []
           ClientId: []
+      parameters:
+        - in: header
+          name: Link-Shot-Query
+          required: false
+          schema: { type: string, enum: ['1'] }
+          description: 샷 조회 조건과 재질문을 검증할 수 있을 때만 보낸다. 다른 값과 중복 헤더는 거부한다.
       requestBody:
         required: true
         content:
@@ -138,11 +144,12 @@ paths:
                       status: { type: string, enum: [ready] }
                       intent: { type: string, enum: [get_occupancy] }
                       args: { type: object, additionalProperties: false }
+                  - $ref: '#/components/schemas/ShotInterpretation'
               example:
                 status: ready
                 intent: get_report
                 args: { period_days: 7, aggregation: average, club: DRIVER, metric: carry }
-        '400': { description: 잘못된 본문 또는 시간대 형식 }
+        '400': { description: 잘못된 본문이나 시간대 또는 지원하지 않는 샷 조회 버전 }
         '401': { description: 로그인 갱신 후 한 번 재시도 }
         '429':
           description: IP당 10초 40건. PC 요청과 분리한다.
@@ -155,6 +162,141 @@ components:
     Login: { type: http, scheme: bearer }
     ClientId: { type: apiKey, in: header, name: Client-Id }
   schemas:
+    ShotInterpretation:
+      description: Link-Shot-Query 헤더가 1인 로컬 검증용 응답. 조회 조건을 완성하고 검증하기 전에는 DB를 읽지 않는다.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [status, intent, args]
+          properties:
+            status: { type: string, enum: [ready] }
+            intent: { type: string, enum: [query_shots] }
+            args: { $ref: '#/components/schemas/ShotQuery' }
+        - type: object
+          additionalProperties: false
+          required: [status, missing, args]
+          properties:
+            status: { type: string, enum: [clarify] }
+            missing: { type: array, minItems: 1, maxItems: 1, items: { type: string, enum: [shot_period] } }
+            args:
+              type: object
+              additionalProperties: false
+              required: [filters, aggregations]
+              properties:
+                filters: { $ref: '#/components/schemas/ShotFilters' }
+                aggregations: { $ref: '#/components/schemas/ShotAggregations' }
+                group_by: { type: string, enum: [club] }
+        - type: object
+          additionalProperties: false
+          required: [status, missing]
+          properties:
+            status: { type: string, enum: [clarify] }
+            missing: { type: array, minItems: 1, maxItems: 1, items: { type: string, enum: [distance_metric] } }
+    ShotQuery:
+      type: object
+      additionalProperties: false
+      required: [filters, aggregations]
+      oneOf:
+        - required: [period_days]
+        - required: [date]
+        - required: [calendar_month]
+      properties:
+        period_days: { type: integer, minimum: 1, maximum: 90 }
+        date: { $ref: '#/components/schemas/CalendarDay' }
+        calendar_month: { type: string, enum: [current, previous] }
+        filters: { $ref: '#/components/schemas/ShotFilters' }
+        aggregations: { $ref: '#/components/schemas/ShotAggregations' }
+        group_by: { type: string, enum: [club], description: 생략 시 1행이고 지정 시 최대 41행이다. }
+      example:
+        period_days: 30
+        filters:
+          - { field: club, operator: eq, value: DRIVER }
+          - { field: ball_speed, operator: gte, value: 65 }
+        aggregations:
+          - { field: carry, function: avg }
+          - { field: carry, function: count }
+    ShotMetric:
+      type: string
+      enum: [carry, total, ball_speed, club_speed, launch_angle, side_angle, back_spin, side_spin,
+        total_spin, smash_factor, attack_angle, dynamic_loft, club_path, club_face_angle, face_to_path,
+        spin_axis, descent_angle, club_lie_angle, apex, apex_distance, flight_time, side_total, side_carry, run]
+    ShotAggregations:
+      type: array
+      minItems: 1
+      maxItems: 8
+      uniqueItems: true
+      items:
+        type: object
+        additionalProperties: false
+        required: [field, function]
+        properties:
+          field: { $ref: '#/components/schemas/ShotMetric' }
+          function: { type: string, enum: [avg, min, max, sum, count] }
+    ShotNumber:
+      type: number
+      minimum: -1000000
+      maximum: 1000000
+    ShotClub:
+      type: string
+      pattern: '^(DRIVER|WOOD([2-9]|11)|(HYBRID|IRON)[1-9]|WEDGE_([PAGSL]|46|48|50|52|54|56|58|60))$'
+    ShotFlight:
+      type: string
+      enum: [STRAIGHT, DRAW, FADE, HOOK, SLICE, PULL, PULL_DRAW, PULL_FADE, PULL_HOOK, PULL_SLICE, PUSH, PUSH_DRAW, PUSH_FADE, PUSH_HOOK, PUSH_SLICE]
+    ShotFilters:
+      type: array
+      maxItems: 6
+      uniqueItems: true
+      description: 모든 조건을 동시에 적용한다. 필드당 한 번만 사용한다. between은 하한부터 두 값을 쓰며 양쪽을 포함한다. 순서와 필드 중복은 실행 전에 별도로 검사한다.
+      items:
+        type: object
+        additionalProperties: false
+        required: [field, operator, value]
+        properties:
+          field: { type: string }
+          operator: { type: string }
+          value: {}
+          unit: { type: string, description: 생략하면 저장 단위다. display는 현재 사용자의 거리 또는 속도 단위로 해석한다. }
+        oneOf:
+          - properties:
+              field: { $ref: '#/components/schemas/ShotMetric' }
+            anyOf:
+              - not: { required: [unit] }
+              - properties:
+                  field: { enum: [carry, total, apex, apex_distance, side_total, side_carry, run] }
+                  unit: { enum: [display, yd] }
+              - properties:
+                  field: { enum: [ball_speed, club_speed] }
+                  unit: { enum: [display, mph, km/h, yd/s] }
+            oneOf:
+              - properties:
+                  operator: { enum: [eq, neq, gt, gte, lt, lte] }
+                  value: { $ref: '#/components/schemas/ShotNumber' }
+              - properties:
+                  operator: { enum: [between] }
+                  value: { type: array, minItems: 2, maxItems: 2, items: { $ref: '#/components/schemas/ShotNumber' } }
+              - properties:
+                  operator: { enum: [in] }
+                  value: { type: array, minItems: 1, maxItems: 8, uniqueItems: true, items: { $ref: '#/components/schemas/ShotNumber' } }
+          - properties:
+              field: { enum: [club] }
+            not: { required: [unit] }
+            oneOf:
+              - properties:
+                  operator: { enum: [eq, neq] }
+                  value: { $ref: '#/components/schemas/ShotClub' }
+              - properties:
+                  operator: { enum: [in] }
+                  value: { type: array, minItems: 1, maxItems: 8, uniqueItems: true, items: { $ref: '#/components/schemas/ShotClub' } }
+          - properties:
+              field: { enum: [ball_flight_type] }
+            not: { required: [unit] }
+            oneOf:
+              - properties:
+                  operator: { enum: [eq, neq] }
+                  value: { $ref: '#/components/schemas/ShotFlight' }
+              - properties:
+                  operator: { enum: [in] }
+                  value: { type: array, minItems: 1, maxItems: 8, uniqueItems: true, items: { $ref: '#/components/schemas/ShotFlight' } }
     CalendarDay:
       type: object
       description: 휴대폰의 현지 날짜다. 연도가 없으면 오늘까지 가장 가까운 해당 일자를 적용한다. 미래 날짜와 존재하지 않는 날짜는 조회하지 않는다.

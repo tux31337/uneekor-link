@@ -4,6 +4,7 @@ mod calendar;
 mod clubs;
 mod pc;
 mod request;
+mod shots;
 
 use self::request::Request;
 use link_protocol::assistant::{
@@ -319,6 +320,15 @@ pub fn interpret(message: &str) -> Interpretation {
 
 /// Same as [`interpret`], but keeps the reason for a refusal inside the server.
 pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
+    parse(message, false)
+}
+
+/// Only clients that implement the shot query validator may opt in.
+pub fn interpret_with_shots(message: &str) -> Interpretation {
+    parse(message, true).unwrap_or(Interpretation::Unsupported)
+}
+
+fn parse(message: &str, allow_shots: bool) -> Result<Interpretation, Refusal> {
     // The unread end of a long message may hold a cancellation.
     if message.chars().nth(256).is_some() {
         return Err(Refusal::Blocked);
@@ -328,10 +338,15 @@ pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
         return Ok(Interpretation::Ready(intent));
     }
     let normalized = normalize(message);
-    if block::stops(message, &normalized) {
+    // Select one grammar up front. Never retry a refusal with a more permissive interpreter.
+    let shots = allow_shots && shots::applies(&normalized);
+    if block::stops(message, &normalized, shots) {
         return Err(Refusal::Blocked);
     }
     let (mut text, thanked) = trim_ends(&normalized);
+    if shots {
+        return shots::read(text, thanked).ok_or(Refusal::Blocked);
+    }
     let mut days = None;
     let mut date = None;
     let mut relative = false;

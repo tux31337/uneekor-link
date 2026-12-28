@@ -4,7 +4,9 @@
 
 ## 다음 단계
 
-**[다음 작업 · 024 평균 조건 저장](work/024-assistant.md#배포-점검-뒤-평균-조건-저장)** · [저장 검증 기준](work/next-features.md#우선-추가할-기능)에 맞춰 [모바일 테스트](../../uneekor-mobileapp/tests/practice-average.cjs)에 계정 전환과 날짜 변경 사례를 먼저 추가한다. 025 개발은 완료했고 [실장비 검수](work/025-game-download.md#다음-작업)는 별도 일정이다.
+**[다음 작업 · 024 샷 조건 조회](work/024-shot-query.md#다음-작업)** · Link 로컬에서 목록 질문의 허용 필드·정렬·건수 제한과 거부 사례부터 정의한다. [검증 기준](work/024-shot-query.md#검증-기준)과 [집계 검증 결과](work/024-shot-query.md#로컬-검증-결과)를 유지한다. 인접 모바일 앱 수정은 사용자 요청으로 보류했다. 서울 배포·실계정 작업·외부 AI 호출은 별도 승인 대상이다.
+
+**[모바일 대기 · 024 평균 조건 저장](work/024-assistant.md#배포-점검-뒤-평균-조건-저장)** · [저장 검증 기준](work/next-features.md#우선-추가할-기능)에 맞춰 [모바일 테스트](../../uneekor-mobileapp/tests/practice-average.cjs)에 계정 전환과 날짜 변경 사례를 먼저 추가한다. 025 개발은 완료했고 [실장비 검수](work/025-game-download.md#다음-작업)는 별도 일정이다.
 
 **[모바일 개발자용 런처 소스](work/025-game-download.md#모바일-개발자용-런처-변경분)** · `uneekor-launcher-link-20261228-v2`에서 기준 커밋에 맞는 런처 ZIP 한 개를 사용한다. 새 개발 PC는 [DEV 설치 파일](https://54.180.163.150/shared/download/dev/latest.exe)에서 `Build\Debug`를 선택한 뒤 [파일만 다운로드](work/025-game-download.md#앱에서-선택한-동작)의 진행률과 재개, 설치 0회를 확인한다. 기존 PC는 관리형 Agent 재접속 후 [#6 정상 확인 기준](work/023-agent-release.md#서울-dev-6-게임-다운로드)을 대조한다.
 

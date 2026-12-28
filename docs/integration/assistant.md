@@ -4,7 +4,7 @@
 
 ## 자연어로 평균 조회
 
-로컬 `shared-pc`의 [해석 계약 0.3.0](../api/assistant.yaml)과 [서울 DEV 1.13.0](../api/openapi.yaml)은 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
+로컬 `shared-pc`의 [해석 계약 0.4.0](../api/assistant.yaml)은 샷 조회 헤더를 생략하면 [서울 DEV 1.13.0](../api/openapi.yaml)과 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
 
 ~~~http
 POST /v1/assistant HTTP/1.1
@@ -21,6 +21,33 @@ Content-Type: application/json
 ~~~
 
 서버는 문장만 해석한다. 휴대폰이 [조회 조건과 재질문](../work/024-assistant.md#해석-요청과-응답-제안)을 검증하고 계정별 SQLite에서 샷 시각으로 계산한다. 기간 누락이나 정정은 사용자가 기간을 고르거나 변경을 확인한 뒤에 조회한다. 지표별로 유효한 샷 1개부터 평균과 개수를 표시한다. 30일 미만의 기간 조회에서 기록이 없거나 표시할 지표에 유효한 값이 없으면 **최근 30일로 보기**를 제공한다. 누르면 현재 클럽과 지표로 날짜를 다시 계산해 기기에서 한 번 조회한다. 해석 API는 다시 부르지 않는다.
+
+## 샷 조건 조회 v1
+
+**Link 로컬 전용** · [지원 지표와 통계 기준](../work/024-shot-query.md#허용-지표) · [클라이언트 모듈](../../packages/mobile-client/src/shot-query.ts) · [실행 가능한 예제](../../scripts/shot-query.test.mjs)
+
+같은 로그인과 본문으로 `POST /v1/assistant`에 `Link-Shot-Query: 1`을 추가한다. Link SDK는 `interpretWithShots(message, timeZone, signal)`로 보낸다. 일반 평균, PC 동작, Power-U 제안은 기존 처리로 유지한다. 지원 헤더를 생략하면 새 응답이 오지 않는다. 실제 앱에는 아직 이 헤더나 화면 처리가 없다.
+
+~~~http
+POST /v1/assistant HTTP/1.1
+Authorization: Bearer <access_token>
+Client-Id: <client_id>
+Content-Type: application/json
+Link-Shot-Query: 1
+
+{"message":"최근 30일 드라이버 볼스피드 65m/s 이상인 샷 평균 캐리 알려줘","time_zone":"Asia/Seoul"}
+~~~
+
+~~~json
+{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"},{"field":"ball_speed","operator":"gte","value":65}],"aggregations":[{"field":"carry","function":"avg"},{"field":"carry","function":"count"}]}}
+~~~
+
+1. 해석 전 `createShotReader(context, signal)`로 로그인 세대와 계정을 고정한다. 현재 계정 DB를 여는 인자 없는 `getDb`, 계정 범위, 로그인 세대, 현지 시각과 표시 단위는 호스트에서 제공한다. 입력 교체·취소·화면 이탈·계정 변경 시 같은 signal을 중단한다.
+2. `isShotInterpretation(reply)`로 응답 전체를 검사하고 `ready`일 때만 읽기 함수에 `reply.args`를 넣는다. 직접 선택한 조건도 같은 함수를 쓴다. 모르는 의도·추가 키·잘못된 조합은 조회하지 않는다. 서버에 샷 행이나 계산 결과를 회신하지 않는다.
+3. `clarify`의 `shot_period`는 검증한 조건을 유지하고 기간을 고른 뒤 조회한다. `distance_metric`은 캐리 또는 총거리를 명시해 다시 묻는다. `unit: "display"`의 설정이 없으면 `ShotUnitRequired`가 가리키는 필드의 단위를 먼저 확인한다.
+4. `args`, `from`, `to`와 `groups[].values[]`로 적용 조건, 현지 범위, 지표별 원본 집계값·개수와 표시 단위를 보여 준다. 누락값은 0으로 채우지 않는다. 취소된 요청의 반환값은 `undefined`다.
+
+본문에 계정·SQL·샷 데이터를 넣거나 잘못된 버전을 보내면 400이다. 401은 로그인 갱신 후 현재 요청에 한해 한 번 재시도하고, 429는 Retry-After를 따른다. 503이나 `unsupported`를 받았을 때 조건을 빼고 자동 재조회하지 않는다.
 
 ## Agent에서 리포트 종류 선택
 

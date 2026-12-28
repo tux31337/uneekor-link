@@ -1,0 +1,330 @@
+//! The complete read-only vocabulary. No database names, account selectors or expressions.
+use super::{present, CalendarDate, MAX_PERIOD_DAYS};
+use serde::{Deserialize, Serialize};
+
+pub const HEADER: &str = "link-shot-query";
+pub const VERSION: &str = "1";
+pub const MAX_FILTERS: usize = 6;
+pub const MAX_AGGREGATIONS: usize = 8;
+pub const MAX_IN: usize = 8;
+pub const MAX_VALUE: f64 = 1_000_000.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    Club,
+    BallFlightType,
+    Carry,
+    Total,
+    BallSpeed,
+    ClubSpeed,
+    LaunchAngle,
+    SideAngle,
+    BackSpin,
+    SideSpin,
+    TotalSpin,
+    SmashFactor,
+    AttackAngle,
+    DynamicLoft,
+    ClubPath,
+    ClubFaceAngle,
+    FaceToPath,
+    SpinAxis,
+    DescentAngle,
+    ClubLieAngle,
+    Apex,
+    ApexDistance,
+    FlightTime,
+    SideTotal,
+    SideCarry,
+    Run,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dimension {
+    Category,
+    Distance,
+    Speed,
+    Angle,
+    Spin,
+    Time,
+    Ratio,
+}
+
+impl Field {
+    pub fn dimension(self) -> Dimension {
+        use Field::*;
+        match self {
+            Club | BallFlightType => Dimension::Category,
+            Carry | Total | Apex | ApexDistance | SideTotal | SideCarry | Run => {
+                Dimension::Distance
+            }
+            BallSpeed | ClubSpeed => Dimension::Speed,
+            LaunchAngle | SideAngle | AttackAngle | DynamicLoft | ClubPath | ClubFaceAngle
+            | FaceToPath | SpinAxis | DescentAngle | ClubLieAngle => Dimension::Angle,
+            BackSpin | SideSpin | TotalSpin => Dimension::Spin,
+            FlightTime => Dimension::Time,
+            SmashFactor => Dimension::Ratio,
+        }
+    }
+
+    fn accepts(self, value: &str) -> bool {
+        match self {
+            Self::Club => {
+                matches!(
+                    value,
+                    "DRIVER"
+                        | "WOOD11"
+                        | "WEDGE_P"
+                        | "WEDGE_A"
+                        | "WEDGE_G"
+                        | "WEDGE_S"
+                        | "WEDGE_L"
+                        | "WEDGE_46"
+                        | "WEDGE_48"
+                        | "WEDGE_50"
+                        | "WEDGE_52"
+                        | "WEDGE_54"
+                        | "WEDGE_56"
+                        | "WEDGE_58"
+                        | "WEDGE_60"
+                ) || matches!(
+                    value.strip_prefix("WOOD"),
+                    Some("2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+                ) || matches!(
+                    value
+                        .strip_prefix("IRON")
+                        .or_else(|| value.strip_prefix("HYBRID")),
+                    Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+                )
+            }
+            Self::BallFlightType => matches!(
+                value,
+                "STRAIGHT"
+                    | "DRAW"
+                    | "FADE"
+                    | "HOOK"
+                    | "SLICE"
+                    | "PULL"
+                    | "PULL_HOOK"
+                    | "PULL_DRAW"
+                    | "PULL_FADE"
+                    | "PULL_SLICE"
+                    | "PUSH"
+                    | "PUSH_HOOK"
+                    | "PUSH_DRAW"
+                    | "PUSH_FADE"
+                    | "PUSH_SLICE"
+            ),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operator {
+    Eq,
+    Neq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    Between,
+    In,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Function {
+    Avg,
+    Min,
+    Max,
+    Sum,
+    Count,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    Display,
+    Yd,
+    Mph,
+    #[serde(rename = "km/h")]
+    Kmh,
+    #[serde(rename = "yd/s")]
+    Yds,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Value {
+    Number(f64),
+    Text(String),
+    Numbers(Vec<f64>),
+    Labels(Vec<String>),
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Filter {
+    pub field: Field,
+    pub operator: Operator,
+    pub value: Value,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub unit: Option<Unit>,
+}
+
+fn distinct<T: PartialEq>(values: &[T]) -> bool {
+    values
+        .iter()
+        .enumerate()
+        .all(|(i, v)| !values[..i].contains(v))
+}
+
+impl Filter {
+    fn valid(&self) -> bool {
+        use Dimension::*;
+        use Operator::*;
+        let dimension = self.field.dimension();
+        let valid_unit = match self.unit {
+            None => true,
+            Some(Unit::Display) => matches!(dimension, Distance | Speed),
+            Some(Unit::Yd) => dimension == Distance,
+            Some(Unit::Mph | Unit::Kmh | Unit::Yds) => dimension == Speed,
+        };
+        let number = |v: &f64| dimension != Category && v.abs() <= MAX_VALUE;
+        valid_unit
+            && match (&self.value, self.operator) {
+                (Value::Text(v), Eq | Neq) => self.field.accepts(v),
+                (Value::Labels(v), In) => {
+                    (1..=MAX_IN).contains(&v.len())
+                        && distinct(v)
+                        && v.iter().all(|s| self.field.accepts(s))
+                }
+                (Value::Number(v), Eq | Neq | Gt | Gte | Lt | Lte) => number(v),
+                (Value::Numbers(v), Between) => {
+                    v.len() == 2 && v[0] <= v[1] && v.iter().all(number)
+                }
+                (Value::Numbers(v), In) => {
+                    (1..=MAX_IN).contains(&v.len()) && distinct(v) && v.iter().all(number)
+                }
+                _ => false,
+            }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Aggregation {
+    pub field: Field,
+    pub function: Function,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupBy {
+    Club,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Month {
+    Current,
+    Previous,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Period {
+    Days { period_days: u8 },
+    Date { date: CalendarDate },
+    Month { calendar_month: Month },
+}
+
+/// A prompt may carry a validated plan, but only a query with one period is executable.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct ShotPlan {
+    filters: Vec<Filter>,
+    aggregations: Vec<Aggregation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_by: Option<GroupBy>,
+}
+
+impl ShotPlan {
+    pub fn new(
+        filters: Vec<Filter>,
+        aggregations: Vec<Aggregation>,
+        group_by: Option<GroupBy>,
+    ) -> Option<Self> {
+        let valid = filters.len() <= MAX_FILTERS
+            && filters.iter().enumerate().all(|(i, f)| {
+                f.valid() && !filters[..i].iter().any(|other| other.field == f.field)
+            })
+            && (1..=MAX_AGGREGATIONS).contains(&aggregations.len())
+            && distinct(&aggregations)
+            && aggregations
+                .iter()
+                .all(|a| a.field.dimension() != Dimension::Category);
+        valid.then_some(Self {
+            filters,
+            aggregations,
+            group_by,
+        })
+    }
+
+    pub fn during(self, period: Period) -> Option<ShotQuery> {
+        let valid = match period {
+            Period::Days { period_days } => (1..=MAX_PERIOD_DAYS).contains(&period_days),
+            Period::Date { date } => date.is_valid(),
+            Period::Month { .. } => true,
+        };
+        valid.then_some(ShotQuery { period, plan: self })
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Candidate")]
+pub struct ShotQuery {
+    #[serde(flatten)]
+    period: Period,
+    #[serde(flatten)]
+    plan: ShotPlan,
+}
+
+// Deserialize untrusted candidates through the same constructors as the rule interpreter.
+// Explicit keys keep duplicate, null and unknown constraints from silently disappearing.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Candidate {
+    #[serde(default, deserialize_with = "present")]
+    period_days: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
+    date: Option<CalendarDate>,
+    #[serde(default, deserialize_with = "present")]
+    calendar_month: Option<Month>,
+    filters: Vec<Filter>,
+    aggregations: Vec<Aggregation>,
+    #[serde(default, deserialize_with = "present")]
+    group_by: Option<GroupBy>,
+}
+
+impl TryFrom<Candidate> for ShotQuery {
+    type Error = &'static str;
+
+    fn try_from(raw: Candidate) -> Result<Self, Self::Error> {
+        let period = match (raw.period_days, raw.date, raw.calendar_month) {
+            (Some(period_days), None, None) => Period::Days { period_days },
+            (None, Some(date), None) => Period::Date { date },
+            (None, None, Some(calendar_month)) => Period::Month { calendar_month },
+            _ => return Err("expected one shot period"),
+        };
+        ShotPlan::new(raw.filters, raw.aggregations, raw.group_by)
+            .and_then(|plan| plan.during(period))
+            .ok_or("invalid shot query")
+    }
+}

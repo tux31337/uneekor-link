@@ -17,7 +17,10 @@ const PHRASES: &[&str] = &[
      어머니 오빠 언니 누나 가족 고객 손님 선수 account user",
     // Addresses and code.
     ":// http www. .com .net .kr @ = * ; < > select",
-    // Known questions this report cannot answer.
+];
+
+// Extra limits of the original report grammar. Shared safety checks also apply to shot queries.
+const REPORT_ONLY: &[&str] = &[
     "스피드 스핀 발사각 탄도 퍼터 퍼팅 퍼트 스코어 타수 구질 편차 최고 최대 최소 최저 최장 \
      중앙값 중간값 합계 합산 총합 누적 개수 횟수 몇개 몇번 비교 차이 대비 보다 추이 추세 변화 \
      제외 빼고 빼줘",
@@ -36,7 +39,7 @@ fn negated(text: &str) -> bool {
 }
 
 /// `message` keeps its spaces; `text` is the normalized form without them.
-pub(super) fn stops(message: &str, text: &str) -> bool {
+pub(super) fn stops(message: &str, text: &str, shots: bool) -> bool {
     // Too short or too common to look for without the spaces around them.
     let word = |word: &str| {
         let word = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -47,7 +50,11 @@ pub(super) fn stops(message: &str, text: &str) -> bool {
     };
     // "웨지 말고" is a change of club, not the "-지 말고" of "만들지 말고".
     let text = &text.replace("웨지", "웨");
-    let mut phrases = PHRASES.iter().flat_map(|group| group.split(' '));
+    let extra = if shots { &[][..] } else { REPORT_ONLY };
+    let mut phrases = PHRASES
+        .iter()
+        .chain(extra)
+        .flat_map(|group| group.split(' '));
     // "아니고" and "아니라" may introduce a change. Every other "아니" is a withdrawal.
     let mut denials = text.match_indices("아니");
     phrases.any(|phrase| text.contains(phrase))

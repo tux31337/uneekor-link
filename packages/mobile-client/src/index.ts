@@ -1,3 +1,5 @@
+import type { ShotInterpretation } from './shot-query';
+
 export type StartAction = `${Product}.start`;
 export type StopAction = `${Product}.stop`;
 export type Action = 'launcher.open' | 'launcher.minimize' | 'launcher.maximize' | 'launcher.status' | 'device.status'
@@ -556,7 +558,7 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
     }
 
     async function request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST',
-        controllerToken?: string, permissionRevision?: string): Promise<T> {
+        controllerToken?: string, permissionRevision?: string, shotQuery?: { version: 1; signal?: AbortSignal }): Promise<T> {
         const token = await credentials();
         const headers: Record<string, string> = { Authorization: 'Bearer ' + token.access_token };
         if (path.endsWith('/gameday-update?catalog=true')) {
@@ -573,11 +575,13 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         if (prefix !== '/pilot' && (path === '/v1/devices' || path.includes('/gameday-update') || path.startsWith('/v1/commands'))) headers['Link-Protocol'] = version;
         if (prefix !== '/pilot' && path === '/v1/devices') headers['Link-Game-Stop'] = '8';
         if (token.client_id) headers['Client-Id'] = token.client_id;
+        if (shotQuery) headers['Link-Shot-Query'] = String(shotQuery.version);
         if (permissionRevision) headers['Link-Permission-Revision'] = permissionRevision;
         if (controllerToken) headers['Link-Controller-Token'] = controllerToken;
         if (body !== undefined) headers['Content-Type'] = body instanceof ArrayBuffer ? 'application/octet-stream' : 'application/json';
         const response = await fetch(origin.origin + prefix + path, {
             method,
+            signal: shotQuery?.signal,
             redirect: 'error',
             headers,
             body: body instanceof ArrayBuffer ? body : body === undefined ? undefined : JSON.stringify(body),
@@ -679,6 +683,9 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
 
     return {
         interpret: (message: string, timeZone: string) => request<Interpretation>('/v1/assistant', { message, time_zone: timeZone }),
+        interpretWithShots: (message: string, timeZone: string, signal?: AbortSignal) =>
+            request<Interpretation | ShotInterpretation>('/v1/assistant', { message, time_zone: timeZone },
+                'POST', undefined, undefined, { version: 1, signal }),
         syncChats: (cursor: number, changes: ChatChange[]) => request<ChatPage>('/v1/chats/sync', { cursor, changes }),
         receiveReports: (receiving: boolean) => request<{ device_id: string; receiving: boolean }>('/v1/report-devices', { receiving }),
         reportRequests: () => request<ReportInbox>('/v1/report-requests'),

@@ -25,19 +25,11 @@ pub(super) fn read(text: &str) -> Option<(CalendarDate, &str)> {
     }
     let month = month.parse().ok()?;
     let day = day.parse().ok()?;
-    // A yearless leap day is resolved on the phone.
-    let leap = year.is_none_or(|y| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
-    let end = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        _ => return None,
-    };
-    if day == 0 || day > end {
+    let date = CalendarDate { year, month, day };
+    if !date.is_valid() {
         return None;
     }
     let rest = super::strip_any(rest, ["에", "날", "날에"]).unwrap_or(rest);
     let rest = rest.strip_prefix("세션").unwrap_or(rest);
-    Some((CalendarDate { year, month, day }, rest))
+    Some((date, rest))
 }
