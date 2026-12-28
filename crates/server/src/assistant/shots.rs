@@ -141,6 +141,7 @@ const SORTS: &[(&str, Sort)] = &[
     ("가장짧은", Sort::Distance(Direction::Asc)),
     ("가장긴", Sort::Distance(Direction::Desc)),
     ("가장먼", Sort::Distance(Direction::Desc)),
+    ("가장멀리간", Sort::Distance(Direction::Desc)),
     ("가장멀리", Sort::Distance(Direction::Desc)),
     ("느린순", Sort::Speed(Direction::Asc)),
     ("빠른순", Sort::Speed(Direction::Desc)),
@@ -541,7 +542,16 @@ pub(super) fn read(mut text: &str, thanked: bool, version: Version) -> Option<In
         } else {
             None
         };
-        let rest = if let Some((phrase, rest)) = extra {
+        // "비교해줘" can ask for one aggregate per club, never a comparison of periods.
+        let rest = if version == Version::Extended
+            && q.group_by == Some(GroupBy::Club)
+            && q.function.is_some()
+            && !q.request
+            && matches!(text, "비교해줘" | "비교해줘요" | "비교해주세요")
+        {
+            q.request = true;
+            ""
+        } else if let Some((phrase, rest)) = extra {
             q.accept(phrase)?;
             rest
         } else if let Some((calendar_month, rest)) = read_any(text, MONTHS) {

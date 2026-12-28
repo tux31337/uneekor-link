@@ -226,6 +226,7 @@ fn lists_order_one_metric_or_time_and_keep_filters_during_clarification() {
     assert_eq!(prompt["args"]["list"]["limit"], 10);
     for text in [
         "가장 멀리 친 샷 10개 보여줘",
+        "최근 7일 가장 멀리 간 샷 5개 보여줘",
         "오늘 비거리 내림차순 샷 보여줘",
         "오늘 200m 넘긴 샷 비율",
         "어제 200m 이상 샷만 찾아줘",
@@ -236,6 +237,21 @@ fn lists_order_one_metric_or_time_and_keep_filters_during_clarification() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn club_comparison_preserves_the_group_and_missing_period() {
+    let text = "클럽별 평균 백스핀 비교해줘";
+    assert_eq!(reply(text), reply("클럽별 평균 백스핀 보여줘"));
+    assert_eq!(reply(text)["missing"], json!(["shot_period"]));
+    assert_eq!(
+        args("최근 7일 클럽별 평균 백스핀 비교해줘")["group_by"],
+        "club"
+    );
+    assert_eq!(
+        args("최근 7일 총거리가 가장 멀리 간 샷 5개 보여줘")["list"],
+        json!({"order_by":"total","direction":"desc","limit":5})
+    );
 }
 
 #[test]
@@ -285,6 +301,8 @@ fn ratios_use_a_population_and_nonempty_predicates() {
 #[test]
 fn v1_does_not_send_list_ratio_or_yesterday_plans() {
     for text in [
+        "클럽별 평균 백스핀 비교해줘",
+        "최근 7일 가장 멀리 간 샷 5개 보여줘",
         "드라이버 슬라이스 비율 알려줘",
         "어제 순간 최고 볼스피드",
         "어제 평균 볼스피드",
@@ -335,6 +353,10 @@ fn never_drop_a_constraint_or_reinterpret_a_cancellation() {
         "오늘 샷 보여줘 그리고 게임데이 켜줘",
         "오늘 드라이버 샷 10개 파워유 만들어줘",
         "지난달이랑 이번 달 드라이버 평균 비교해줘",
+        "이번 달 지난달 클럽별 평균 백스핀 비교해줘",
+        "오늘 평균 백스핀 비교해줘",
+        "클럽별 평균 백스핀 비교해줘 취소",
+        "최근 7일 가장 멀리 간 샷 51개 보여줘",
         "최근 드라이버 비거리가 늘고 있어?",
         "클럽패스가 인투아웃일 때 평균 비거리 알려줘",
         "지난주 평균 볼스피드",
