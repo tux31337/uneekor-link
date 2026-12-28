@@ -46,6 +46,9 @@ internal static class SeoulSetup
         panel.Children.Add(Label("연결할 런처 폴더를 선택하세요. 휴대폰은 설치 후 런처에서 등록합니다."));
 #if MANAGED_SETUP
         panel.Children.Add(Label($"Windows 로그인 시 자동으로 시작하고 {ManagedSetup.Channel} 채널에서 업데이트합니다."));
+#if MANAGED_GAME_INSTALL
+        panel.Children.Add(Label("게임 파일 다운로드는 연결 후 사용할 수 있습니다. 게임 자동 설치는 런처에서 따로 승인하세요."));
+#endif
 #endif
         var list = new ListBox {
             HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 78, MaxHeight = 216,

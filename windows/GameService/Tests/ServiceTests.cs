@@ -40,6 +40,9 @@ internal static class ServiceTests
             Expect(RegistrationFlow.Service == GameService.Name && !GameService.Ready, "Default availability");
             var owner = current.User!;
             if (args.Length > 1) throw new ArgumentException("Expected at most one launcher directory");
+#if MANAGED_GAME_INSTALL
+            if (args.Length != 1) throw new ArgumentException("Expected the managed launcher directory");
+#endif
             if (args.Length == 1) CheckLauncher(owner, args[0]);
             else Console.WriteLine("Standalone checks. Supply the launcher directory to verify WPF startup and its service pin.");
             Expect(RefinePackage.Load() == RefinePackage.Observed, "Refine+ signed inventory");
@@ -142,13 +145,6 @@ internal static class ServiceTests
     private static void CheckLauncher(SecurityIdentifier owner, string directory)
     {
         string launcher = Path.Combine(Path.GetFullPath(directory), "UneekorLauncher.exe");
-        string service = Path.Combine(Path.GetDirectoryName(launcher)!, "GameService", GameService.FileName);
-        var approved = GameService.Registration.Capture(owner, launcher, service);
-        var prior = approved with { AssemblyHash = new string('1', 64) };
-        string expected = new string('A', 64);
-        Expect(ServiceRegistration.CanRenew(prior, approved, expected, expected), "explicit renewal");
-        Expect(!ServiceRegistration.CanRenew(approved, approved, expected, expected) &&
-            !ServiceRegistration.CanRenew(prior, approved, expected, new string('B', 64)), "stale renewal");
         // Executing Debug's selector also runs the launcher's module initializer.
         // Resolve its dependencies beside the tested DLL, without running WPF Main.
         var dll = Path.ChangeExtension(launcher, ".dll");
@@ -164,8 +160,22 @@ internal static class ServiceTests
             "unreviewed AIMY release in launcher");
         const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
         var window = assembly.GetType("UneekorLauncher.Views.MainWindow", true)!;
-        foreach (var method in new[] { "OnContentRendered", "ConfirmGameService", "RegisterGameService", "StartGameAgent" })
+        foreach (var method in new[] { "OnContentRendered", "ConfirmGameService", "RegisterGameService" })
             Expect(window.GetMethod(method, hidden)?.DeclaringType == window, "WPF " + method);
+#if MANAGED_GAME_INSTALL
+        Expect(window.GetMethod("StartGameAgent", hidden) == null &&
+            assembly.GetType("UneekorLauncher.Link.GameAgent") == null, "duplicate companion");
+        var approved = CheckManagedPackage(owner, launcher, assembly);
+#else
+        Expect(window.GetMethod("StartGameAgent", hidden)?.DeclaringType == window, "WPF StartGameAgent");
+        string service = Path.Combine(Path.GetDirectoryName(launcher)!, "GameService", GameService.FileName);
+        var approved = GameService.Registration.Capture(owner, launcher, service);
+#endif
+        var prior = approved with { AssemblyHash = new string('1', 64) };
+        string expected = new string('A', 64);
+        Expect(ServiceRegistration.CanRenew(prior, approved, expected, expected), "explicit renewal");
+        Expect(!ServiceRegistration.CanRenew(approved, approved, expected, expected) &&
+            !ServiceRegistration.CanRenew(prior, approved, expected, new string('B', 64)), "stale renewal");
         var pin = assembly.GetType(typeof(GameServicePin).FullName!, true)!
             .GetField("Sha256", BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue();
         Expect(approved.ServiceHash == GameServicePin.Sha256 && (string?)pin == approved.ServiceHash, "Service pin");
@@ -179,6 +189,45 @@ internal static class ServiceTests
         }
         Console.WriteLine("WPF 3.0.4 startup and service pin OK");
     }
+
+#if MANAGED_GAME_INSTALL
+    private static GameService.Registration CheckManagedPackage(SecurityIdentifier owner, string launcher, Assembly assembly)
+    {
+        var type = assembly.GetType("UneekorLauncher.Link.GameUpdates.InstalledGameService", true)!;
+        var stage = type.GetMethod("Stage", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var temp = Directory.CreateTempSubdirectory("link-managed-package-");
+        try
+        {
+            string profile = temp.CreateSubdirectory("profile").FullName;
+            string output = temp.CreateSubdirectory("launcher").FullName;
+            string Copy() => (string)stage.Invoke(null, [profile, output])!;
+            void Reject()
+            {
+                try { Copy(); throw new Exception("Untrusted service accepted"); }
+                catch (TargetInvocationException e) when (e.InnerException is InvalidDataException or IOException) { }
+            }
+            Reject();
+            ManagedGamePackage.Verify();
+            ManagedGamePackage.Stage(profile);
+            ManagedGamePackage.Stage(profile);
+            string copy = Copy();
+            Expect(copy == Path.Combine(output, "GameService", GameService.FileName) && Copy() == copy, "image location");
+            var approved = GameService.Registration.Capture(owner, launcher, copy);
+            File.WriteAllText(copy, "other");
+            Reject();
+            Expect(File.ReadAllText(copy) == "other", "replaced an unrelated image");
+            File.Delete(copy);
+            File.WriteAllText(Path.Combine(profile, "GameService", GameServicePin.Sha256, GameService.FileName), "changed");
+            Reject();
+            Expect(!File.Exists(copy), "copied corrupt image");
+            try { ManagedGamePackage.Stage(profile); throw new Exception("Reused corrupt image"); }
+            catch (InvalidDataException) { }
+            Console.WriteLine("Managed DEV staging, reuse, missing image, tamper rejection and no companion OK");
+            return approved;
+        }
+        finally { temp.Delete(true); }
+    }
+#endif
 
     private static void CheckDebugStartup(SecurityIdentifier owner, Assembly assembly, Type startup, string directory)
     {

@@ -23,32 +23,46 @@ def read(path):
     return path.read_text(encoding="utf-8-sig").strip()
 
 
-def service_sources(launcher):
+def service_sources(launcher, installed=False):
     # The 025 project replaces specific stock sources in GameService.props. Ask
     # MSBuild for the evaluated Compile list without running any build targets.
     project = launcher.parent / "UneekorLauncher.csproj"
+    profile = ["-p:Configuration=Debug"] if installed else ["-p:GameServiceDemo=true", "-p:Configuration=Release"]
     data = json.loads(subprocess.check_output([
-        "dotnet", "msbuild", str(project), "-nologo", "-p:GameServiceDemo=true",
-        "-p:Configuration=Release", "-p:Platform=x64", "-getItem:Compile", "-getProperty:DefineConstants",
+        "dotnet", "msbuild", str(project), "-nologo", *profile,
+        "-p:Platform=x64", "-getItem:Compile", "-getProperty:DefineConstants",
     ]))
-    if "LINK_GAME_SERVICE" not in data["Properties"]["DefineConstants"].split(";"):
+    flags = data["Properties"]["DefineConstants"].split(";")
+    if "LINK_GAME_SERVICE" not in flags or installed != ("LINK_INSTALLED_AGENT" in flags):
         raise ValueError("The launcher has not imported the 025 project")
     files = [Path(item["FullPath"]).resolve() for item in data["Items"]["Compile"]]
     expected = [SHARED / "AgentPipe.cs", launcher / "WindowsSession.cs",
                 launcher / "Wpf/RemoteManagement.cs", launcher / "GameUpdates/ManagementLease.cs",
-                ROOT / "windows/GameService/Client/GameAgent.cs",
                 ROOT / "windows/GameService/Client/RetainedPackage.cs"]
     expected.extend(ROOT / "windows/GameUpdateTrial" / (name + ".cs") for name in
-                    ("GameDayDownload", "GameDayJournal", "PackageDownload", "GameDayRefine", "GameDayRefineClient",
+                    ("GameDayQueue", "GameDayDownload", "GameDayJournal", "PackageDownload", "GameDayRefine", "GameDayRefineClient",
                      "GameDayRefinePackage", "GameDayRefineTask"))
+    if installed:
+        if any(f.name == "GameAgent.cs" for f in files):
+            raise ValueError("The managed launcher must not start a companion Agent")
+        expected.append(ROOT / "windows/GameService/Client/Managed/InstalledGameService.cs")
+        for index, source in enumerate(expected):
+            if source.is_relative_to(launcher):
+                continue
+            copy = launcher / "Managed" / source.name
+            if read(source) != read(copy):
+                raise ValueError(f"Managed launcher source differs for {source.name}")
+            expected[index] = copy
+    else:
+        expected.append(ROOT / "windows/GameService/Client/GameAgent.cs")
     for path in expected:
         if not path.is_file() or [f for f in files if f.name == path.name] != [path.resolve()]:
             raise ValueError(f"Unexpected 025 source for {path.name}")
     return {f.name: f for f in expected}
 
 
-def check(launcher, legacy=False, service=False):
-    overrides = service_sources(launcher) if service else {}
+def check(launcher, legacy=False, service=False, installed=False):
+    overrides = service_sources(launcher.resolve(), installed) if service or installed else {}
     # LinkAction travels as an integer. Reordering members breaks installed peers.
     for name in ("AgentPipe.cs", "WindowsSession.cs"):
         source, peer = read(SHARED / name), read(overrides.get(name, launcher / name))
@@ -74,7 +88,7 @@ def check(launcher, legacy=False, service=False):
         retained = overrides.get("RetainedPackage.cs", launcher / "GameUpdates/RetainedPackage.cs")
         if read(ROOT / "windows/GameService/Client/RetainedPackage.cs") != read(retained):
             raise ValueError("Review the launcher copy of RetainedPackage")
-        for name in ("GameUpdateCoordinator", "GameUpdateJob", "PackageDownload",
+        for name in (("GameDayQueue",) if service or installed or (launcher / "GameUpdates/GameDayQueue.cs").exists() else ()) + ("GameUpdateCoordinator", "GameUpdateJob", "PackageDownload",
                      "DownloadCheckpoint", "StagingPlan", "InstallSafety", "GameDayDownload", "GameDayJournal",
                      "GameDayInstallation", "GameDayReview", "GameDayReviewClient",
                      "GameDayRefine", "GameDayRefineClient", "GameDayRefinePackage", "GameDayRefineTask"):
@@ -98,5 +112,6 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--legacy", action="store_true")
     mode.add_argument("--game-service", action="store_true")
+    mode.add_argument("--installed-agent", action="store_true")
     args = parser.parse_args()
-    check(args.launcher, legacy=args.legacy, service=args.game_service)
+    check(args.launcher, legacy=args.legacy, service=args.game_service, installed=args.installed_agent)

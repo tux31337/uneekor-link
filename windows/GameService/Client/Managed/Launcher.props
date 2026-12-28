@@ -1,0 +1,19 @@
+<Project>
+  <!-- The handoff contains its own WPF sources. Pair with the installed DEV Agent. -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
+    <LinkGameDebug>true</LinkGameDebug>
+    <LinkDebugUseProjectReferences>true</LinkDebugUseProjectReferences>
+    <DefineConstants>$(DefineConstants);LINK_GAME_SERVICE;LINK_INSTALLED_AGENT</DefineConstants>
+    <SentryDisableSourceGenerator>true</SentryDisableSourceGenerator>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
+    <PackageReference Update="Sentry" ExcludeAssets="build;buildTransitive;analyzers" />
+    <Compile Remove="Link\AgentPipe.cs;Link\GameUpdates\GameDayRefineTask.cs;Link\GameUpdates\GameDayRefinePackage.cs;Link\GameUpdates\GameDayRefineClient.cs;Link\GameUpdates\GameDayRefine.cs;Link\GameUpdates\GameDayDownload.cs" />
+    <Compile Remove="Link\GameUpdates\GameDayJournal.cs;Link\GameUpdates\PackageDownload.cs" />
+    <EmbeddedResource Include="Link\Managed\refine-space.json" LogicalName="refine-space.json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)|$(Platform)' != 'Debug|x64'">
+    <Compile Remove="Link\Managed\**\*.cs" />
+  </ItemGroup>
+</Project>

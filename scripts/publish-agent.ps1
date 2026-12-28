@@ -6,12 +6,14 @@ param(
     [Parameter(Mandatory)] [string]$Notes,
     [Parameter(Mandatory)] [DateTimeOffset]$Expires,
     [Parameter(Mandatory)] [string]$Output,
+    [switch]$IncludeGameService,
     [string]$PreviousPackage,
     [string]$CompanyThumbprint,
     [uri]$TimestampServer
 )
 $ErrorActionPreference = 'Stop'
 if ($Expires -le [DateTimeOffset]::UtcNow) { throw 'Expected a future expiration' }
+if ($IncludeGameService -and $Audience -ne 'dev') { throw 'The game installation service is DEV only.' }
 if ($Audience -eq 'user' -and (!$CompanyThumbprint -or !$TimestampServer)) {
     throw 'User releases require the company Authenticode certificate and a timestamp service.'
 }
@@ -28,6 +30,14 @@ try {
     if ($LASTEXITCODE -ne 0 -or $key -notmatch '^04[0-9a-f]{128}$') { throw 'Invalid P-256 public key' }
     $build = Join-Path $destination 'build'
     $options = @("-p:Version=$Version", "-p:UpdateChannel=$channel", "-p:UpdateAudience=$Audience", "-p:UpdatePublicKey=$key")
+    if ($IncludeGameService) {
+        $game = Join-Path $destination 'game'
+        dotnet publish windows/GameService/UneekorGameService.csproj -c Release --artifacts-path "$game\build" `
+            -o "$game\service" "-p:GameServiceBuild=$game" -p:EnableSourceControlManagerQueries=false `
+            -p:DebugType=None -p:DebugSymbols=false -p:UseSharedCompilation=false
+        if ($LASTEXITCODE) { throw 'Game service publish failed' }
+        $options += "-p:ManagedGameBuild=$game"
+    }
     dotnet publish windows/Agent/UneekorLinkAgent.csproj -c Release -p:SeoulRelease=true @options --artifacts-path $build -o "$build/publish"
     if ($LASTEXITCODE -ne 0) { throw 'Agent publish failed' }
     $id = "$Version-$Audience"
@@ -42,6 +52,10 @@ try {
         if ($signed.Status -ne 'Valid' -or $check.Status -ne 'Valid' -or
             $check.SignerCertificate.Thumbprint -ne $CompanyThumbprint -or
             ($Audience -eq 'user' -and !$check.TimeStamperCertificate)) { throw 'Company signature verification failed' }
+    }
+    if ($IncludeGameService) {
+        $check = Start-Process -FilePath $exe -ArgumentList '--check-game-package' -Wait -PassThru -WindowStyle Hidden
+        if ($check.ExitCode -ne 0) { throw 'Embedded game service check failed' }
     }
     node scripts/package-agent.mjs $PrivateKey $exe $id $Audience $Expires.ToString('o') $Notes "$destination\$id.link"
     if ($LASTEXITCODE -ne 0) { throw 'Release signing failed' }

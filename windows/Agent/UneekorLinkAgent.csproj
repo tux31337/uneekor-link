@@ -30,6 +30,17 @@
     <DefineConstants>$(DefineConstants);VERIFY_MANAGED_SETUP</DefineConstants>
     <SelfContained Condition="'$(UpdaterSwitchTrial)' == 'true'">false</SelfContained>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(ManagedGameBuild)' != ''">
+    <DefineConstants>$(DefineConstants);MANAGED_GAME_INSTALL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ManagedGameBuild)' != ''">
+    <EmbeddedResource Include="$(ManagedGameBuild)\service\UneekorGameService.exe" LogicalName="UneekorGameService.exe" />
+    <Compile Include="$(ManagedGameBuild)\GameServicePin.g.cs" />
+  </ItemGroup>
+  <Target Name="CheckManagedGamePackage" BeforeTargets="PrepareForBuild" Condition="'$(ManagedGameBuild)' != ''">
+    <Error Condition="'$(SeoulRelease)' != 'true' Or '$(UpdateChannel)' != 'DEV' Or '$(UpdateAudience)' != 'dev' Or '$(UpdatePublicKey)' == '' Or '$(GameServiceDemo)' == 'true'"
+           Text="The embedded installation service requires a managed DEV Agent." />
+  </Target>
   <ItemGroup Condition="'$(SeoulRelease)' == 'true' and '$(UpdatePublicKey)' != ''">
     <Using Remove="System.Windows.Forms;System.Drawing" />
     <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />

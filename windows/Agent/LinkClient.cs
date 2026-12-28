@@ -50,7 +50,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
                 ws.Options.SetRequestHeader("Link-Game-Control", "1");
             }
             if (ViewSetup) ws.Options.SetRequestHeader("Link-View-Setup", "1");
-#if LINK_GAME_SERVICE
+#if LINK_GAME_SERVICE || MANAGED_GAME_INSTALL
             ws.Options.SetRequestHeader("Link-GameDay-Setup", "1");
             ws.Options.SetRequestHeader("Link-Refine-Setup", "1");
             ws.Options.SetRequestHeader("Link-Aimy-Setup", "1");
@@ -169,7 +169,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
         } while (await timer.WaitForNextTickAsync(stop));
     }
 
-#if LINK_GAME_SERVICE
+#if LINK_GAME_SERVICE || MANAGED_GAME_INSTALL
     // Negotiate installation capabilities on connect. WPF publishes each offer
     // only while the registered service is ready, including after first consent.
     private static bool ViewSetup => true;

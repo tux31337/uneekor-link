@@ -30,7 +30,7 @@ internal sealed record WindowRequest(LinkAction Action, long Deadline, bool Samp
 // Two one-request pipes. Server and client both check the peer before exchanging any data.
 internal sealed record AgentPipe(string Agent, string Launcher)
 {
-#if LINK_GAME_SERVICE
+#if LINK_GAME_SERVICE && !LINK_INSTALLED_AGENT
     internal static readonly string Config = GameAgent.Config;
     internal static bool Enabled => true;
     internal static AgentPipe Load() => new(GameAgent.Agent, GameAgent.Launcher);

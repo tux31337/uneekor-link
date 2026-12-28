@@ -16,6 +16,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if MANAGED_GAME_INSTALL
+        if (args is ["--check-game-package"])
+        {
+            try { ManagedGamePackage.Verify(); return 0; }
+            catch { return 2; }
+        }
+#endif
 #if MANAGED_SETUP
         if (args is ["--watch"] or ["--once"])
             return Uneekor.Link.Updates.Program.Main(args);
@@ -68,7 +75,7 @@ internal static class Program
                 FileAccess.ReadWrite, FileShare.None);
 #endif
             var pipe = AgentPipe.Load();
-#if !LINK_INTERNAL_DEMO && !LINK_GAME_SERVICE
+#if !LINK_INTERNAL_DEMO && !LINK_GAME_SERVICE && !MANAGED_GAME_INSTALL
             pipe = pipe with { Launcher = ViewSetupConsent.Resolve(pipe.Launcher) };
 #endif
             var sameAgent = string.Equals(Environment.ProcessPath, pipe.Agent, StringComparison.OrdinalIgnoreCase);
@@ -128,6 +135,16 @@ internal static class Program
             if (pending) path = Path.Combine(folder, PcCredential.Pending);
             var initialize = !shared && !pending && args is ["--initialize"];
             if (!File.Exists(path) && !initialize) return 3;
+#if MANAGED_GAME_INSTALL
+            // Do this on each installed version's first run, including automatic upgrades.
+            // Only WPF may request registration, after consent and its own image check.
+            if (!check)
+            {
+                try { ManagedGamePackage.Stage(folder); }
+                // A missing or damaged optional image must not disable pairing or PC control.
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { }
+            }
+#endif
             using var lifetime = new CancellationTokenSource();
 #if LINK_GAME_SERVICE
             // Releasing the opt-in hands the original profile back to its installed watcher.

@@ -9,6 +9,13 @@
     <DefineConstants>$(DefineConstants);AIMY_SERVICE_TESTS</DefineConstants>
   </PropertyGroup>
   <Import Project="../ServiceSources.props" />
+  <PropertyGroup Condition="'$(ManagedGamePackageTest)' == 'true'">
+    <DefineConstants>$(DefineConstants);MANAGED_GAME_INSTALL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ManagedGamePackageTest)' == 'true'">
+    <Compile Include="../../Agent/ManagedGamePackage.cs" />
+    <EmbeddedResource Include="$(GameServiceBuild)/service/UneekorGameService.exe" LogicalName="UneekorGameService.exe" />
+  </ItemGroup>
   <!-- Standalone runs publish their own input. A launcher check can reuse its exact build directory. -->
   <PropertyGroup Condition="'$(GameServiceBuild)' == ''">
     <GameServiceBuild>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Configuration)', '$(TargetFramework)', 'service-build'))</GameServiceBuild>
