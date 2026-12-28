@@ -806,17 +806,65 @@ HTTP 200의 `request_id`로 목록을 다시 대조한다. 수신 화면을 열�
 2. HTTP 202의 `job_id`로 진행 상황을 조회한다. 응답 유실 시 `request_key`로 먼저 조회하고 미접수인 경우에만 같은 키와 본문으로 재전송한다. 완료 후 새 리포트는 새 키를 쓴다. 키와 본문이 충돌하거나 같은 계정의 다른 작업이 진행 중이면 409다.
 3. 중지는 `POST /v1/report-jobs/{id}/stop`으로 요청한다. 이미 전송 중인 묶음까지 확인한 뒤 멈춘다. `paused`나 재로그인한 `auth_required` 작업은 `POST /v1/report-jobs/{id}/resume`으로 이어간다. `unknown`은 외부 접수 여부를 확인할 때까지 다시 보내지 않는다.
 
+### Power-U 생성 요청 예시
+
+`POST /shared/v1/report-jobs`에 로그인한 계정의 `Authorization: Bearer …`와 `Client-Id`를 사용한다. 아래 예시는 한 세션에 한 샷을 보내는 JSON이다. 실제 요청에는 승인할 때마다 새 UUID를 만든다.
+
+```json
+{
+  "request_key": "00000000-0000-4000-8000-000000000031",
+  "name": "7번 아이언 연습",
+  "swingoptix": "X",
+  "sessions": [{
+    "client_created_date": "2026-12-26",
+    "client_session_id": "524",
+    "name": "7번 아이언",
+    "show": 1,
+    "color": "7EB1E7",
+    "club_type": "3",
+    "club": "24",
+    "club_name": "IRON7",
+    "ball_type": "3",
+    "ball_name": "MEDIUM",
+    "shots": [{
+      "client_shot_id": "301",
+      "client_session_id": "524",
+      "show": 1,
+      "ball_speed": 50, "club_speed": 40, "club_face_angle": 0,
+      "side_spin": -30, "back_spin": 5000, "side_angle": 2,
+      "launch_angle": 15, "dynamic_loft": 18, "attack_angle": 4,
+      "impact_x": -2, "impact_y": 3, "club_path": 1, "club_lie": 6,
+      "carry_distance": 140, "total_distance": 150, "side_distance": -6,
+      "decent_angle": 40, "apex": 23, "flight_time": 5,
+      "type": "pullhook", "shot_type": "normal", "sensor_name": "5010"
+    }]
+  }]
+}
+```
+
+- 리포트에는 Power-U의 `name`, `webcam`, `swingoptix`, `uid`를 선택해서 보낸다. 이름을 비우면 회사 API가 UTC 날짜를 사용한다. 다른 휴대폰의 요청에 답할 때는 이름과 요청 ID, 각 세션의 종료일을 함께 보낸다.
+- 클라이언트가 클럽·볼별 세션을 구성한다. `client_created_date`는 시작일이다. `client_session_id`와 `client_shot_id`는 각각 작업 전체에서 고유한 정수 문자열이다. 샷에 상위 세션과 같은 `client_session_id`를 넣는다. Link는 입력 순서를 유지하며 샷을 최대 100개씩 나누어 보낸다.
+- 필수 수치 19개는 단위 변환 전의 Power-U 값으로 보낸다. 낙하각은 `decent_angle`이다. 측정값 0은 그대로 두고 누락값을 0으로 대체하지 않는다. `type`은 구질이며 `shot_type`, `optix_x`, `optix_y`, `lie_angle`, `sensor_name`은 선택 문자열이다.
+- Link가 응답에서 받은 `report_id`, `session_id`, `shot_ids`를 순서대로 연결한다. 회원 ID, 회사 발급 ID나 공유 키를 입력에 넣지 않는다. `request_key`, `report_request_id`, `ended_date`, `media`는 Link가 처리한다.
+- 형식이 잘못되면 외부 생성 전에 HTTP 422와 오류 위치를 받는다. 예를 들어 `{"error":"invalid_report","field":"sessions[0].shots[0].club_speed"}`는 첫 샷의 클럽 속도를 확인하라는 뜻이다. 이전 앱에서 접수한 작업은 같은 본문과 키로 이어간다. 한 요청에 두 형식을 섞지 않는다.
+
 <!-- link-schema:createReportJob stopReportJob resumeReportJob -->
 
 ### 파일 전송과 재시도
 
 **서울 DEV 지정 계정** · 생성 가능한 상태에서 `report_media=true`일 때만 원본 기기에 파일 포함 선택지를 표시한다. `report_media`가 없거나 `false`이면 측정값만 보낸다. 파일이 있더라도 사용자가 측정값만 선택하면 `media`를 생략한다.
 
-1. 파일 포함을 선택하면 각 샷에 `media`를 추가한다. 예를 들어 EYE MINI의 첫 클럽 프레임은 `model_id=5010`, `files[0].kind=club00`과 원본의 SHA-256 소문자 64자리로 예약한다. 경로·외부 샷 ID·업로드 주소를 보내지 않는다. [장비별 대응](../work/report-mapping.md#샷-첨부-매핑)을 따른다.
+1. 파일 포함을 선택하면 샷에 `media.files`를 추가한다. 각 파일에 아래의 `endpoint`, `field`, 원본 SHA-256 소문자 64자리인 `sha256`을 넣는다. 예를 들어 MINI 첫 프레임은 `{"endpoint":"images/mini","field":"sideview00","sha256":"<원본 지문>"}`이다. 한 샷에서는 한 방향의 이미지와 좌우 영상을 합쳐 최대 38개를 보낸다. 같은 필드를 중복 예약할 수 없다. 경로·외부 샷 ID·업로드 주소를 보내지 않는다.
 2. `state=files`가 되면 원본 기기가 `PUT /v1/report-jobs/{id}/files/{file_id}`에 원본 한 개를 `application/octet-stream`으로 보낸다. `file_id`는 세션·샷·파일 순서대로 0부터 센 `files.next`다. 파일당 최대 5,120,000바이트다. 승인 후 사라지거나 달라진 파일은 빈 본문으로 실패를 기록한다. 한 번에 하나만 보내며 응답 유실 시 같은 작업을 다시 조회한다.
 3. 최상위 `sent / total`은 샷 수다. `files.sent / files.total`은 전체 파일 중 성공한 수이며 `files.failed`는 실패 수다. 예를 들어 4개 중 1개가 실패하면 `phase=files`, `state=partial`, `files.next=null`이다. `resume`으로 실패분만 다시 보내거나 사용자가 남은 파일 없이 완료하기로 선택하면 `POST /v1/report-jobs/{id}/finish`로 마친다. 전송 중인 파일의 응답을 기다린 뒤 완료한다. 완료하면 재개할 수 없다. 요청한 기기에서도 수신함으로 수량과 상태를 확인한다.
 
 `409 files_not_ready`이면 작업을 다시 조회해 `phase`와 `files.next`를 확인한다. 413은 원본 크기, 415는 본문 형식, 429는 `Retry-After`를 확인한다. 파일 전송을 재시도할 때는 기존 `job_id`를 유지한다.
+
+| `endpoint` | 허용하는 Power-U multipart `field` |
+| --- | --- |
+| `images` | `ballimpact`, `topview00`~`topview34` |
+| `images/mini` | `ballimpact`, `sideview00`~`sideview34` |
+| `videos` | `left`, `right` |
 
 <!-- link-schema:uploadReportFile finishReportJob -->
 

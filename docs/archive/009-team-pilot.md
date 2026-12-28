@@ -67,7 +67,9 @@ Node 검사 50건, WPF 자동 시험과 첫 등록 모의 통합 검사를 통�
 
 ## 개발자 문서 공유
 
-**2026-12-28 갱신** · [사내 개발 문서](https://d22om9ns9k2910.cloudfront.net/) 전체를 갱신했다. [모바일 가이드](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성과-첨부)에 Power-U 중계 0.4.0을 반영했다. 기본 OpenAPI는 1.13.0이다. 사무실망 20개 주소에서 로그인 없이 200, 외부망에서 403을 확인했다. [게시 지문과 복구본](../work/028-unified-dev.md#사내-모바일-문서-게시)을 참조한다.
+**2026-12-28 12:51 갱신** · [Power-U 공통 입력 예시](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)와 중계 0.5.0 필드를 반영했다. 기본 OpenAPI는 1.13.0이다. [목록 지문과 복구본](../work/028-unified-dev.md#공통-입력-문서-게시)을 보관하고 사무실망 20개 주소에서 200과 본문 일치, 외부망 20개에서 403을 확인했다. 앱 전환과 실측 샷 전송은 별도 검수다.
+
+**2026-12-28 09:37 갱신** · [사내 개발 문서](https://d22om9ns9k2910.cloudfront.net/) 전체를 갱신했다. [모바일 가이드](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성과-첨부)에 Power-U 중계 0.4.0을 반영했다. 기본 OpenAPI는 1.13.0이다. 사무실망 20개 주소에서 로그인 없이 200, 외부망에서 403을 확인했다. [게시 지문과 복구본](../work/028-unified-dev.md#사내-모바일-문서-게시)을 참조한다.
 
 **2026-12-27 갱신** · [사내 모바일 연동 문서](https://d22om9ns9k2910.cloudfront.net/mobile.html)에 다운로드와 설치, 대화 동기화, 휴대폰 간 요청, 기존 Power-U 결과 조회를 반영했다. 기본 OpenAPI는 1.13.0이다. [게시 지문과 접근 검수](../work/028-unified-dev.md#12월-27일-게시본)에 복원본과 허용망 검수 범위를 기록했다.
 

@@ -253,6 +253,7 @@ pub(crate) fn attach(
     owner: &str,
     client: &str,
     body: &Value,
+    groups: &[Value],
     job: &str,
 ) -> ApiResult<()> {
     let id = body["report_request_id"].as_str().ok_or_else(invalid)?;
@@ -283,17 +284,31 @@ pub(crate) fn attach(
     }
     let spec: Request = serde_json::from_str(&record.0)?;
     let sessions = body["sessions"].as_array().ok_or_else(invalid)?;
-    for s in sessions {
-        if s["ended_date"] != spec.date
-            || s["shots"]
+    if sessions.iter().any(|s| s["ended_date"] != spec.date) {
+        return Err(conflict());
+    }
+    // Check the actual outgoing groups for both old and new clients. A request
+    // for a particular club must match the code, type and name together.
+    let expected = spec
+        .club
+        .as_deref()
+        .map(|c| mapping::club(c).ok_or_else(invalid))
+        .transpose()?;
+    for group in groups {
+        let s = &group["session"];
+        if s["club_type"] == "5"
+            || s["club"] == "40"
+            || s["club_name"] == "PUTTER"
+            || expected.as_ref().is_some_and(|(kind, code, name)| {
+                s["club_type"] != kind.to_string()
+                    || s["club"] != code.to_string()
+                    || s["club_name"] != *name
+            })
+            || group["shots"]
                 .as_array()
                 .ok_or_else(invalid)?
                 .iter()
-                .any(|shot| {
-                    shot["isPutt"] != false
-                        || shot["clubId"] == "PUTTER"
-                        || spec.club.as_ref().is_some_and(|c| shot["clubId"] != *c)
-                })
+                .any(|shot| !matches!(shot["shot_type"].as_str(), None | Some("" | "normal")))
         {
             return Err(conflict());
         }

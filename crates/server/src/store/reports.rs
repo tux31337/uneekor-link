@@ -114,6 +114,8 @@ pub(super) fn init(db: &Connection) -> anyhow::Result<()> {
 #[derive(Default, Serialize, Deserialize)]
 struct Progress {
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upload: Option<Value>,
     total: usize,
     sent: usize,
     group: usize,
@@ -233,7 +235,7 @@ pub(super) fn trial_used(db: &Connection) -> ApiResult<bool> {
 fn admit(
     db: &Connection,
     owner: &str,
-    plan: mapping::Plan,
+    plan: &mapping::Plan,
     digest: &[u8],
     single_job: bool,
 ) -> ApiResult<(Job, bool)> {
@@ -256,7 +258,8 @@ fn admit(
         id: Uuid::new_v4().to_string(),
         state: "queued".into(),
         progress: Progress {
-            name: plan.name,
+            name: plan.report["name"].as_str().unwrap_or_default().to_owned(),
+            upload: Some(plan.report.clone()),
             total: plan.total,
             files: (!plan.files.is_empty()).then_some(ReportFiles {
                 total: plan.files.len(),
@@ -264,7 +267,6 @@ fn admit(
                 failed: 0,
                 next: Some(0),
             }),
-            videos: plan.files.iter().any(|f| f.endpoint == "videos"),
             ..Progress::default()
         },
     };
@@ -325,7 +327,10 @@ fn prepare(db: &Connection, owner: &str, id: &str) -> ApiResult<Option<Call>> {
         Call {
             end_group: false,
             path: "",
-            body: if p.videos {
+            // Jobs admitted before Power-U input was supported stored only name/videos.
+            body: if let Some(upload) = p.upload {
+                upload
+            } else if p.videos {
                 json!({"name":p.name, "swingoptix":"O"})
             } else {
                 json!({"name":p.name})
@@ -402,6 +407,7 @@ fn apply(p: &mut Progress, call: Call, value: Value) -> Option<()> {
             if !r.valid() {
                 return None;
             }
+            p.upload = None;
             p.result = Some(r)
         }
         "/session" => {
@@ -549,7 +555,7 @@ async fn create(
             let (job, start) = admit(
                 &tx,
                 &session.owner,
-                plan,
+                &plan,
                 &digest,
                 app.trial_owner.is_some(),
             )?;
@@ -562,6 +568,7 @@ async fn create(
                     &session.owner,
                     &session.login.client_id,
                     &body,
+                    &plan.groups,
                     &job.id,
                 )?;
             }
