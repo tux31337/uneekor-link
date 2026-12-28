@@ -262,7 +262,7 @@ tbody td { color: var(--sub) }
         <circle cx="128" cy="111" r="14" fill="none" stroke="#6697e5" stroke-width="2"/>
         <path d="M128 111l6 27 6-9 10-3Z" fill="#132942" stroke="white" stroke-width="1.5"/>
       </svg>
-      <figcaption><h3>휴대폰 앱</h3><p>등록한 PC를 선택하고<br>런처 열기를 요청합니다.</p></figcaption>
+      <figcaption><h3>Link DEV 앱</h3><p>등록한 PC를 선택하고<br>런처 열기를 요청합니다.</p></figcaption>
     </figure>
     <div class="wire"><span>열기 요청</span><span class="return">결과 알림</span></div>
     <figure>
@@ -308,28 +308,28 @@ tbody td { color: var(--sub) }
     <div><h3>PC가 온라인인데 창이 안 보일 수도 있나요?</h3><p>네. 온라인은 PC의 Agent가 서버에 연결됐다는 뜻입니다. 런처를 종료해도 Agent는 연결을 유지하므로 PC에서 허용한 경우 다시 열 수 있습니다.</p></div>
   </div>
   <p class="note"><strong>성공의 기준</strong>서버가 요청을 받으면 ‘접수’입니다. PC에서 창이 실제로 보였다는 결과가 도착해야 ‘열기 성공’입니다.</p>
-  <footer><span>2026. 12. 26.　·　출시 전 개발본 · 서울 DEV</span><span>Uneekor Link　/　01</span></footer>
+  <footer><span>2026. 12. 28.　·　출시 전 개발본 · 서울 DEV</span><span>Uneekor Link　/　01</span></footer>
 </section>
 
 <section id="system">
   <div class="chapter">02　시스템 구조<span>UNEEKOR LINK　/　서울 개발 서버</span></div>
   <h2>서버가 권한을 확인하고 PC가 실행합니다</h2>
-  <p class="lead">휴대폰은 PC 주소 없이 서버에 요청합니다. Windows Agent가 먼저 서버에 연결하므로 PC에 수신 포트를 열지 않습니다.</p>
+  <p class="lead">Link DEV 앱과 Windows Agent는 같은 /shared 주소를 씁니다. Agent가 먼저 연결하므로 PC에 수신 포트를 열지 않습니다.</p>
   <div class="map system">
     <div class="stack">
-      <h3>휴대폰</h3>
+      <h3>Link DEV · Android</h3>
       <div><strong>React Native 앱</strong><p>회사 로그인 · PC 선택</p></div>
-      <small>요청과 상태 표시</small>
-      <div><strong>앱 자체 클라이언트</strong><p>요청 · 구독 · 결과 복원</p></div>
+      <small>연습 기록은 기기에 보관</small>
+      <div><strong>앱 자체 클라이언트</strong><p>제어 · 대화 동기화 · 리포트</p></div>
     </div>
     <div class="wire" aria-label="휴대폰이 HTTPS로 요청하고 WSS로 결과를 구독합니다"><span>HTTPS</span><span class="return">WSS</span></div>
     <div class="stack central">
       <h3>AWS 서울 · Lightsail</h3>
       <div><strong>Caddy</strong><p>/shared · /admin/</p></div>
       <small>요청 전달</small>
-      <div><strong>Rust · Axum · Tokio</strong><p>권한 검사 · 연결과 명령 관리</p></div>
+      <div><strong>link-shared · Rust</strong><p>권한 검사 · 명령 · 문장 해석</p></div>
       <small>기록과 조회</small>
-      <div><strong>SQLite</strong><p>등록 · 권한 · 명령 이력</p></div>
+      <div><strong>SQLite</strong><p>PC · 명령 · 대화 · 리포트</p></div>
     </div>
     <div class="wire" aria-label="PC가 HTTPS로 등록하고 WSS로 명령과 결과를 주고받습니다"><span>WSS 명령</span><span class="return">등록·보고</span></div>
     <div class="stack">
@@ -338,21 +338,21 @@ tbody td { color: var(--sub) }
       <small>Named Pipe · PC 내부</small>
       <div><strong>WPF 런처</strong><p>창 · 장비 · 제품 실행 확인</p></div>
       <small>WebView2 브리지</small>
-      <div><strong>런처 웹</strong><p>설정 QR · 제품 화면</p></div>
+      <div><strong>런처 웹</strong><p>설정 QR · 다운로드와 설치</p></div>
     </div>
   </div>
   <div class="columns">
     <div><h3>로그인은 어디에서 확인하나요?</h3><p>Link 서버가 회사 계정 API로 로그인한 사용자와 휴대폰을 확인합니다. PC 접근 권한은 Link가 별도로 검사합니다.</p></div>
     <div><h3>상태는 어떻게 갱신되나요?</h3><p>앱은 목록·명령을, Agent는 등록을 HTTPS로 요청합니다. 두 클라이언트는 각각 보안 WebSocket(WSS)으로 서버에 연결합니다.</p></div>
   </div>
-  <p class="note"><strong>관리자 웹</strong>허용망의 브라우저가 HTTPS로 <code>/admin/</code>에 접속합니다. 서버에 기록된 요청과 연결을 조회할 수 있습니다. PC 제어는 앱의 등록 권한을 따릅니다.</p>
+  <p class="note"><strong>관리자 웹</strong>허용망의 브라우저가 HTTPS로 <code>/admin/</code>에 접속합니다. 같은 서버에서 정책과 Agent 배포를 관리합니다. 관리자 인증·감사 기록은 별도 DB에 둡니다.</p>
   <footer><span>서울 DEV　·　모바일 앱 자체 클라이언트와 별도 TypeScript SDK</span><span>Uneekor Link　/　02</span></footer>
 </section>
 
 <section id="scope">
-  <div class="chapter">03　배포와 검증 범위<span>서울 DEV　/　2026. 12. 26.</span></div>
+  <div class="chapter">03　배포와 검증 범위<span>서울 DEV　/　2026. 12. 28.</span></div>
   <h2>어디까지 실제 PC에 연결되나요?</h2>
-  <p class="lead">일반 출시 전입니다. 서버에 반영된 기능이라도 앱과 PC의 Agent, 런처가 함께 지원해야 쓸 수 있습니다.</p>
+  <p class="lead">Pixel과 Windows PC를 서울 통합 DEV에 연결했습니다. 게임 실행에는 장비와 제품별 사용 조건이 필요합니다.</p>
   <div class="scope">
     <div><span class="badge">서울 배포</span><h3>관리자 웹</h3></div>
     <div>
@@ -371,18 +371,18 @@ tbody td { color: var(--sub) }
     <div><span class="badge">검수 PC 확인</span><h3>다운로드와 설치</h3></div>
     <div>
       <ol class="route"><li>지금 설치 선택</li><li>PC 파일 검증</li><li>서버 최종 허가</li><li>설치·버전 확인</li></ol>
-      <p>‘파일만 다운로드’는 설치 없이 끝납니다. VIEW·GameDay 신규 설치와 Refine+ 업데이트를 확인했습니다. 통합판 신규 설치는 검수 전이며 AIMY는 파일만 받습니다.</p>
+      <p>Link DEV에서 AIMY 파일을 받았습니다. VIEW·GameDay 신규 설치와 Refine+ 업데이트는 이전 검수에서 확인했습니다. 실장비 플레이는 별도 검수입니다.</p>
     </div>
   </div>
   <div class="scope lab">
-    <div><span class="badge">서버 배포 · 앱 격리</span><h3>공유 게임 제어</h3></div>
+    <div><span class="badge">통합 DEV 검수</span><h3>공유 게임 제어</h3></div>
     <div>
       <ol class="route"><li>회사 정책</li><li>소유자 권한 설정</li><li>PC 로그인 동의</li><li>앱 제어</li></ol>
-      <p>에뮬레이터 두 대로 교차 실행·종료와 확인 도중 권한 회수를 검증했습니다. 두 휴대폰과 실제 게임에서의 결과는 아직 확인하지 않았습니다.</p>
+      <p>Pixel에서 구성원 권한을 바꾸고 보조 기기에서 창 제어와 다운로드 권한 회수를 확인했습니다. 실제 게임의 교차 실행·종료는 남아 있습니다.</p>
     </div>
   </div>
-  <p class="note notice"><strong>리포트</strong>서울 DEV가 문장 조건을 해석하고 지원 앱이 평균을 계산합니다. Power-U 샷 전송과 휴대폰 이메일은 모의 검증 단계입니다. 자동 게임 전환은 보류 중입니다.</p>
-  <footer><span>서버 배포와 PC·휴대폰 설치는 따로 진행합니다.</span><span>Uneekor Link　/　03</span></footer>
+  <p class="note notice"><strong>리포트</strong>서버가 문장을 해석하고 앱이 평균을 계산합니다. 지정 계정은 샷을 확인한 뒤 Power-U를 만듭니다. 서울 DEV 서버는 이미지·영상 첨부를 지원하며 현재 설치한 앱은 측정값만 보냅니다.</p>
+  <footer><span>공통 검수 앱 · Link DEV　/　대화와 PC 권한은 계정별로 확인합니다.</span><span>Uneekor Link　/　03</span></footer>
 </section>
 
 <section id="command">

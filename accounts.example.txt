@@ -1,0 +1,11 @@
+# Uneekor Link 실기 검수용 계정
+# 이 파일을 프로젝트 루트의 accounts.txt로 복사한 뒤 복사본만 수정하세요.
+# 각 = 바로 뒤에 따옴표 없이 한 줄씩 입력하세요. 이 예시에는 실제 계정을 적지 마세요.
+
+[Owner]
+email=
+password=
+
+[Member]
+email=
+password=

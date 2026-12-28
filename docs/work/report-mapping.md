@@ -1,10 +1,10 @@
 # Power-U 데이터 대조 · 2026-12-23
 
-모바일 hj/new-app-test의 src/data/local-db.ts (LiveRangeShotRow), live-range/recording/recorder.ts, sensor-api/launch-monitor/shot-ingest.ts, features/stats/model/report-club-catalog.ts와 shot-view.ts, 제공 HTML의 업로드 표를 대조했다. 아래는 데이터 전용 모의 검증 계약이다. 실제 사용자 DB 덤프는 제공되지 않았다.
+모바일 hj/new-app-test의 src/data/local-db.ts (LiveRangeShotRow), live-range/recording/recorder.ts, sensor-api/launch-monitor/shot-ingest.ts, features/stats/model/report-club-catalog.ts와 shot-view.ts, 제공 HTML의 업로드 표를 대조했다. 측정값은 12월 23일 대조본이며 아래에 12월 28일 첨부 계약을 추가했다. 실제 사용자 DB 덤프는 제공되지 않았다.
 
 ## 일괄 입력과 생성
 
-- 계정과 UUID request_key는 Link에서만 사용한다. POST /report 선택값 name은 승인한 이름이다. webcam, swingoptix, uid는 촬영 정보와 장비 UID를 확인할 수 없어 생략한다. deviceModelId는 UID로 쓰지 않는다.
+- 계정과 UUID request_key는 Link에서만 사용한다. POST /report 선택값 name은 승인한 이름이다. 측정값만 보낼 때는 webcam, swingoptix, uid를 생략한다. deviceModelId는 UID로 쓰지 않는다.
 - 승인한 원본 세션별 getSessionShots를 createdAt, id 오름차순으로 고정한다. 전체 선택은 퍼팅 포함 해당 세션 전부, 클럽 필터는 listBagShots와 같이 range, 지정 클럽, PUTTER 제외, carry > 0이다. 제안 수와 달라지면 다시 선택한다.
 - POST /report/session 필수 11개와 샷 배치의 session_id는 아래와 같다.
 
@@ -35,7 +35,23 @@
 | descentAngle, flightTime | decent_angle, flight_time | °, 초 |
 | ballFlightType | type | 담당자 구질 기준. STRAIGHT, DRAW, FADE, HOOK, SLICE, PULL, PUSH 및 PULL/PUSH × HOOK/DRAW/FADE/SLICE를 소문자로 붙임 |
 
-선택 shot_type은 isPutt로 putting/normal. optix_x/y, lie_angle(문자열), sensor_name은 출처 미확정으로 생략한다. totalSpin, spinAxis, smashFactor, run, faceToPath, apexDistance, 좌표, greenStimp, hand, groundResult, 프레임은 직접 대응 필드가 없다.
+측정값 전용 입력에서 선택 shot_type은 isPutt로 putting/normal. optix_x/y, lie_angle(문자열), sensor_name은 출처 미확정으로 생략한다. totalSpin, spinAxis, smashFactor, run, faceToPath, apexDistance, 좌표, greenStimp, hand, groundResult, 프레임은 직접 대응 필드가 없다.
+
+## 샷 첨부 매핑
+
+**2026-12-28 로컬 작업본** · [앱의 파일 선택](../../../uneekor-mobileapp/src/features/agent/model/report-media.ts)과 [Link 변환](../../crates/server/src/store/reports/media.rs)은 [회사 API의 허용 필드](../../../uneekor-api/src/oldmyuneekor/report/shot-media.ts)를 따른다. 측정값 입력의 원본 샷 ID로 `shot_ids` 응답에서 보관한 회사 샷 ID를 찾는다. 클럽별 재정렬 후에도 이 연결을 사용한다.
+
+| 장비와 원본 | 앱에서 예약하는 종류 | 회사 샷별 POST와 multipart 필드 |
+| --- | --- | --- |
+| EYE MINI, Lite, Core · 5010, 4221, 4222, 4211, 4212, 4251 | `impact`, `club00`~`club34` | `images/mini`에 `ballimpact`, `sideview00`~`sideview34` |
+| QED, EYE XO, XO2, XR, XO Pro Max · 15, 3, 4110, 4410, 4520 | `impact`, `club00`~`club34` | `images`에 `ballimpact`, `topview00`~`topview34` |
+| 샷 폴더의 `left.mp4`, `right.mp4` | `left`, `right` | `videos`에 같은 이름으로 각각 전송 |
+
+- [직결 MINI](../../../uneekor-mobileapp/src/data/live-range/data-bridge/device-image-bridge.tsx)는 `ballimpact.jpg` 한 장과 `image1_0000.jpg`~`image1_0023.jpg` 24장을 받는다. [WS 경로](../../../uneekor-mobileapp/src/data/sensor-api/launch-monitor/shot-frame-files.ts)는 `impact.images`의 가운데 한 장(0부터 `floor(n/2)`)과 `club.images`의 카메라 인덱스를 쓴다. [저장](../../../uneekor-mobileapp/src/data/live-range/recording/recorder.ts) 후 `impactPaths`의 `impact_00.jpg` 한 장과 `clubPaths`의 `club_NN.jpg`를 번호순으로 읽는다. 새 저장과 번호가 확인되는 tar 복구에서 빠진 번호는 건너뛴다. 기존 파일에 이미 사라진 번호는 복원할 수 없다.
+- [뷰어 방향](../../../uneekor-mobileapp/src/features/stats/model/report-camera.ts)과 카메라 필드는 따로 정한다. `deviceModelId`가 없고 직결 MINI의 `image_src_path`와 `image_flip`이 함께 있으면 5010을 사용한다. 모델을 모르면 이미지를 제외한다. 왼손·오른손과 화면 반전에 따라 필드를 바꾸거나 원본을 회전하지 않는다. 확인된 모델 번호는 문자열 `sensor_name`으로 보내 뷰어가 MINI, 기존 천장형, XO Pro Max의 표시 방향을 결정한다.
+- 앱의 현재 녹화기는 샷별 MP4 원본을 만들지 않는다. 표의 좌우 파일명은 이번에 정한 입력 규칙이다. 촬영 원본이 있을 때만 전송한다. 재생 캐시나 이미지 시퀀스를 영상으로 사용하지 않는다. 새 리포트에 동영상이 예약됐을 때만 `swingoptix=O`를 보낸다.
+- 현재 계정의 세션과 샷 전용 경로에서 파일당 5,120,000바이트까지 선택한다. Link는 승인된 지문과 파일 형식을 대조하고 파일 하나를 한 필드로 중계한다. [회사 서비스](../../../uneekor-api/src/oldmyuneekor/report/oldmyuneekor-report.service.ts)는 같은 샷·필드의 기존 항목을 교체한다. `ballimpact`는 한 방향으로만 보낸다. 회사 API 변경은 없었다.
+- 기존 MINI Core·XO2 리포트 화면과 코드에서 각각 측면·상단 시점을 대조했다. 실제 타구의 저장 이미지와 회사 뷰어를 짝지은 검수는 [샷 첨부 검증](report-relay.md#샷-첨부-검증)에 남겼다.
 
 ## 근거와 확인 요청
 

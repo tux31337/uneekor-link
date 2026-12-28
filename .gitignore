@@ -10,3 +10,4 @@ __pycache__/
 /scripts/account-qr/node_modules/
 /scripts/api-docs/node_modules/
 .env
+/accounts.txt

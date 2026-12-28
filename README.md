@@ -6,13 +6,13 @@
 
 처음 사용하는 사람은 [PC 등록과 공유](docs/work/README.md#pc-등록과-공유)부터 읽는다. 제품별로 가능한 동작은 [게임 제어와 설치 범위](docs/remote-control.md#제품별-지원-범위), 사용자별 조건은 [권한 8개](docs/remote-control.md#기기-등록과-제어-권한), 통신 규격은 [원격 명령 15종과 호환성](docs/remote-control.md#버전별-원격-명령)에서 찾는다.
 
-**2026-12-26** · 서울 DEV에서 [권한 관리](docs/work/026-permissions.md#서울-dev-배포와-복구)와 [날짜별 리포트 조건·PC 문장 해석](docs/integration/mobile.md#리포트-문장-해석)을 제공한다. [027 검수 앱](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)에서 지정 계정의 대화 동기화와 실제 회사 Power-U 1건 생성·양쪽 조회를 확인했다. 승인 한도를 사용해 기존 결과만 열 수 있다. [검수본 식별](docs/handoff.md#검수본-식별)
+**[서울 통합 DEV · 2026-12-28](docs/work/028-unified-dev.md)** · `link-shared` 한 곳에서 PC·게임 제어, 권한 관리, 문장 해석, 대화 동기화와 휴대폰 간 리포트 요청을 처리한다. Pixel과 Windows는 같은 `/shared`에 연결한다. 관리자 웹은 같은 서버의 `/admin/`을 쓴다. 지정 계정은 사용자가 확인한 샷으로 Power-U를 만들고 본인 결과를 조회한다. [서울 서버는 샷 이미지·영상 첨부를 지원](docs/work/028-unified-dev.md#power-u-샷-첨부-배포)하며 기존 Link DEV 앱은 측정값만 보낸다.
 
 | 하려는 일 | 시작할 곳 |
 | --- | --- |
 | 다음 작업 정하기 | [진행할 일과 검수 대기](docs/handoff.md#다음-단계) · [작업별 검증·복구 기록](docs/work/README.md) |
 | 구조 이해하기 | [오프라인 구조도](docs/architecture.html) · [앱·Agent·런처 연결](docs/remote-control.md#pc-연결-방식) |
-| 앱·PC 연결하기 | [처음 연결하기](#일반-debug와-실제-앱) · [모바일](docs/integration/mobile.md) · [Windows](docs/integration/launcher.md) · [공동 검수표](docs/integration/README.md#공동-검수표) |
+| 앱·PC 연결하기 | [사내 모바일 연동 가이드](https://d22om9ns9k2910.cloudfront.net/mobile.html) · [처음 연결하기](#일반-debug와-실제-앱) · [모바일](docs/integration/mobile.md) · [Windows](docs/integration/launcher.md) · [공동 검수표](docs/integration/README.md#공동-검수표) |
 | 개발과 검증 | [빌드](#개발과-검증) · [Agent](#agent-빌드와-점검) · [게임 제어](#네-제품-원격-실행-검증) · [다운로드와 설치](#025-런처-첫-실행과-게임-설치-서비스) |
 | 서버 운영 | [관리자 웹](#서울-개발용-관리자-페이지) · [Agent 배포와 복구](#agent-배포와-관리자-페이지) · [개발 문서 게시](docs/api/README.md#기존-사이트-갱신) |
 | 계약 확인 | [HTTP](docs/api/openapi.yaml) · [WebSocket](docs/api/websocket.md) · [사내 문서 사이트](https://d22om9ns9k2910.cloudfront.net/) · [개발 규약](AGENTS.md) |
@@ -31,15 +31,17 @@ node scripts/smoke.mjs
 - 실제 앱의 [Agent 탭 PC 화면](docs/work/README.md#모바일-소스-위치)은 자체 HTTP 클라이언트를 쓴다. [별도 SDK](packages/mobile-client/src/index.ts)는 `tsc --project packages/mobile-client/tsconfig.json`으로 검사한다.
 - [024 리포트 문장 해석](docs/work/024-assistant.md#로컬에서-문장-검증)은 `cargo run --locked -q -p link-server --example assistant`로 직접 입력해 본다. 서버 연결이나 로그인 없이 조건만 출력한다.
 - [024 모바일 모의 조회](docs/work/024-assistant.md#모바일-모의-조회-결과)는 인접 모바일 앱의 의존성을 준비한 뒤 `node --test scripts/assistant-mobile.test.mjs ../uneekor-mobileapp/tests/practice-average.cjs`로 확인한다.
-- [서울 DEV](docs/work/027-chat-report-sync.md#서울-dev-서버-교체)는 `POST /shared/v1/assistant`에 로그인 Bearer와 `Client-Id`, `message`와 `time_zone`을 보낸다. [027](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 `/shared/027` 아래에서 같은 해석과 지정 계정의 대화·요청을 처리한다. 기존 PC HTTP·소켓은 `/shared`를 유지한다.
-- [024 로컬 날짜와 PC 문장](docs/integration/assistant.md#날짜와-pc-문장)은 “12월 20일 리포트”로 종류를 고르거나 “게임데이 켜줘”로 확인 카드를 연다. `node --test scripts/assistant-chat.test.mjs scripts/assistant-report.test.mjs`로 앱과 로컬 서버를 함께 확인한다. 임시 Android 에뮬레이터에서는 `node scripts/assistant-android.mjs --chat`으로 날짜 선택과 미등록 PC 안내를 확인한다. 서울 DEV에서는 기존 PC 해석을 앱에서 처리한다.
+- [서울 DEV](docs/work/028-unified-dev.md#공통-빌드와-배포)는 로그인 Bearer와 `Client-Id`로 `POST /shared/v1/assistant`에 `message`와 `time_zone`을 보낸다. PC HTTP·소켓과 대화·리포트의 기준 주소는 같다. 실계정·실장비 연결 전에 [검증 순서](docs/work/028-unified-dev.md#검증-순서)를 확인한다.
+- [024 로컬 날짜와 PC 문장](docs/integration/assistant.md#날짜와-pc-문장)은 “12월 20일 리포트”로 종류를 고르거나 “게임데이 켜줘”로 확인 카드를 연다. `node --test scripts/assistant-chat.test.mjs scripts/assistant-report.test.mjs`로 앱과 로컬 서버를 함께 확인한다. 임시 Android 에뮬레이터에서는 `node scripts/assistant-android.mjs --chat`으로 날짜 선택과 미등록 PC 안내를 확인한다. Link DEV는 서버의 동작 제안을 확인한 뒤 기존 PC 제어 권한과 명령 계약을 적용한다.
 - [024 로컬 해석 API](docs/integration/assistant.md#자연어로-평균-조회)는 Node 24, OpenSSL 3, 인접 모바일 앱 의존성과 `cargo build --locked -p link-server`가 필요하다. `node --test scripts/assistant-api.test.mjs`로 모의 계정·앱 클라이언트·합성 SQLite를 확인한다. `LINK_ASSISTANT_LOCAL=1`을 지정하고 `node --test scripts/assistant-mobile.test.mjs`를 실행하면 325문장도 로컬 HTTP로 대조한다. [Agent의 리포트 선택](docs/integration/assistant.md#agent에서-리포트-종류-선택)은 “파워유리포트 생성해줘”로 세션을 고르고 “리포트 만들어줘”로 종류를 고른다. 평균은 클럽별로 각 지표의 유효 샷 1개부터 표시한다. 유효한 값이 없을 때 제공하는 **최근 30일로 보기**는 휴대폰에서만 다시 조회한다.
 - [API 문서](docs/api/README.md#로컬-미리보기)는 Node 24와 Python 3.11 이상에서 `npm test --prefix scripts/api-docs`로 검사한다. 인자 없는 `node scripts/api-docs/publish.mjs`는 로컬 빌드만 한다.
 - [변경별 검증 가이드](.agents/skills/link-conventions/references/testing.md)에서 모듈별 의존성과 실기 기준을 확인한다.
 
 ## 일반 Debug와 실제 앱
 
-서울 DEV의 주소는 유동적이다. 접속 전 주소와 인증서, `/shared/healthz` 응답 204를 확인한다. 설치 자격과 QR, 로그인 토큰을 로그나 저장소에 남기지 않는다.
+[공통 DEV 설치와 복구](docs/work/028-unified-dev.md)를 먼저 확인한다. `node scripts/game-install/android/build-dev.mjs`로 Android Release를 빌드한다. `Link DEV`는 번들과 서울 주소를 내장하므로 Metro가 필요 없다. 서울 주소와 인증서, `/shared/healthz` 응답 204를 확인한다. 아래는 소스에서 Debug로 연결할 때의 순서다.
+
+두 계정으로 실기 검수를 할 때는 [accounts.example.txt](accounts.example.txt)를 루트의 `accounts.txt`로 복사한다. `[Owner]`에는 PC 소유자, `[Member]`에는 공유받는 사람의 검수용 이메일과 비밀번호를 입력한다. `accounts.txt`는 평문이며 Git에서 제외된다. 예시 파일에는 실제 값을 적지 않고 검수본에도 계정 파일을 넣지 않는다.
 
 1. **런처 웹**을 인접 `uneekor-launcher-web`의 Link 설정 화면이 있는 작업본(`jm/link-test` 등)에서 준비한다. 팀 개발용 `.env`와 Node 24, pnpm 10으로 `pnpm install` 후 `pnpm dev --hostname localhost`를 실행한다. [설정 화면](http://localhost:3004/settings/link/)이 열리면 검수 중 서버를 유지한다.
 2. **Windows**에서 [DEV 설치 안내](https://54.180.163.150/shared/download/dev/)를 따른다. 일반 Debug 경로는 `uneekor-launcher\Build\Debug`다. 기존 PC는 같은 Windows 사용자·서버·런처로 등록과 키를 유지한다. [019 현장 ZIP](docs/work/019-qa-prep.md#검수본과-확인-결과)은 동봉된 0.19.2와 `launcher` 폴더를 사용한다. 기존 검수본을 덮어쓰지 않는다.
@@ -95,7 +97,7 @@ Get-FileHash -LiteralPath target/start-019-3/dist/UneekorLinkAgent.exe -Algorith
 
 ## Agent 배포와 관리자 페이지
 
-[DEV 고정 다운로드](https://54.180.163.150/shared/download/dev/)는 0.23.0이다. **Agent 배포**에서 목표와 실행 버전, 최근 보고, 정상 확인 건수를 비교한다. [검수 PC의 버전과 복구 순서](docs/work/023-agent-release.md#재개-순서)를 먼저 확인한다. QA·일반 배포는 열지 않았다.
+[DEV 고정 다운로드](https://54.180.163.150/shared/download/dev/)는 0.23.3-dev다. [모바일 개발용 런처](docs/work/025-game-download.md#모바일-개발자용-런처-변경분)는 기준 커밋에 맞는 ZIP 하나를 적용해 Debug x64로 빌드하고 설치 화면에서 `Build\Debug`를 선택한다. 게임 자동 설치 서비스는 런처에서 별도로 승인한다. **Agent 배포**에서 [DEV #6의 목표와 실행 버전](docs/work/023-agent-release.md#서울-dev-6-게임-다운로드), 최근 보고와 정상 확인 건수를 비교한다. QA·일반 사용자용 배포는 열지 않았다.
 
 ### Agent 교체와 복구 시험
 
@@ -106,6 +108,18 @@ Get-FileHash -LiteralPath target/start-019-3/dist/UneekorLinkAgent.exe -Algorith
 - [격리 관리자 배포와 장애 재현](docs/work/023-agent-deployments.md#격리-시험) `.\scripts\verify-deployments.ps1`
 
 ## 025 런처 첫 실행과 게임 설치 서비스
+
+**[여러 제품 다운로드와 순차 설치](docs/work/025-game-download.md#여러-제품-대기열) · 서울 통합 DEV와 Link DEV** · 모바일 Agent 탭에서 PC를 열고 **대기열 보기**를 누른다. 제품을 고르면 선택한 항목만, 고르지 않으면 전체 대상에 적용한다. **전체 다운로드 및 설치**는 사용권과 설치 제안이 모두 있는 제품만 처리한다. **전체 업데이트**는 현재 업데이트할 수 있는 제품에 한정한다. AIMY는 파일만 따로 받을 수 있다.
+
+PC의 **설정 → 소프트웨어 → 파일만 다운로드**에서 제품과 버전을 하나씩 선택한다. 같은 계정의 Owner가 휴대폰에서 이 작업을 제어할 수 있다. PC 한 대에서 최대 두 제품을 받고 설치는 한 번에 하나씩 진행한다. [대기열 협상](docs/api/game-download.md#여러-제품-대기열)이 되지 않는 조합에서는 한 건씩 받는다. 기존 단건 작업이 일시정지 상태라면 그 작업을 먼저 마치거나 취소한다.
+
+**[배포본과 검증 결과](docs/work/028-unified-dev.md)** · AppTeam PC는 등록된 설치 서비스와 런처를 사용한다. Pixel 9 Pro의 `com.uneekor.app.linkdev`가 공통 검수 앱이다. [025 검수본](docs/work/025-game-download.md#서울-일반-dev와-기기-배포)은 이력으로 보존한다.
+
+**[AIMY 0.1.22 검수본](docs/work/025-game-download.md#aimy-무인-설치-검증)** · 파일 수신과 설치된 게임의 실행을 지원한다. 신규 설치와 업데이트는 [서로 다른 제안](docs/api/game-download.md#aimy-설치-제안)을 사용한다. 실제 패키지 검증이 끝나기 전에는 두 제안 모두 꺼져 있다. 서버 설정만으로 설치를 허용할 수 없다. [실제 Setup 수신 결과](docs/work/025-game-download.md#배포-파일과-설치-동작)와 [승인 기준](docs/work/025-game-download.md#aimy-검증-순서)을 확인한다.
+
+**[다운로드 화면](docs/work/025-game-download.md#다운로드-화면과-저장-공간)** · 앱 PC 화면 맨 위에서 진행·일시정지·중단 작업을 찾을 수 있다. 파일 전용 업데이트는 **업데이트 파일만 다운로드**를 선택한다. X를 누르면 일시정지와 취소의 차이를 안내한 뒤 확인을 받는다. 런처 웹과 앱은 수신 중에만 속도와 남은 시간을 보여 준다. 보관 파일·공간과 재접속 시 예정 동작은 [추가 정보를 지원하는 조합](docs/api/game-download.md#용량과-예정-동작)에서 확인한다.
+
+**사내 전달 전** · [검수용 빌드와 확인 순서](docs/work/028-unified-dev.md#공통-빌드와-배포)대로 새 경로의 APK와 Windows ZIP을 한 쌍으로 만든다. [처음 사용하는 사람을 위한 안내](scripts/game-install/Link-DEV.txt)는 ZIP에도 들어 있다. 기존 승인본의 경로, 서비스, 등록과 게임 파일을 유지한다.
 
 서울 DEV에서 `ApprovedOwner`를 사용한다. 런처 로그인 계정이 Owner와 다르면 해당 PC의 **설정 → Uneekor Link → 원격 관리 승인**을 사용한다. 구성원에게 파일 수신, 설치·업데이트, 런처 완전 종료를 열려면 [각 기능의 부여 조건](docs/remote-control.md#기기-등록과-제어-권한)을 확인한다.
 
@@ -142,7 +156,8 @@ dotnet run --project windows/GameService/Tests -c Release -p:EnableSourceControl
 ## 내부 개발과 운영
 
 - SDK의 [PC 선택](docs/integration/mobile.md#계정별-선택-pc)과 [명령 이력](docs/integration/mobile.md#내-명령-이력)은 최초 목록 조회 후 사용한다. 등록 단말과 계정별 권한을 확인한다.
-- [Power-U 리포트 중계](docs/work/report-relay.md#앱과-로컬-중계-검증)는 서울 일반 앱 경로에서 비활성이다. [027 전용 경로](docs/integration/assistant.md#power-u-리포트-중계)는 지정 계정의 한도를 다 썼다. 로컬 서버 빌드 후 `node scripts/smoke-report.mjs`로 SDK를, `node --test scripts/assistant-report.test.mjs`로 인접 앱과 합성 Power-U를 검증한다. `node scripts/assistant-android.mjs --result`는 임시 에뮬레이터에서 생성·중지·재개·열기·공유 창을 확인한다. [필드 대조](docs/work/report-mapping.md)를 참고한다.
-- [027 대화 동기화와 다른 폰에 요청](docs/integration/assistant.md#기기-간-대화와-리포트-요청)은 로컬과 서울 DEV 지정 계정에서 켤 수 있다. `node --test scripts/assistant-sync.test.mjs scripts/assistant-trial.test.mjs`로 계정 분리와 비활성 중계, 재시도·취소·삭제를 검사한다. `node scripts/assistant-android.mjs --sync`는 임시 에뮬레이터 두 대 전용이다. [서울 검수 앱](docs/work/027-chat-report-sync.md#서울-dev와-pixel-검수)은 인접 앱의 Android 빌드 환경에서 `node scripts/game-install/android/build-027.mjs`로 빌드한다. `target/027-app/app/outputs/apk/release/uneekor-release.apk`에 별도 패키지와 내장 번들을 만든다.
+- [Power-U 리포트 중계](docs/integration/assistant.md#power-u-리포트-중계)는 지정 계정의 생성·중지·재개·본인 결과 조회를 지원한다. 대화 동기화를 켜고 원본 기기에서 샷을 확인한 뒤 직접 승인한다. [첨부 전송과 재시도](docs/integration/mobile.md#파일-전송과-재시도)는 지원 앱에서 수신함의 `trial_creation=available`과 `report_media=true`를 확인하고 파일 포함을 선택한 경우에 사용한다.
+- [모의 검증](docs/work/report-relay.md#샷-첨부-검증)은 로컬 서버 빌드 후 `node scripts/smoke-report.mjs`로 SDK를, `node --test scripts/assistant-report.test.mjs scripts/assistant-media.test.mjs scripts/assistant-sync.test.mjs`로 인접 앱과 합성 Power-U를 검사한다. 임시 에뮬레이터는 `node scripts/assistant-android.mjs --media`로 파일 전송을, `--result`로 상세 화면과 공유 창을 확인한다. [필드 대조](docs/work/report-mapping.md)를 참고한다.
+- [대화 동기화와 다른 폰에 요청](docs/integration/assistant.md#기기-간-대화와-리포트-요청)은 로컬과 서울 DEV 지정 계정에서 켤 수 있다. `node --test scripts/assistant-sync.test.mjs scripts/assistant-trial.test.mjs`로 연속 생성, 중복 방지, 미승인 DB와 다른 계정 차단, 재시도·취소·삭제를 검사한다. `node scripts/assistant-android.mjs --sync`는 임시 에뮬레이터 두 대 전용이다.
 
 [이전 앱 패키지와 016 설치 자격](docs/legacy.md#이전-앱과-016-설치-자격) · [이전 시험·운영 환경](docs/legacy.md) · [개발과 인계](docs/workflow.md)
