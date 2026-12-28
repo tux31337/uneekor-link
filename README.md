@@ -54,7 +54,7 @@ node scripts/smoke.mjs
 GameDay·VIEW·Refine+·AIMY는 [v7에서 등록된 Owner](docs/integration/mobile.md#게임-실행-v7-api)가 시작할 수 있다. [v8 실행과 종료](docs/integration/mobile.md#사용-상태와-게임-종료-v8)에는 지원 앱·Agent·WPF·런처 웹이 필요하다. 제품을 실행하거나 종료하기 전에 해당 휴대폰에서 30초 이내의 유효한 제품 조회를 확인한다.
 
 1. **관리자 웹**의 권한 정책에서 최고 관리자가 회사 차단과 새 Member 기본값을 정한다. [최초 이관](docs/work/026-permissions.md#판정과-이관) 이후에는 DB에 저장한 정책을 사용한다.
-2. **앱 PC 관리**에서 Owner가 승인된 Member의 권한을 바꾼다. [SDK와 앱](docs/integration/mobile.md#member-권한-관리)은 최신 신청 ID·버전을 사용하고 확인 중 `permission_revision`이 바뀌면 이전 입력을 버린다.
+2. **Agent → PC 및 사용자 관리**에서 Owner는 승인된 사람의 **권한 설정**을 열어 항목을 선택한 뒤 **변경사항 저장**을 누른다. Member는 **연결된 PC → 내 권한**에서 확인한다. **권한 회수**를 누르고 확인하면 해당 PC의 공유가 해제된다. [앱 작업본과 검증 범위](docs/work/026-permissions.md#모바일-권한-시트) · [SDK와 앱의 버전 확인](docs/integration/mobile.md#member-권한-관리)
 3. **런처 설정 → Uneekor Link**에서 다른 계정이나 Member의 게임 제어를 따로 승인한다. 게임 공유와 원격 관리 동의는 서로 독립적이다. [교차 실행과 회수 검증](docs/work/019-launcher-software.md#공유-게임-제어-검수)을 참고한다.
 
 [격리 WPF 준비](docs/legacy.md#pc-공유-wpf와-webview2-검증) 후 대상에 맞는 시험을 실행한다. `--windows-agent`는 [원격 관리 검증](docs/work/025-game-download.md#원격-관리-검증)에 따라 격리 빌드를 만들고 `LINK_TEST_ARTIFACTS`를 해당 폴더로 지정한다. 시험 서버의 `LINK_GAME_START=1`은 v7과 v8 협상을 지원하고 `LINK_WINDOW_CONTROLS_ONLY=1`은 v4 전용이다.
