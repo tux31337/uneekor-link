@@ -20,7 +20,17 @@ pub const REFINE_PLUS_SETUP: &str = "refine_plus-release-setup-2.4.3";
 pub const REFINE_CAPABILITY: &str = "link-refine-update";
 pub const REFINE_UPDATE: &str = "refine_plus-release-update-2.4.3";
 pub const REFINE_TOTAL: u64 = 299_360 + 16_571_794_151;
+pub const AIMY_SETUP_CAPABILITY: &str = "link-aimy-setup";
+pub const AIMY_UPDATE_CAPABILITY: &str = "link-aimy-update";
+pub const AIMY_SETUP: &str = "aimy-release-setup-0.1.22";
+pub const AIMY_UPDATE: &str = "aimy-release-update-0.1.22";
+pub const AIMY_VERSION: &str = "0.1.22";
+pub const AIMY_SETUP_TOTAL: u64 = 85_840 + 3_529_659_807;
+pub const AIMY_UPDATE_TOTAL: u64 = 85_024 + 3_529_659_656;
 // Only the PC can resolve an offer to a URL. This grammar never names a path.
+pub const QUEUE_CAPABILITY: &str = "link-download-queue";
+pub const MAX_QUEUE: usize = PRODUCTS.len();
+pub const DETAILS_CAPABILITY: &str = "link-download-details";
 pub const PRODUCT_CAPABILITY: &str = "link-product-catalog";
 pub const TRIAL_CAPABILITY: &str = "link-product-trial";
 pub const PRODUCTS: [&str; 5] = ["gameday", "view", "refine", "refine_plus", "aimy"];
@@ -62,6 +72,8 @@ pub fn release_product(id: &str) -> Option<&str> {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Offer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Storage>,
     pub product: String,
     pub state: OfferState,
     pub release_id: Option<String>,
@@ -94,6 +106,50 @@ pub enum OfferState {
 pub struct Catalog {
     pub pending: bool,
     pub products: Vec<Offer>,
+}
+
+// No paths or file fingerprints leave the PC. These numbers never grant permission.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Storage {
+    pub total: u64,
+    pub reusable: u64,
+    pub download_required: u64,
+    pub download_free: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_required: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_free: Option<u64>,
+    pub same_volume: bool,
+}
+
+impl Storage {
+    fn valid_for(&self, release: &str) -> bool {
+        const REFINE_SHARED_BYTES: u64 = 16_571_745_508;
+        const SAFE: u64 = (1 << 53) - 1;
+        (1..=MAX_TOTAL).contains(&self.total)
+            && (self.reusable == 0
+                || self.reusable == self.total
+                || (matches!(release, REFINE_SETUP | REFINE_PLUS_SETUP)
+                    && self.total == REFINE_SETUP_TOTAL
+                    && self.reusable == REFINE_SHARED_BYTES))
+            && self.download_free <= SAFE
+            && self.download_required
+                == if self.reusable == self.total {
+                    0
+                } else {
+                    self.total + 256 * 1024 * 1024
+                }
+            && match (self.install_required, self.install_free) {
+                (None, None) => true,
+                (Some(required), Some(free)) => {
+                    (1..=MAX_TOTAL).contains(&required)
+                        && free <= SAFE
+                        && (!self.same_volume || free == self.download_free)
+                }
+                _ => false,
+            }
+    }
 }
 
 impl Catalog {
@@ -145,6 +201,9 @@ impl Catalog {
             && expected.iter().all(|&id| {
                 self.products.iter().any(|o| {
                     o.product == id
+                        && o.storage
+                            .as_ref()
+                            .is_none_or(|s| o.release_id.as_deref().is_some_and(|r| s.valid_for(r)))
                         && match o.state {
                             OfferState::Setup | OfferState::Update => o
                                 .release_id
@@ -180,9 +239,20 @@ pub struct InstallTarget {
     pub release_id: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueItem {
+    pub action: String,
+    pub request_key: Uuid,
+    pub release_id: String,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Enqueue {
+        items: Vec<QueueItem>,
+    },
     // A staging request must never turn into an install on a newer PC.
     Setup {
         request_key: Uuid,
@@ -215,6 +285,8 @@ pub enum Request {
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
+    Queued,
+    InstallWait,
     Downloading,
     Paused,
     Interrupted,
@@ -257,6 +329,14 @@ pub enum InstallReview {
 #[serde(deny_unknown_fields)]
 pub struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<Vec<Job>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pc_files: Vec<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aimy_setup_release: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aimy_update_release: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub update_release: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup_release: Option<String>,
@@ -276,4 +356,40 @@ pub struct Reply {
     pub install_review: Option<InstallReview>,
     #[serde(default)]
     pub new_job: bool,
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_reviewed_refine_prefix_can_skip_staging_for_a_partial_package() {
+        let mut space = Storage {
+            total: REFINE_SETUP_TOTAL,
+            reusable: 16_571_745_508,
+            download_required: REFINE_SETUP_TOTAL + 256 * 1024 * 1024,
+            download_free: 700,
+            install_required: Some(600),
+            install_free: Some(700),
+            same_volume: true,
+        };
+        assert!(space.valid_for(REFINE_SETUP) && space.valid_for(REFINE_PLUS_SETUP));
+        assert!(!space.valid_for(REFINE_UPDATE));
+        space.reusable -= 1;
+        assert!(!space.valid_for(REFINE_SETUP));
+        space.reusable = space.total;
+        assert!(!space.valid_for(REFINE_SETUP));
+        space.download_required = 0;
+        assert!(space.valid_for(REFINE_SETUP));
+        space.install_free = Some(100);
+        assert!(!space.valid_for(REFINE_SETUP));
+        space.same_volume = false;
+        assert!(space.valid_for(REFINE_SETUP));
+        space.install_free = None;
+        assert!(!space.valid_for(REFINE_SETUP));
+        space.install_required = None;
+        assert!(space.valid_for(REFINE_SETUP));
+        space.download_free = 1 << 53;
+        assert!(!space.valid_for(REFINE_SETUP));
+    }
 }

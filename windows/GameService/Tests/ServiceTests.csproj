@@ -6,6 +6,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);AIMY_SERVICE_TESTS</DefineConstants>
   </PropertyGroup>
   <Import Project="../ServiceSources.props" />
   <!-- Standalone runs publish their own input. A launcher check can reuse its exact build directory. -->
@@ -20,7 +21,7 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Compile Include="../*.cs;../Client/RetainedPackage.cs;../Client/RefineSetupParts.cs;$(GameServiceBuild)/GameServicePin.g.cs" />
     <Compile Include="../../../scripts/wpf-pilot/registration/RegistrationFlow.cs;../../../scripts/wpf-pilot/registration/Verify.cs" />
-    <Compile Include="$(GameUpdateRoot)GameDayDownload.cs;$(GameUpdateRoot)GameDayInstallation.cs;$(GameUpdateRoot)GameDayJournal.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayQueue.cs;$(GameUpdateRoot)GameDayDownload.cs;$(GameUpdateRoot)GameDayInstallation.cs;$(GameUpdateRoot)GameDayJournal.cs" />
     <Compile Include="$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayRefineClient.cs" />
     <Compile Include="$(GameUpdateRoot)GameDayReview.cs;$(GameUpdateRoot)GameDayReviewClient.cs" />
     <Compile Include="$(GameUpdateRoot)GameUpdateCoordinator.cs;$(GameUpdateRoot)GameUpdateJob.cs" />

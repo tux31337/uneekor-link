@@ -17,9 +17,12 @@
   <ItemGroup>
     <Compile Remove="Link\AgentPipe.cs;Link\GameUpdates\GameDayRefineTask.cs;Link\GameUpdates\GameDayRefinePackage.cs;Link\GameUpdates\GameDayRefineClient.cs;Link\GameUpdates\GameDayRefine.cs;Link\GameUpdates\GameDayDownload.cs" />
     <Compile Remove="Link\GameUpdates\GameDayJournal.cs;Link\GameUpdates\PackageDownload.cs" />
+    <Compile Include="$(GameServiceRoot)..\LinkDemo\DemoStorage.cs" />
+    <Compile Include="$(GameServiceRoot)AimyPackage.cs" />
+    <EmbeddedResource Include="$(GameServiceRoot)refine-space.json" LogicalName="refine-space.json" />
     <Compile Include="$(GameUpdateRoot)GameDayJournal.cs;$(GameUpdateRoot)PackageDownload.cs" />
     <Compile Include="$(GameServiceRoot)..\Shared\AgentPipe.cs;$(GameServiceRoot)GameService.cs;$(GameServiceRoot)InstallClaims.cs;$(GameServiceRoot)GameDayPackage.cs;$(GameServiceRoot)RefineSetupPackage.cs;$(GameUpdateRoot)GameDayRefineTask.cs;$(MSBuildThisFileDirectory)*.cs" />
-    <Compile Include="$(GameUpdateRoot)GameDayRefinePackage.cs;$(GameUpdateRoot)GameDayRefineClient.cs;$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayDownload.cs" />
+    <Compile Include="$(GameUpdateRoot)GameDayRefinePackage.cs;$(GameUpdateRoot)GameDayRefineClient.cs;$(GameUpdateRoot)GameDayRefine.cs;$(GameUpdateRoot)GameDayQueue.cs;$(GameUpdateRoot)GameDayDownload.cs" />
     <Compile Include="$(GameServiceRoot)..\..\scripts\wpf-pilot\registration\RegistrationFlow.cs;$(GameServiceBuild)\GameServicePin.g.cs" />
     <Content Include="$(GameServiceBuild)\service\UneekorGameService.exe" Link="GameService\UneekorGameService.exe" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(GameServiceBuild)\agent\**\*" Condition="'$(GameServiceBuild)' != '' And '$(LinkGameDebug)' != 'true'" Link="LinkAgent\%(RecursiveDir)%(FileName)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

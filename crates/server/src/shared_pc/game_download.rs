@@ -1,9 +1,11 @@
 use super::*;
 use link_protocol::game_download::{
-    release_product, trial_target, InstallTarget, Job, OfferState, Phase, Reply, Request, CALL_MS,
-    CAPABILITY, FIXTURE_SETUP, FIXTURE_TOTAL, FIXTURE_UPDATE, GAMEDAY_SETUP,
-    GAMEDAY_SETUP_CAPABILITY, GAMEDAY_SETUP_TOTAL, MAX_TOTAL, PRODUCT_CAPABILITY,
-    REFINE_CAPABILITY, REFINE_PLUS_SETUP, REFINE_SETUP, REFINE_SETUP_CAPABILITY,
+    release_product, trial_target, InstallTarget, Job, OfferState, Phase, QueueItem, Reply,
+    Request, AIMY_SETUP, AIMY_SETUP_CAPABILITY, AIMY_SETUP_TOTAL, AIMY_UPDATE,
+    AIMY_UPDATE_CAPABILITY, AIMY_UPDATE_TOTAL, AIMY_VERSION, CALL_MS, CAPABILITY,
+    DETAILS_CAPABILITY, FIXTURE_SETUP, FIXTURE_TOTAL, FIXTURE_UPDATE, GAMEDAY_SETUP,
+    GAMEDAY_SETUP_CAPABILITY, GAMEDAY_SETUP_TOTAL, MAX_QUEUE, MAX_TOTAL, PRODUCT_CAPABILITY,
+    QUEUE_CAPABILITY, REFINE_CAPABILITY, REFINE_PLUS_SETUP, REFINE_SETUP, REFINE_SETUP_CAPABILITY,
     REFINE_SETUP_TOTAL, REFINE_TOTAL, REFINE_UPDATE, RELEASE, TOTAL, UPDATE_DISABLED, VERSION,
     VIEW_CAPABILITY, VIEW_SETUP, VIEW_TOTAL,
 };
@@ -16,10 +18,26 @@ fn supports(headers: &HeaderMap, capability: &str) -> bool {
     headers.get(capability).is_some_and(|v| v == "1")
 }
 
+#[derive(Clone, Copy, Default)]
+struct Aimy {
+    setup: bool,
+    update: bool,
+}
+
+impl Aimy {
+    fn negotiate(self, headers: &HeaderMap, products: bool) -> Self {
+        Self {
+            setup: products && self.setup && supports(headers, AIMY_SETUP_CAPABILITY),
+            update: products && self.update && supports(headers, AIMY_UPDATE_CAPABILITY),
+        }
+    }
+}
+
 // Routes and Agent sessions must use the same settings for the lifetime of the server.
 #[derive(Clone, Copy, Default)]
 pub struct Settings {
     pub catalog: bool,
+    aimy: Aimy,
     refine: bool,
     refine_setup: bool,
     view: bool,
@@ -40,6 +58,10 @@ impl Settings {
         let game_trial = game_trial::enabled(auth);
         Self {
             catalog,
+            aimy: Aimy {
+                setup: catalog && enabled("LINK_AIMY_SETUP"),
+                update: catalog && enabled("LINK_AIMY_UPDATE"),
+            },
             refine: catalog && enabled("LINK_REFINE_UPDATE"),
             refine_setup: catalog && enabled("LINK_REFINE_SETUP"),
             view: catalog && enabled("LINK_VIEW_SETUP"),
@@ -71,12 +93,17 @@ impl Settings {
         if products && self.product_trial && has(TRIAL_CAPABILITY) {
             return Some(Pending {
                 products,
+                queue: has(QUEUE_CAPABILITY),
+                details: has(DETAILS_CAPABILITY),
                 trial: true,
                 ..Pending::default()
             });
         }
         Some(Pending {
             products,
+            aimy: self.aimy.negotiate(headers, products),
+            queue: products && has(QUEUE_CAPABILITY),
+            details: products && has(DETAILS_CAPABILITY),
             refine: self.refine && has(REFINE_CAPABILITY),
             refine_setup: self.refine_setup && has(REFINE_SETUP_CAPABILITY),
             view: self.view && has(VIEW_CAPABILITY),
@@ -88,6 +115,7 @@ impl Settings {
 
 #[derive(Default)]
 pub struct Pending {
+    aimy: Aimy,
     pub calls: HashMap<Uuid, oneshot::Sender<Reply>>,
     pub installer: bool,
     refine: bool,
@@ -95,13 +123,33 @@ pub struct Pending {
     view: bool,
     gameday: bool,
     products: bool,
+    details: bool,
     trial: bool,
-    intent: Option<(InstallTarget, ControllerActor, management::Access)>,
+    pub(crate) queue: bool,
+    // Set only by a negotiated snapshot of the native owner's local file queue.
+    // It confers no install permission and vanishes on Agent disconnect.
+    pc_files: Vec<Uuid>,
+    intents: HashMap<Uuid, (InstallTarget, ControllerActor, management::Access)>,
 }
 
 impl Pending {
+    fn remember(
+        &mut self,
+        target: InstallTarget,
+        actor: ControllerActor,
+        access: management::Access,
+    ) {
+        // A PC can have at most one live intent per logical product.
+        self.intents.retain(|_, (previous, _, _)| {
+            release_product(&previous.release_id) != release_product(&target.release_id)
+        });
+        self.intents.insert(target.job_id, (target, actor, access));
+    }
+
     pub fn can_install(&self) -> bool {
         self.installer
+            || self.aimy.setup
+            || self.aimy.update
             || self.refine
             || self.refine_setup
             || self.view
@@ -122,6 +170,8 @@ impl Pending {
             trial_target(&target.release_id).is_some()
         } else {
             match target.release_id.as_str() {
+                AIMY_SETUP => self.aimy.setup,
+                AIMY_UPDATE => self.aimy.update,
                 REFINE_UPDATE => self.refine,
                 REFINE_SETUP | REFINE_PLUS_SETUP => self.refine_setup,
                 VIEW_SETUP => self.view,
@@ -130,10 +180,10 @@ impl Pending {
                 _ => false,
             }
         };
-        if !enabled || self.intent.as_ref().map(|x| &x.0) != Some(target) {
+        if !enabled || self.intents.get(&target.job_id).map(|x| &x.0) != Some(target) {
             return Ok(false);
         }
-        let (_, actor, issued) = self.intent.take().unwrap();
+        let (_, actor, issued) = self.intents.remove(&target.job_id).unwrap();
         if access != Some(&issued) {
             return Ok(false);
         }
@@ -256,7 +306,7 @@ fn valid(job: &Job) -> bool {
                         | "state_changed"
                 )
             ),
-            Phase::Downloading | Phase::Interrupted | Phase::Paused => {
+            Phase::Queued | Phase::Downloading | Phase::Interrupted | Phase::Paused => {
                 job.received < job.total && job.reason.is_none()
             }
             _ => false,
@@ -266,6 +316,8 @@ fn valid(job: &Job) -> bool {
 fn valid_install(job: &Job, catalog: bool) -> bool {
     let (total, version) = if catalog {
         match job.release_id.as_str() {
+            AIMY_SETUP => (AIMY_SETUP_TOTAL, AIMY_VERSION),
+            AIMY_UPDATE => (AIMY_UPDATE_TOTAL, AIMY_VERSION),
             REFINE_UPDATE => (REFINE_TOTAL, "2.4.3"),
             REFINE_SETUP | REFINE_PLUS_SETUP => (REFINE_SETUP_TOTAL, "2.4.3"),
             VIEW_SETUP => (VIEW_TOTAL, "2026.7.30"),
@@ -296,8 +348,11 @@ fn valid_installed_target(job: &Job, total: u64, version: &str) -> bool {
             _ if job.version.is_some() => false,
             Phase::Installing | Phase::Checking => job.starts == 1 && job.reason.is_none(),
             Phase::Verifying => full && job.starts == 0 && job.reason.is_none(),
-            Phase::Paused | Phase::Downloading | Phase::Interrupted => {
-                !full && job.starts == 0 && job.reason.is_none()
+            Phase::InstallWait => full && job.starts == 0 && job.reason.is_none(),
+            Phase::Queued | Phase::Downloading | Phase::Paused | Phase::Interrupted => {
+                (!full || job.phase != Phase::Downloading)
+                    && job.starts == 0
+                    && job.reason.is_none()
             }
             Phase::Stopped | Phase::Failed | Phase::RepairRequired => {
                 if job.reason.as_deref() == Some(UPDATE_DISABLED) {
@@ -354,6 +409,38 @@ async fn receive(rx: oneshot::Receiver<Reply>) -> ApiResult<Reply> {
         .map_err(|_| ApiError::new(StatusCode::CONFLICT, "device_offline"))
 }
 
+fn valid_batch(items: &[QueueItem]) -> bool {
+    let mut keys = std::collections::HashSet::new();
+    let mut products = std::collections::HashSet::new();
+    (1..=MAX_QUEUE).contains(&items.len())
+        && items.iter().all(|i| {
+            (i.action == "start") == (items[0].action == "start")
+                && !i.request_key.is_nil()
+                && keys.insert(i.request_key)
+                && release_product(&i.release_id).is_some_and(|p| products.insert(p))
+                && (i.action == "start"
+                    || (matches!(i.action.as_str(), "setup" | "update")
+                        && i.release_id.contains(&format!("-release-{}-", i.action))))
+        })
+}
+
+fn valid_queue_job(job: &Job, install: bool, trial: bool) -> bool {
+    if trial {
+        trial_target(&job.release_id).is_some_and(|(total, version)| {
+            job.total == total
+                && if install {
+                    valid_installed_target(job, total, version)
+                } else {
+                    valid(job)
+                }
+        })
+    } else if install {
+        valid_install(job, true)
+    } else {
+        valid(job)
+    }
+}
+
 async fn forward(
     app: App,
     device: String,
@@ -367,6 +454,19 @@ async fn forward(
     let expected = policy::expected(&headers)?;
     let client_supports = |name| catalog && supports(&headers, name);
     let client_products = client_supports(PRODUCT_CAPABILITY);
+    let client_queue =
+        client_products && version >= GAME_START_VERSION && client_supports(QUEUE_CAPABILITY);
+    let batch = match &request {
+        Some(Request::Enqueue { items }) if client_queue && valid_batch(items) => items.clone(),
+        Some(Request::Enqueue { .. }) => return Err(conflict()),
+        _ => Vec::new(),
+    };
+    let resume = matches!(request, Some(Request::Resume { .. }));
+    let client_aimy = Aimy {
+        setup: client_products && client_supports(AIMY_SETUP_CAPABILITY),
+        update: client_products && client_supports(AIMY_UPDATE_CAPABILITY),
+    };
+    let client_details = client_products && client_supports(DETAILS_CAPABILITY);
     let client_updates = client_supports(REFINE_CAPABILITY);
     let client_setup = client_supports(VIEW_CAPABILITY);
     let client_refine_setup = client_supports(REFINE_SETUP_CAPABILITY);
@@ -402,6 +502,7 @@ async fn forward(
     let dispatch = |request: Option<Request>, retry: Option<(Uuid, Uuid, Uuid)>| {
         let device = device.clone();
         let actor = actor.clone();
+        let batch = batch.clone();
         app.with_hub(move |hub| {
             actor.authorize(&hub.store)?;
             if !hub.store.owns(&actor.account, &device)? &&
@@ -423,6 +524,13 @@ async fn forward(
                     return Err(ApiError::new(StatusCode::CONFLICT, "state_changed"));
                 }
             }
+            let mut replayed = Vec::new();
+            for item in &batch {
+                if let Some(job) = hub.store.game_replay(&device,item.request_key)? {
+                    replayed.push(job);
+                }
+            }
+            if !replayed.is_empty() && replayed.len()!=batch.len() { return Err(conflict()); }
             let now = now_ms();
             hub.maintain(now)?;
             hub.shared.transitions.allow_command(&device)?;
@@ -432,13 +540,24 @@ async fn forward(
             let instance = session.current_window(now).and_then(|w| w.control?.instance)
                 .ok_or(ApiError::new(StatusCode::CONFLICT, "launcher_unavailable"))?;
             let stamp = policy::rights(&hub.store, &device, &actor.account)?.stamp(session);
-            let needs_install = install || setup || update || control_job
+            let needs_install = install || setup || update || batch.iter().any(|item|item.action != "start") || control_job
                 .map(|job| hub.store.install_intent(&device, job)).transpose()?.unwrap_or(false);
             let decision = if expected.is_some_and(|v| v != stamp) {
                 Err(policy::stale())
             } else {
                 session.transfer_access(&hub.store, &device, &actor.account, version, now, needs_install)
             };
+            if replayed.is_empty() {
+                let mut denied = None;
+                for i in &batch {
+                    let item_access = if expected.is_some_and(|v|v!=stamp) { Err(policy::stale()) }
+                        else { session.transfer_access(&hub.store,&device,&actor.account,version,now,i.action!="start") };
+                    if let Err(error) = policy::check_request(&hub.store,&device,&actor.account,Some(i.request_key),item_access) {
+                        denied = Some(error);
+                    }
+                }
+                if let Some(error) = denied { return Err(error); }
+            }
             let access = policy::check_request(
                 &hub.store, &device, &actor.account, key.filter(|_| replay.is_none()), decision,
             )?;
@@ -459,7 +578,10 @@ async fn forward(
                 }
             }
             if let Some(Request::Resume { job_id, .. }) = &request {
-                if access.permit.is_some() && !hub.store.transfer_authorized(&device, *job_id, access.grant.as_deref())? {
+                let pc_file = client_queue && actor.account == session.owner && access.grant.is_none() &&
+                    session.downloads.as_ref().is_some_and(|p| p.queue && p.pc_files.contains(job_id)) &&
+                    !hub.store.queue_job(&device,*job_id)?;
+                if !pc_file && access.permit.is_some() && !hub.store.transfer_authorized(&device, *job_id, access.grant.as_deref())? {
                     return Err(ApiError::new(StatusCode::CONFLICT, "state_changed"));
                 }
             }
@@ -470,30 +592,56 @@ async fn forward(
             let gameday = pending.gameday && client_gameday;
             let refine_setup = pending.refine_setup && client_refine_setup;
             let products = pending.products && client_products;
+            let aimy = Aimy {
+                setup: pending.aimy.setup && client_aimy.setup,
+                update: pending.aimy.update && client_aimy.update,
+            };
+            let details = pending.details && client_details;
             let trial = pending.trial && products;
             if (pending.trial && !trial) || (!products &&
                 matches!(&request, Some(Request::Start {release_id, ..}) if release_id.starts_with("aimy-"))) {
                 return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
             }
+            let queue = pending.queue && client_queue && products && session.version >= GAME_START_VERSION;
+            if let Some(job) = control_job {
+                if hub.store.queue_job(&device,job)? {
+                    if !queue || hub.store.transfer_actor(&device,job)?.as_deref() != Some(&actor.account) { return Err(conflict()); }
+                    if resume && needs_install {
+                        let (phone,_) = hub.store.diagnostic_target(&actor.account,&actor.phone,&actor.client_id,&device)?;
+                        if !hub.store.queue_controller(&device,job,&phone.ok_or_else(denied)?,access.grant.as_deref())? {
+                            return Err(conflict());
+                        }
+                    }
+                }
+            }
             let supported = match &request {
+                Some(Request::Enqueue{items}) => queue && items.iter().all(|item| {
+                    if trial { return trial_target(&item.release_id).is_some(); }
+                    item.action == "start" || match item.release_id.as_str() {
+                        VIEW_SETUP=>view, GAMEDAY_SETUP=>gameday, REFINE_SETUP | REFINE_PLUS_SETUP=>refine_setup,
+                        REFINE_UPDATE=>refine, AIMY_SETUP=>aimy.setup, AIMY_UPDATE=>aimy.update, _=>false
+                    }
+                }),
                 Some(Request::Setup { release_id, .. } | Request::Update { release_id, .. }) if trial => {
                     trial_target(release_id).is_some() && setup == release_id.contains("-setup-")
                 }
                 Some(Request::Setup { release_id, .. }) => match release_id.as_str() {
+                    AIMY_SETUP => aimy.setup,
                     VIEW_SETUP => view,
                     GAMEDAY_SETUP => gameday,
                     REFINE_SETUP | REFINE_PLUS_SETUP => refine_setup,
                     _ => return Err(ApiError::new(StatusCode::CONFLICT, "release_changed")),
                 },
                 Some(Request::Update { release_id, .. }) if release_id == REFINE_UPDATE => refine,
+                Some(Request::Update { release_id, .. }) if release_id == AIMY_UPDATE => aimy.update,
                 Some(Request::Update { .. }) => return Err(ApiError::new(StatusCode::CONFLICT, "release_changed")),
                 _ => true,
             };
             if !supported {
                 return Err(ApiError::new(StatusCode::CONFLICT, "unsupported_action"));
             }
-            let setup_job = pending.intent.as_ref().and_then(|(target, owner, _)| {
-                (gameday && !control && owner == &actor && target.release_id == GAMEDAY_SETUP
+            let setup_job = pending.intents.values().find_map(|(target, owner, _)| {
+                (!queue && gameday && !control && owner == &actor && target.release_id == GAMEDAY_SETUP
                     && target.instance == instance && target.session == session.id).then_some(target.job_id)
             });
             if let Some((agent, launcher, job)) = retry {
@@ -521,18 +669,23 @@ async fn forward(
             }
             slot.send(FromServer::GameDownload {
                 management: access.permit.clone(),
-                call_id, device_id: device, instance, requester_tag: format!("{tag:x}"),
-                expires_at_ms: now + CALL_MS, request, review_supported: true, catalog: catalog.then_some(true), replay_job_id: replay,
+                call_id, device_id: device.clone(), instance, requester_tag: format!("{tag:x}"),
+                expires_at_ms: now + CALL_MS, request, review_supported: true, catalog: catalog.then_some(true), replay_job_id: replay.or_else(||replayed.first().copied()),
+                queue_owner: queue.then(||format!("{:x}",Sha256::digest(format!("queue:{device}\n{}",actor.account)))),
+                queue_session: queue.then_some(session.id),
                 install_session: install.then_some(session.id),
                 product_catalog: products.then_some(true),
+                download_details: details.then_some(true),
                 trial_session: trial.then_some(session.id),
                 update_session: refine.then_some(session.id),
                 setup_session: view.then_some(session.id),
                 gameday_setup_session: gameday.then_some(session.id),
                 refine_setup_session: refine_setup.then_some(session.id),
+                aimy_setup_session: aimy.setup.then_some(session.id),
+                aimy_update_session: aimy.update.then_some(session.id),
             });
             pending.insert(call_id, tx);
-            Ok((session.id, instance, replay, refine, view, gameday, refine_setup, products, trial, setup_job, access, needs_install, stamp, rx))
+            Ok((session.id, instance, replay, refine, view, gameday, refine_setup, aimy, products, trial, setup_job, access, needs_install, stamp, queue, replayed, rx))
         })
     };
 
@@ -544,12 +697,15 @@ async fn forward(
         view,
         gameday,
         refine_setup,
+        aimy,
         products,
         trial,
         setup_job,
         access,
         needs_install,
         stamp,
+        negotiated,
+        replayed,
         rx,
     ) = dispatch(request, None).await?;
     let mut result = receive(rx).await?;
@@ -594,6 +750,7 @@ async fn forward(
                 "account_mismatch" => "account_mismatch",
                 "request_key_conflict" => "request_key_conflict",
                 "state_changed" => "state_changed",
+                "disk_full" => "disk_full",
                 "session_locked" => "session_locked",
                 "simulator_busy" => "simulator_busy",
                 "occupancy_unknown" => "occupancy_unknown",
@@ -610,12 +767,30 @@ async fn forward(
         {
             return Err(ApiError::new(StatusCode::CONFLICT, "state_changed"));
         }
+        let queue = negotiated && result.queue.is_some();
+        if (!queue && !result.pc_files.is_empty())
+            || (!negotiated && result.queue.is_some())
+            || (!batch.is_empty() && !queue)
+            || (!queue
+                && result
+                    .job
+                    .as_ref()
+                    .is_some_and(|j| matches!(j.phase, Phase::Queued | Phase::InstallWait)))
+            || (!batch.is_empty() && result.new_job != replayed.is_empty())
+        {
+            return Err(conflict());
+        }
         let offered = |product: &str, state: OfferState, release: &str| {
             result.catalog.as_ref().is_some_and(|c| {
                 c.products.iter().any(|p| {
                     p.product == product
                         && p.state == state
                         && p.release_id.as_deref() == Some(release)
+                        && p.storage.as_ref().is_none_or(|storage| match release {
+                            AIMY_SETUP => storage.total == AIMY_SETUP_TOTAL,
+                            AIMY_UPDATE => storage.total == AIMY_UPDATE_TOTAL,
+                            _ => true,
+                        })
                 })
             })
         };
@@ -627,6 +802,7 @@ async fn forward(
                         .filter_map(|o| o.release_id.as_deref())
                         .any(|r| trial_target(r).is_none())
                     || (result.new_job
+                        && batch.is_empty()
                         && !c
                             .products
                             .iter()
@@ -641,6 +817,18 @@ async fn forward(
                 !catalog
                     || !c.valid()
                     || (!products && c.products.iter().any(|o| o.product == "aimy"))
+            })
+            || result.aimy_setup_release.as_deref().is_some_and(|r| {
+                !aimy.setup || r != AIMY_SETUP || !offered("aimy", OfferState::Setup, r)
+            })
+            || result.aimy_update_release.as_deref().is_some_and(|r| {
+                !aimy.update || r != AIMY_UPDATE || !offered("aimy", OfferState::Update, r)
+            })
+            // Never create an install intent from a staging-only PC reply.
+            || (result.new_job && !trial && (setup || update) && match release.as_deref() {
+                Some(AIMY_SETUP) => result.aimy_setup_release != release,
+                Some(AIMY_UPDATE) => result.aimy_update_release != release,
+                _ => false,
             })
             || result.update_release.as_deref().is_some_and(|r| {
                 !refine || r != REFINE_UPDATE || !offered("refine_plus", OfferState::Update, r)
@@ -684,14 +872,14 @@ async fn forward(
                 && !trial
                 && matches!(release.as_deref(), Some(REFINE_SETUP | REFINE_PLUS_SETUP))
                 && result.refine_setup_release != release)
-            || (control && result.job.is_none())
+            || (control && batch.is_empty() && result.job.is_none())
             || (install
                 && !matches!(
                     result.install_release.as_deref(),
                     Some(FIXTURE_UPDATE | FIXTURE_SETUP)
                 ))
             || (!install && result.install_release.is_some())
-            || (result.new_job && (key.is_none() || replay.is_some()))
+            || (result.new_job && batch.is_empty() && (key.is_none() || replay.is_some()))
             || replay.is_some_and(|id| result.job.as_ref().map(|job| job.job_id) != Some(id))
             || result.job.as_ref().is_some_and(|job| {
                 release.as_ref().is_some_and(|id| *id != job.release_id)
@@ -711,6 +899,8 @@ async fn forward(
                             && matches!(
                                 job.release_id.as_str(),
                                 REFINE_UPDATE
+                                    | AIMY_SETUP
+                                    | AIMY_UPDATE
                                     | REFINE_SETUP
                                     | REFINE_PLUS_SETUP
                                     | VIEW_SETUP
@@ -752,32 +942,216 @@ async fn forward(
                 session: id,
                 instance,
             };
-            if !hub.store.observe_game_download(
-                origin,
-                key.filter(|_| result.new_job),
-                job,
-                result.install_review.as_ref(),
-            )? {
+            let enrolled = queue && result.new_job && batch.is_empty();
+            let mut install_key = key.filter(|_| (install || setup || update) && result.new_job);
+            if resume
+                && needs_install
+                && queue
+                && hub.store.queue_job(&device, job.job_id)?
+                && matches!(
+                    job.phase,
+                    Phase::Queued | Phase::Downloading | Phase::Verifying | Phase::InstallWait
+                )
+            {
+                install_key = hub.store.resume_install(origin, job)?;
+            }
+            if enrolled {
+                if !hub
+                    .store
+                    .admit_queue(origin, &[(key.ok_or_else(conflict)?, job, needs_install)])?
+                {
+                    return Err(conflict());
+                }
+            } else if batch.is_empty()
+                && !hub.store.observe_game_download(
+                    origin,
+                    key.filter(|_| result.new_job),
+                    job,
+                    result.install_review.as_ref(),
+                )?
+            {
                 return Err(ApiError::new(StatusCode::CONFLICT, "state_changed"));
             }
-            if (install || update || setup) && result.new_job {
-                hub.store.mark_install(&device, job.job_id)?;
+            if let Some(request_key) = install_key {
+                if !queue {
+                    hub.store.mark_install(&device, job.job_id)?;
+                }
                 let pending = hub
                     .sessions
                     .get_mut(&device)
                     .and_then(|s| s.downloads.as_mut())
                     .ok_or_else(conflict)?;
-                pending.intent = Some((
+                pending.remember(
                     InstallTarget {
                         session: id,
                         instance,
-                        request_key: key.ok_or_else(conflict)?,
+                        request_key,
                         job_id: job.job_id,
                         release_id: job.release_id.clone(),
                     },
                     actor.clone(),
-                    access,
-                ));
+                    access.clone(),
+                );
+            }
+        }
+        let mut entries = Vec::new();
+        if let Some(jobs) = &result.queue {
+            let mut products_seen = std::collections::HashSet::new();
+            let mut ids = std::collections::HashSet::new();
+            let local_allowed = hub.store.owns(&actor.account, &device)? && access.grant.is_none();
+            if result.pc_files.len() > jobs.len()
+                || result
+                    .pc_files
+                    .iter()
+                    .any(|id| !jobs.iter().any(|j| j.job_id == *id))
+                || jobs.len() > MAX_QUEUE
+                || jobs.iter().any(|job| {
+                    !ids.insert(job.job_id)
+                        || !release_product(&job.release_id)
+                            .is_some_and(|p| products_seen.insert(p))
+                })
+            {
+                return Err(conflict());
+            }
+            let (phone, _) = hub.store.diagnostic_target(
+                &actor.account,
+                &actor.phone,
+                &actor.client_id,
+                &device,
+            )?;
+            let controller = phone.ok_or_else(denied)?;
+            let origin = store::game_download::Origin {
+                device: &device,
+                controller: Some(&controller),
+                session: id,
+                instance,
+                grant: access.grant.as_deref(),
+            };
+            let mut admissions = Vec::new();
+            for (index, item) in batch.iter().enumerate() {
+                let job = jobs
+                    .iter()
+                    .find(|job| job.release_id == item.release_id)
+                    .ok_or_else(conflict)?;
+                let apply = item.action != "start";
+                if !valid_queue_job(job, apply, trial) {
+                    return Err(conflict());
+                }
+                if !result.new_job {
+                    if replayed.get(index) != Some(&job.job_id)
+                        || hub.store.install_intent(&device, job.job_id)? != apply
+                    {
+                        return Err(conflict());
+                    }
+                    continue;
+                }
+                if !result.catalog.as_ref().is_some_and(|c| {
+                    c.products
+                        .iter()
+                        .any(|p| p.release_id.as_ref() == Some(&item.release_id))
+                }) || (apply
+                    && !trial
+                    && ![
+                        &result.setup_release,
+                        &result.update_release,
+                        &result.refine_setup_release,
+                        &result.gameday_setup_release,
+                        &result.aimy_setup_release,
+                        &result.aimy_update_release,
+                    ]
+                    .into_iter()
+                    .any(|v| v.as_ref() == Some(&item.release_id)))
+                {
+                    return Err(conflict());
+                }
+                admissions.push((item.request_key, job, apply));
+            }
+            if !admissions.is_empty() {
+                if !hub.store.admit_queue(origin, &admissions)? {
+                    return Err(conflict());
+                }
+                for (request_key, job, apply) in admissions {
+                    if apply {
+                        let pending = hub
+                            .sessions
+                            .get_mut(&device)
+                            .and_then(|s| s.downloads.as_mut())
+                            .ok_or_else(conflict)?;
+                        pending.remember(
+                            InstallTarget {
+                                session: id,
+                                instance,
+                                request_key,
+                                job_id: job.job_id,
+                                release_id: job.release_id.clone(),
+                            },
+                            actor.clone(),
+                            access.clone(),
+                        );
+                    }
+                }
+            }
+            let mut local = Vec::new();
+            for job in jobs {
+                if result.pc_files.contains(&job.job_id) {
+                    // File-only PC actions never acquire a controller, grant, or installer lease.
+                    if !local_allowed {
+                        continue;
+                    }
+                    if !valid_queue_job(job, false, trial)
+                        || hub.store.queue_job(&device, job.job_id)?
+                        || hub.store.transfer_actor(&device, job.job_id)?.is_some()
+                    {
+                        return Err(conflict());
+                    }
+                    local.push(job.job_id);
+                } else if hub.store.transfer_actor(&device, job.job_id)?.as_deref()
+                    != Some(&actor.account)
+                {
+                    continue;
+                }
+                let apply = hub.store.install_intent(&device, job.job_id)?;
+                if !valid_queue_job(job, apply, trial)
+                    || !hub.store.observe_game_download(
+                        store::game_download::Origin {
+                            controller: None,
+                            ..origin
+                        },
+                        None,
+                        job,
+                        None,
+                    )?
+                {
+                    return Err(conflict());
+                }
+                let mut entry = json!(job);
+                entry["job_action"] = json!(if !apply {
+                    "start"
+                } else if job.release_id.contains("-setup-") {
+                    "setup"
+                } else {
+                    "update"
+                });
+                entries.push(entry);
+                if matches!(
+                    job.phase,
+                    Phase::Completed | Phase::RepairRequired | Phase::Failed | Phase::Stopped
+                ) {
+                    if let Some(p) = hub
+                        .sessions
+                        .get_mut(&device)
+                        .and_then(|s| s.downloads.as_mut())
+                    {
+                        p.intents.remove(&job.job_id);
+                    }
+                }
+            }
+            if local_allowed {
+                hub.sessions
+                    .get_mut(&device)
+                    .and_then(|s| s.downloads.as_mut())
+                    .ok_or_else(conflict)?
+                    .pc_files = local;
             }
         }
         if install {
@@ -793,7 +1167,20 @@ async fn forward(
         }
         let mut response = json!({"device_id":device, "simulated":false, "install_supported":false,
             "release_id": RELEASE, "total":TOTAL, "job":result.job});
-        if let Some(offers) = result.catalog {
+        if queue {
+            response["queue"] = json!(entries);
+        }
+        if let Some(mut offers) = result.catalog {
+            let storage_allowed = client_details
+                && hub.sessions[&device]
+                    .downloads
+                    .as_ref()
+                    .is_some_and(|p| p.details);
+            for offer in &mut offers.products {
+                if !storage_allowed {
+                    offer.storage = None;
+                }
+            }
             if trial {
                 let mut releases = Vec::new();
                 for product in &offers.products {
@@ -810,6 +1197,14 @@ async fn forward(
             response["catalog"] = json!(offers);
             response["release_id"] = json!(result.job.as_ref().map(|j| &j.release_id));
             response["total"] = json!(result.job.as_ref().map(|j| j.total));
+        }
+        if let Some(release) = result.aimy_setup_release {
+            response["aimy_setup_release"] = json!(release);
+            response["install_supported"] = json!(true);
+        }
+        if let Some(release) = result.aimy_update_release {
+            response["aimy_update_release"] = json!(release);
+            response["install_supported"] = json!(true);
         }
         if let Some(release) = result.update_release {
             response["update_release"] = json!(release);
@@ -835,6 +1230,8 @@ async fn forward(
                 .job
                 .as_ref()
                 .is_some_and(|job| match job.release_id.as_str() {
+                    AIMY_SETUP => client_aimy.setup,
+                    AIMY_UPDATE => client_aimy.update,
                     VIEW_SETUP => client_setup,
                     GAMEDAY_SETUP => client_gameday,
                     REFINE_SETUP | REFINE_PLUS_SETUP => client_refine_setup,
@@ -854,6 +1251,20 @@ async fn forward(
             response["release_id"] = Value::Null;
             response["total"] = Value::Null;
         }
+        if client_details && !response["job"].is_null() {
+            // The release name alone does not distinguish staging from installation.
+            if let Some(job) = result.job.as_ref() {
+                if let Some(apply) = hub.store.recorded_install_intent(&device, job.job_id)? {
+                    response["job_action"] = json!(if !apply {
+                        "start"
+                    } else if job.release_id.contains("-setup-") {
+                        "setup"
+                    } else {
+                        "update"
+                    });
+                }
+            }
+        }
         if let Some(review) = result.install_review {
             response["install_review"] = json!(review);
         }
@@ -861,6 +1272,18 @@ async fn forward(
             .transfer_access(&hub.store, &device, &actor.account, version, now_ms(), true)
             .is_err()
         {
+            if let Some(offers) = response
+                .get_mut("catalog")
+                .and_then(|c| c.get_mut("products"))
+                .and_then(Value::as_array_mut)
+            {
+                for offer in offers {
+                    if let Some(storage) = offer.get_mut("storage").and_then(Value::as_object_mut) {
+                        storage.remove("install_required");
+                        storage.remove("install_free");
+                    }
+                }
+            }
             // Preserve the response shape for a completed job and simulated catalogs.
             // Never advertise a fresh install/update when only staging was granted.
             response["install_supported"] = json!(response["job"]["starts"] == 1);
@@ -868,6 +1291,8 @@ async fn forward(
                 response["trial_releases"] = json!([]);
             }
             for key in [
+                "aimy_setup_release",
+                "aimy_update_release",
                 "update_release",
                 "setup_release",
                 "gameday_setup_release",
@@ -884,6 +1309,62 @@ async fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queue_requires_catalog_and_exact_capability_and_unique_compatible_items() {
+        let settings = Settings {
+            catalog: true,
+            ..Default::default()
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(CAPABILITY, VERSION.parse().unwrap());
+        headers.insert(QUEUE_CAPABILITY, "1".parse().unwrap());
+        assert!(!settings.negotiate(&headers).unwrap().queue);
+        headers.insert(PRODUCT_CAPABILITY, "1".parse().unwrap());
+        let pending = settings.negotiate(&headers).unwrap();
+        assert!(pending.queue && !pending.can_install());
+        headers.insert(QUEUE_CAPABILITY, "2".parse().unwrap());
+        assert!(!settings.negotiate(&headers).unwrap().queue);
+        let item = |action: &str, id: &str| QueueItem {
+            action: action.into(),
+            release_id: id.into(),
+            request_key: Uuid::new_v4(),
+        };
+        let mut jobs = vec![item("setup", VIEW_SETUP), item("update", REFINE_UPDATE)];
+        assert!(valid_batch(&jobs));
+        let key = jobs[0].request_key;
+        jobs[1].request_key = key;
+        assert!(!valid_batch(&jobs));
+        jobs[1] = item("setup", VIEW_SETUP);
+        assert!(!valid_batch(&jobs));
+        jobs[1] = item("update", AIMY_SETUP);
+        assert!(!valid_batch(&jobs));
+        jobs[1] = item("start", AIMY_SETUP);
+        assert!(!valid_batch(&jobs));
+        jobs[0] = item("start", VIEW_SETUP);
+        assert!(valid_batch(&jobs));
+        assert!(!valid_batch(&[]));
+    }
+
+    #[test]
+    fn download_details_require_the_catalog_and_do_not_grant_install_permission() {
+        let settings = Settings {
+            catalog: true,
+            ..Settings::default()
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(CAPABILITY, VERSION.parse().unwrap());
+        headers.insert(DETAILS_CAPABILITY, "1".parse().unwrap());
+        assert!(!settings.negotiate(&headers).unwrap().details);
+        headers.insert(PRODUCT_CAPABILITY, "1".parse().unwrap());
+        let pending = settings.negotiate(&headers).unwrap();
+        assert!(pending.details && !pending.can_install());
+        assert!(!Settings::default().negotiate(&headers).unwrap().details);
+        headers.insert(DETAILS_CAPABILITY, "2".parse().unwrap());
+        assert!(!settings.negotiate(&headers).unwrap().details);
+        headers.remove(DETAILS_CAPABILITY);
+        assert!(!settings.negotiate(&headers).unwrap().details);
+    }
+
     #[test]
     fn downloads_need_matching_versions_and_individual_capabilities() {
         let settings = Settings {
@@ -918,6 +1399,10 @@ mod tests {
     fn test_installers_exclude_regular_installs_even_with_all_headers() {
         let mut settings = Settings {
             catalog: true,
+            aimy: Aimy {
+                setup: true,
+                update: true,
+            },
             refine: true,
             view: true,
             gameday: true,
@@ -931,6 +1416,8 @@ mod tests {
         for key in [
             PRODUCT_CAPABILITY,
             TRIAL_CAPABILITY,
+            AIMY_SETUP_CAPABILITY,
+            AIMY_UPDATE_CAPABILITY,
             REFINE_CAPABILITY,
             REFINE_SETUP_CAPABILITY,
             VIEW_CAPABILITY,
@@ -945,6 +1432,7 @@ mod tests {
         settings.installer = false;
         let pending = settings.negotiate(&headers).unwrap();
         assert!(pending.products && pending.trial && !pending.installer);
+        assert!(!pending.aimy.setup && !pending.aimy.update);
         assert!(!pending.refine && !pending.view && !pending.gameday && !pending.refine_setup);
     }
 
@@ -972,8 +1460,35 @@ mod tests {
     }
 
     #[test]
-    fn setup_requires_exact_package_and_verified_version() {
+    fn aimy_needs_separate_catalog_grants_on_both_connections() {
+        let mut settings = Settings {
+            catalog: true,
+            ..Default::default()
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(CAPABILITY, VERSION.parse().unwrap());
+        headers.insert(AIMY_SETUP_CAPABILITY, "1".parse().unwrap());
+        headers.insert(AIMY_UPDATE_CAPABILITY, "1".parse().unwrap());
+        settings.aimy.setup = true;
+        assert!(!settings.negotiate(&headers).unwrap().can_install());
+        headers.insert(PRODUCT_CAPABILITY, "1".parse().unwrap());
+        let pc = settings.negotiate(&headers).unwrap().aimy;
+        assert!(pc.setup && !pc.update);
+        headers.remove(AIMY_SETUP_CAPABILITY);
+        let phone = pc.negotiate(&headers, true);
+        assert!(!phone.setup && !phone.update);
+        settings.aimy.update = true;
+        let pc = settings.negotiate(&headers).unwrap().aimy;
+        assert!(pc.update && !pc.setup);
+        assert!(!pc.negotiate(&headers, false).update);
+        assert!(trial_target(AIMY_SETUP).is_none() && trial_target(AIMY_UPDATE).is_none());
+    }
+
+    #[test]
+    fn install_requires_exact_package_and_verified_version() {
         for (release, total, version) in [
+            (AIMY_SETUP, AIMY_SETUP_TOTAL, AIMY_VERSION),
+            (AIMY_UPDATE, AIMY_UPDATE_TOTAL, AIMY_VERSION),
             (VIEW_SETUP, VIEW_TOTAL, "2026.7.30"),
             (GAMEDAY_SETUP, GAMEDAY_SETUP_TOTAL, "2026.11.9"),
         ] {
@@ -1126,6 +1641,7 @@ mod tests {
         }))
         .unwrap();
         assert!(catalog.valid());
+        assert!(json!(&catalog.products[0]).get("storage").is_none());
         let mut aimy = catalog.products.pop().unwrap();
         assert!(catalog.valid());
         aimy.product = "view".into();

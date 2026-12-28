@@ -97,7 +97,7 @@ internal sealed record AgentPipe(string Agent, string Launcher)
         var size = new byte[4];
         await pipe.ReadExactlyAsync(size, stop);
         int length = BinaryPrimitives.ReadInt32LittleEndian(size);
-        if (length is <= 0 or > 4096) throw new InvalidDataException();
+        if (length is <= 0 or > 8192) throw new InvalidDataException();
         var data = new byte[length];
         await pipe.ReadExactlyAsync(data, stop);
         return JsonSerializer.Deserialize<T>(data) ?? throw new InvalidDataException();
@@ -106,7 +106,7 @@ internal sealed record AgentPipe(string Agent, string Launcher)
     private static async Task Write<T>(PipeStream pipe, T message, CancellationToken stop)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(message);
-        if (data.Length > 4096) throw new InvalidDataException();
+        if (data.Length > 8192) throw new InvalidDataException();
         var size = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(size, data.Length);
         await pipe.WriteAsync(size, stop);

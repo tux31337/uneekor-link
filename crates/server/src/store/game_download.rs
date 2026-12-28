@@ -3,6 +3,7 @@ use link_protocol::game_download::{InstallReview, Job, Phase};
 
 // A new controller can read status, but can never take over the original intent.
 // No credential, file path, executable or reusable permit is persisted here.
+#[derive(Clone, Copy)]
 pub(crate) struct Origin<'a> {
     pub device: &'a str,
     // GET is an observation. A second phone polling the job must not replace
@@ -26,7 +27,7 @@ impl Store {
                PRIMARY KEY(device,job), UNIQUE(device,request_key)
              );",
         )?;
-        for column in ["install_intent", "permission_revoked"] {
+        for column in ["install_intent", "permission_revoked", "queued"] {
             if !db.column_exists(None, "game_downloads", column)? {
                 db.execute(
                     &format!(
@@ -85,7 +86,7 @@ impl Store {
             "UPDATE game_downloads SET permit_ms=?8
              WHERE device=?1 AND controller=?2 AND session=?3 AND instance=?4 AND permission_revoked=0
                AND job=?5 AND request_key=?6 AND json_extract(snapshot,'$.release_id')=?7
-               AND json_extract(snapshot,'$.phase') IN ('downloading','paused','interrupted','verifying')
+               AND json_extract(snapshot,'$.phase') IN ('queued','downloading','paused','interrupted','verifying','install_wait')
                AND context_lost=0 AND cancel_key IS NULL AND denial IS NULL AND permit_ms IS NULL",
             params![device, controller, target.session.to_string(), target.instance.to_string(),
                 target.job_id.to_string(), target.request_key.to_string(), target.release_id, now],
@@ -106,7 +107,7 @@ impl Store {
             "UPDATE game_downloads SET cancel_key=?3
              WHERE device=?1 AND job=?2 AND cancel_key IS NULL AND request_key<>?3 AND permit_ms IS NULL
                AND (json_extract(snapshot,'$.release_id') IN (?4,?5))=?6
-               AND json_extract(snapshot,'$.phase') IN ('downloading','paused','interrupted','verifying')",
+               AND json_extract(snapshot,'$.phase') IN ('queued','downloading','paused','interrupted','verifying','install_wait')",
             params![device, job.to_string(), key.to_string(), link_protocol::game_download::FIXTURE_SETUP, link_protocol::game_download::FIXTURE_UPDATE, install],
         )?;
         Ok(changed == 1 || (install && self.0.query_row(
@@ -139,6 +140,79 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let ok = Self::observe_one(&tx, origin, start, job, review)?;
+        if ok {
+            tx.commit()?;
+        }
+        Ok(ok)
+    }
+
+    // A single WPF admission is one transaction. Never leave a partially registered
+    // batch or infer install intent from the release name or a later status read.
+    pub(crate) fn admit_queue(
+        &mut self,
+        origin: Origin<'_>,
+        jobs: &[(Uuid, &Job, bool)],
+    ) -> Result<bool> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for &(key, job, install) in jobs {
+            if !Self::observe_one(&tx, origin, Some(key), job, None)? {
+                return Ok(false);
+            }
+            tx.execute(
+                "UPDATE game_downloads SET install_intent=?3, queued=1 WHERE device=?1 AND job=?2",
+                params![origin.device, job.job_id.to_string(), install],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub(crate) fn queue_controller(
+        &self,
+        device: &str,
+        job: Uuid,
+        controller: &str,
+        grant: Option<&str>,
+    ) -> Result<bool> {
+        Ok(self.transfer_authorized(device,job,grant)? && self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_downloads WHERE device=? AND job=? AND controller=? AND queued=1)",
+            params![device,job.to_string(),controller],|r| r.get(0))?)
+    }
+
+    pub(crate) fn queue_job(&self, device: &str, job: Uuid) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_downloads WHERE device=? AND job=? AND queued=1)",
+            params![device, job.to_string()],
+            |r| r.get(0),
+        )?)
+    }
+
+    // Only explicit resume by the original registered controller can rebind
+    // an interrupted, pre-permit job. Polls and key replays cannot do this.
+    pub(crate) fn resume_install(&self, origin: Origin<'_>, job: &Job) -> Result<Option<Uuid>> {
+        let key: Option<String> = self.0.query_row(
+            "UPDATE game_downloads SET session=?4, instance=?5, context_lost=0
+             WHERE device=?1 AND job=?2 AND controller=?3 AND queued=1 AND install_intent=1
+             AND management_grant IS ?6 AND permission_revoked=0 AND cancel_key IS NULL
+             AND permit_ms IS NULL AND denial IS NULL AND seq < ?7
+             AND json_extract(snapshot,'$.release_id')=?8
+             AND json_extract(snapshot,'$.phase') IN ('queued','downloading','paused','interrupted','verifying','install_wait')
+             RETURNING request_key",
+            params![origin.device,job.job_id.to_string(),origin.controller,origin.session.to_string(),origin.instance.to_string(),origin.grant,job.seq,job.release_id],
+            |r| r.get(0)).optional()?;
+        Ok(key.map(|key| Uuid::parse_str(&key)).transpose()?)
+    }
+
+    fn observe_one(
+        tx: &Connection,
+        origin: Origin<'_>,
+        start: Option<Uuid>,
+        job: &Job,
+        review: Option<&InstallReview>,
+    ) -> Result<bool> {
         let id = job.job_id.to_string();
         let status = serde_json::to_string(job)?;
         let session = origin.session.to_string();
@@ -147,7 +221,10 @@ impl Store {
             let Some(controller) = origin.controller else {
                 return Ok(false);
             };
-            if job.phase != Phase::Downloading || job.seq != 1 || job.received != 0 || key.is_nil()
+            if !matches!(job.phase, Phase::Downloading | Phase::Queued)
+                || job.seq != 1
+                || job.received != 0
+                || key.is_nil()
             {
                 return Ok(false);
             }
@@ -235,7 +312,6 @@ impl Store {
                 ],
             )?;
         }
-        tx.commit()?;
         Ok(true)
     }
 }
@@ -271,6 +347,62 @@ mod tests {
             version: None,
             starts: 0,
         }
+    }
+
+    #[test]
+    fn queue_admission_is_atomic_and_only_the_original_controller_can_resume() -> Result<()> {
+        let (mut db, device, controller) = registered()?;
+        let origin = Origin {
+            grant: None,
+            device: &device,
+            controller: Some(&controller),
+            session: Uuid::new_v4(),
+            instance: Uuid::new_v4(),
+        };
+        let mut one = initial_job();
+        one.phase = Phase::Queued;
+        let two = initial_job();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        assert!(!db.admit_queue(origin, &[(first, &one, true), (first, &two, false)])?);
+        assert_eq!(db.game_replay(&device, first)?, None);
+        assert!(db.admit_queue(origin, &[(first, &one, true), (second, &two, false)])?);
+        assert!(db.install_intent(&device, one.job_id)?);
+        assert!(!db.install_intent(&device, two.job_id)?);
+        let fresh = Origin {
+            session: Uuid::new_v4(),
+            instance: Uuid::new_v4(),
+            ..origin
+        };
+        one.seq += 1;
+        assert_eq!(
+            db.resume_install(
+                Origin {
+                    controller: Some("other"),
+                    ..fresh
+                },
+                &one
+            )?,
+            None
+        );
+        assert_eq!(
+            db.resume_install(
+                Origin {
+                    grant: Some("other"),
+                    ..fresh
+                },
+                &one
+            )?,
+            None
+        );
+        assert_eq!(db.resume_install(fresh, &one)?, Some(first));
+        assert!(db.observe_game_download(fresh, None, &one, None)?);
+        assert_eq!(db.resume_install(fresh, &one)?, None);
+        assert!(db.record_game_cancel(&device, one.job_id, Uuid::new_v4(), false)?);
+        one.seq += 1;
+        assert_eq!(db.resume_install(fresh, &one)?, None);
+        assert_eq!(db.game_replay(&device, second)?, Some(two.job_id));
+        Ok(())
     }
 
     #[test]

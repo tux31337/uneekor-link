@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 
 namespace UneekorLauncher.Link.GameUpdates;
 
@@ -20,7 +21,7 @@ internal sealed class GameDayJournal(string root, string device, string account,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         bool Started = false, StagingPlan? Plan = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        Files? Staged = null);
+        Files? Staged = null, string? QueueOwner = null, Guid Group = default, bool PcFile = false);
     private static byte[] Scope(string device, string account, string release) =>
         SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { device, account, release }));
     private readonly byte[] scope = Scope(device, account, release);
@@ -35,9 +36,17 @@ internal sealed class GameDayJournal(string root, string device, string account,
 
     private static Entry[] Read(string path, byte[] entropy)
     {
-        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) ||
-            new FileInfo(path).Length is < 1 or > Limit) throw new InvalidDataException();
-        var data = ProtectedData.Unprotect(File.ReadAllBytes(path), entropy, DataProtectionScope.CurrentUser);
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
+        // A catalog scan must not prevent a worker from replacing its checkpoint.
+        byte[] snapshot;
+        using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            var length = file.Length;
+            if (length is < 1 or > Limit) throw new InvalidDataException();
+            snapshot = new byte[(int)length];
+            file.ReadExactly(snapshot);
+        }
+        var data = ProtectedData.Unprotect(snapshot, entropy, DataProtectionScope.CurrentUser);
         var entries = JsonSerializer.Deserialize<Entry[]>(data);
         return entries is { Length: > 0 and <= 512 } ? entries : throw new InvalidDataException();
     }
@@ -97,12 +106,37 @@ internal sealed class GameDayJournal(string root, string device, string account,
             DataProtectionScope.CurrentUser);
         if (data.Length > Limit) throw new InvalidDataException();
         string temp = PathName + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        using (var file = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        var file = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
         {
-            file.Write(data);
-            file.Flush(true);
+            using (file)
+            {
+                file.Write(data);
+                file.Flush(true);
+            }
+            // A Windows reader can keep the old file open for hundreds of ms under load.
+            // Retry only the rename for a bounded 1.06 s under the queue lock. A permanent
+            // failure must still leave the previous journal authoritative.
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Move(temp, PathName, overwrite: true);
+                    return;
+                }
+                catch (Exception error) when (attempt < 8 && error is IOException or UnauthorizedAccessException &&
+                    (error.HResult & 0xffff) is 5 or 32 or 33)
+                {
+                    Thread.Sleep(Math.Min(10 << attempt, 250));
+                }
+            }
         }
-        File.Move(temp, PathName, overwrite: true);
+        catch
+        {
+            try { File.Delete(temp); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     internal void Forget()

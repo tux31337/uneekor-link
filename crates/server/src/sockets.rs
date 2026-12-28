@@ -214,9 +214,14 @@ pub(super) async fn agent(
                 .get(link_protocol::game_trial::CAPABILITY)
                 .is_some_and(|v| v == link_protocol::game_trial::VERSION),
     };
+    let frame_size = if options.downloads.as_ref().is_some_and(|p| p.queue) {
+        8192
+    } else {
+        4096
+    };
     let mut response = ws
-        .max_frame_size(4096)
-        .max_message_size(4096)
+        .max_frame_size(frame_size)
+        .max_message_size(frame_size)
         .on_upgrade(move |socket| agent_session(app, socket, registration, launcher, options));
     if management == ManagementSupport::Games {
         response.headers_mut().insert(
@@ -485,14 +490,22 @@ fn process(
             } else {
                 None
             };
-            session.management.transfer = match &response {
-                Some(FromServer::ManagementRenewal {
-                    job,
-                    approved: true,
-                    ..
-                }) => Some(*job),
-                _ => None,
-            };
+            if job.is_none() || changed {
+                session.management.transfers.clear();
+            }
+            if let Some(job) = job {
+                let active = &mut session.management.transfers;
+                active.retain(|id| *id != job);
+                if matches!(
+                    response,
+                    Some(FromServer::ManagementRenewal { approved: true, .. })
+                ) {
+                    if active.len() == link_protocol::game_download::MAX_QUEUE {
+                        active.remove(0);
+                    }
+                    active.push(job);
+                }
+            }
             if changed {
                 session.software.clear();
                 hub.device_changed(device, &owner)?;

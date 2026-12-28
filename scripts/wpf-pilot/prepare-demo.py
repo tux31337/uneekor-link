@@ -58,6 +58,6 @@ copyfile(windows / "LinkDemo/DemoLayout.cs", link / "DemoLayout.cs")
 copyfile(windows / "LinkDemo/DemoClient.cs", link / "ViewSetupConsent.cs")
 copyfile(windows / "LinkDemo/DemoCache.cs", link / "GameUpdates/DemoCache.cs")
 copyfile(windows / "GameService/Client/RetainedPackage.cs", link / "GameUpdates/RetainedPackage.cs")
-for name in ("GameDayDownload.cs", "GameDayJournal.cs", "PackageDownload.cs", "GameDayRefine.cs", "GameDayRefineClient.cs",
+for name in ("GameDayQueue.cs", "GameDayDownload.cs", "GameDayJournal.cs", "PackageDownload.cs", "GameDayRefine.cs", "GameDayRefineClient.cs",
              "GameDayRefineTask.cs", "GameDayRefinePackage.cs"):
     copyfile(windows / "GameUpdateTrial" / name, link / "GameUpdates" / name)

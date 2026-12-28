@@ -20,7 +20,7 @@ internal sealed partial class GameUpdateJob
         ProductTrial.RefineSetup or ProductTrial.PlusSetup or ProductTrial.GameSetup or ProductTrial.AimySetup or
 #endif
 #if LINK_GAME_SERVICE
-        GameDayPackage.Release or
+        GameDayPackage.Release or AimyPackage.SetupId or
 #if !LINK_PRODUCT_TRIAL
         RefineSetupPackage.Basic or RefineSetupPackage.Plus or
 #endif
@@ -32,7 +32,7 @@ internal sealed partial class GameUpdateJob
         ProductTrial.Matches(plan) ||
 #endif
 #if LINK_GAME_SERVICE
-        RefineClient.GameDaySetup(plan) || RefineClient.UnifiedSetup(plan) ||
+        RefineClient.GameDaySetup(plan) || RefineClient.UnifiedSetup(plan) || RefineClient.Aimy(plan) != null ||
 #endif
         plan is
         { Id: RefinePackage.Release, From: "2.4.2", Version: "2.4.3", Data: not null, Payload: not null } or
@@ -63,6 +63,10 @@ internal sealed partial class GameUpdateJob
     {
         if (Status.Phase == UpdatePhase.Checking && reason == null && InstallerStarted)
             Move(UpdatePhase.Completed, version: release.Target);
+#if LINK_GAME_SERVICE
+        else if (Status.Phase == UpdatePhase.Permitted && !InstallerStarted && reason == "disk_full")
+            Move(UpdatePhase.Stopped, reason);
+#endif
         else if (Status.InstallingOrChecking)
             Move(UpdatePhase.RepairRequired, reason ?? "permit_unconfirmed");
         else Stop(reason ?? "check_failed");
@@ -81,6 +85,12 @@ internal sealed partial class GameUpdateJob
         InstallerStarted = started;
         Status = saved;
         if (saved.InstallingOrChecking) InstallResult("permit_unconfirmed");
+        else if (saved.CanCancel && !started && QueueOwner != null)
+        {
+            if (saved.Reason != null || (saved.Phase is UpdatePhase.InstallWait or UpdatePhase.Verifying && saved.Received != saved.Total))
+                throw new InvalidDataException();
+            if (saved.Phase is not (UpdatePhase.Interrupted or UpdatePhase.Paused)) Move(UpdatePhase.Interrupted);
+        }
         else if (saved.CanCancel && !started) Stop("interrupted");
         else if (!(saved.Phase == UpdatePhase.Completed && started && saved.Version == release.Target && saved.Reason == null ||
             saved.Phase == UpdatePhase.RepairRequired && saved.Reason != null ||
@@ -135,7 +145,7 @@ internal sealed partial class GameDayDownload
             lock (gate)
             {
                 final.Token.ThrowIfCancellationRequested();
-                if (current != job || job.Status.Phase != UpdatePhase.Verifying ||
+                if ((job.QueueOwner == null ? current : installing?.Job) != job || job.Status.Phase != UpdatePhase.Verifying ||
                     reserved?.Invoke() != true || blocked() != null || unavailable || pending != null) return 0;
                 sent = false;
                 pending = new(job.Connection, instance, job.Request, Guid.Parse(job.Key.JobId), job.Key.ReleaseId);
@@ -149,7 +159,7 @@ internal sealed partial class GameDayDownload
                 {
                     final.Token.ThrowIfCancellationRequested();
                     if (!answer.approved || answer.expires_at_ms <= Now || blocked() != null ||
-                        current != job || job.Status.Phase != UpdatePhase.Verifying ||
+                        (job.QueueOwner == null ? current : installing?.Job) != job || job.Status.Phase != UpdatePhase.Verifying ||
                         reserved?.Invoke() != true || unavailable) return 0;
                     // Persist the irreversible boundary before the helper sees a grant.
                     job.Permit();
@@ -189,10 +199,11 @@ internal sealed partial class GameDayDownload
         }
         catch (Exception ex)
         {
-            reason = job.Status.InstallingOrChecking ? "permit_unconfirmed" : ex switch {
+            reason = ex switch {
 #if LINK_GAME_SERVICE
-                GameService.SpaceRequired => "disk_full",
+                GameService.SpaceRequired when !job.InstallerStarted => "disk_full",
 #endif
+                _ when job.Status.InstallingOrChecking => "permit_unconfirmed",
                 InvalidDataException => "file_corrupt",
                 UnauthorizedAccessException => "permission_denied",
                 OperationCanceledException => "interrupted",

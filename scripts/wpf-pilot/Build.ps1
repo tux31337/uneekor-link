@@ -36,7 +36,7 @@ if ($GameUpdateTrial) {
     # Check the exact staged files that the trial will compile, leaving the stock launcher intact.
     Copy-Item -LiteralPath "$root\windows\Shared\AgentPipe.cs" -Destination "$copy\Link\AgentPipe.cs"
     Copy-Item -LiteralPath "$root\windows\GameService\Client\RetainedPackage.cs" -Destination "$copy\Link\GameUpdates\RetainedPackage.cs"
-    foreach ($name in 'GameDayDownload','GameDayJournal','PackageDownload','GameDayRefine','GameDayRefineClient','GameDayRefinePackage','GameDayRefineTask') {
+    foreach ($name in 'GameDayQueue','GameDayDownload','GameDayJournal','PackageDownload','GameDayRefine','GameDayRefineClient','GameDayRefinePackage','GameDayRefineTask') {
         Copy-Item -LiteralPath "$root\windows\GameUpdateTrial\$name.cs" -Destination "$copy\Link\GameUpdates\$name.cs"
     }
     python -B "$PSScriptRoot\check_shared.py" "$copy\Link"

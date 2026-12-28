@@ -104,7 +104,7 @@ impl Support {
 pub(crate) struct Channel {
     support: Support,
     current: Option<Launcher>,
-    pub(crate) transfer: Option<Uuid>,
+    pub(crate) transfers: Vec<Uuid>,
     pub revision: Uuid,
 }
 
@@ -124,7 +124,7 @@ impl Channel {
                 support
             },
             current: None,
-            transfer: None,
+            transfers: Vec::new(),
             revision: Uuid::new_v4(),
         }
     }
@@ -525,20 +525,18 @@ impl Session {
     }
 
     pub(crate) fn recheck_transfer(&mut self, db: &store::Store, device: &str) {
-        let Some(job) = self.management.transfer else {
-            return;
-        };
-        if let Ok(Some(
-            frame @ FromServer::ManagementRenewal {
-                approved: false, ..
-            },
-        )) = self.renewal(db, device, job, now_ms())
-        {
-            self.management.transfer = None;
-            let _ = self.outbound.try_send(frame);
+        for job in self.management.transfers.clone() {
+            if let Ok(Some(
+                frame @ FromServer::ManagementRenewal {
+                    approved: false, ..
+                },
+            )) = self.renewal(db, device, job, now_ms())
+            {
+                self.management.transfers.retain(|id| *id != job);
+                let _ = self.outbound.try_send(frame);
+            }
         }
     }
-
     pub(crate) fn renewal(
         &self,
         db: &store::Store,
@@ -556,6 +554,7 @@ impl Session {
             _ => false,
         };
         Ok(Some(FromServer::ManagementRenewal {
+            queue_session: self.downloads.as_ref().filter(|p| p.queue).map(|_| self.id),
             instance: ctx.instance,
             job,
             approved,

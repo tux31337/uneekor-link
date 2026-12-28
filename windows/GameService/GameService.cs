@@ -20,6 +20,8 @@ internal static class GameService
     internal const string Pipe = Name + ".request.v1", Worker = Name + ".worker.v1";
     internal const string FileName = "UneekorGameService.exe";
     internal sealed class SpaceRequired : IOException { }
+    internal static bool FitsAfterStaging(long required, long image, long data, long free) =>
+        image > 0 && data >= 0 && required > image && required - image > data && free >= required - image - data;
     internal static readonly string Root = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name);
     internal static string Executable => Path.Combine(Root, FileName);

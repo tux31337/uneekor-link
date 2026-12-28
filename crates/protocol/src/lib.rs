@@ -861,6 +861,8 @@ pub struct SoftwareRequest {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromServer {
     ManagementRenewal {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queue_session: Option<Uuid>,
         instance: Uuid,
         job: Uuid,
         approved: bool,
@@ -882,6 +884,12 @@ pub enum FromServer {
         #[serde(skip_serializing_if = "Option::is_none")]
         product_catalog: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        download_details: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queue_owner: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queue_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         trial_session: Option<Uuid>,
         #[serde(skip_serializing_if = "Option::is_none")]
         replay_job_id: Option<Uuid>,
@@ -895,6 +903,10 @@ pub enum FromServer {
         gameday_setup_session: Option<Uuid>,
         #[serde(skip_serializing_if = "Option::is_none")]
         refine_setup_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        aimy_setup_session: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        aimy_update_session: Option<Uuid>,
     },
     GameInstallDecision {
         target: game_download::InstallTarget,

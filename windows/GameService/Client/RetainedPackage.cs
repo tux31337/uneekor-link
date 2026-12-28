@@ -40,6 +40,8 @@ internal sealed record RetainedPackage(string Folder, DownloadCheckpoint Receipt
     internal static bool ApprovedHashes(StagingPlan plan, DownloadCheckpoint receipt)
     {
 #if LINK_GAME_SERVICE
+        if (RefineClient.Aimy(plan) is { } aimy)
+            return receipt.InstallerHash == aimy.ImageHash && receipt.DataHash == aimy.DataHash;
         if (plan.Id == GameDayPackage.Release)
             return RefineClient.GameDaySetup(plan) && receipt.InstallerHash == GameDayPackage.ImageHash &&
                 receipt.DataHash == GameDayPackage.DataHash;
@@ -83,6 +85,20 @@ internal sealed record RetainedPackage(string Folder, DownloadCheckpoint Receipt
         }
         if (damaged || expected != null) throw new InvalidDataException("Invalid retained download");
         return null;
+    }
+
+    // A catalog preview checks the receipt and lengths only. The worker still verifies the contents.
+    internal bool HasFiles(StagingPlan plan)
+    {
+        bool Matches(string name, long size)
+        {
+            string path = Path.Combine(Folder, name);
+            if (!File.Exists(path)) return false;
+            RefinePackage.Plain(path);
+            return new FileInfo(path).Length == size;
+        }
+        return Matches("installer.part", plan.Installer.Size) &&
+            (plan.Data is { } data ? Matches("data.part", data.Size) : !File.Exists(Path.Combine(Folder, "data.part")));
     }
 
     // Installers verify the streams while copying to protected storage. A file-only

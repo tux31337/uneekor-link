@@ -15,6 +15,8 @@ internal static class RefineTask
 #if LINK_GAME_SERVICE
         InstallProduct.GameDay => "Uneekor.Link.GameDaySetup",
         InstallProduct.RefineSetup => "Uneekor.Link.RefineSetup",
+        InstallProduct.AimySetup => "Uneekor.Link.AimySetup",
+        InstallProduct.AimyUpdate => "Uneekor.Link.AimyUpdate",
 #endif
         _ => throw new ArgumentOutOfRangeException(nameof(product))
     };
@@ -25,6 +27,8 @@ internal static class RefineTask
 #if LINK_GAME_SERVICE
         InstallProduct.GameDay => "--gameday",
         InstallProduct.RefineSetup => "--refine-setup",
+        InstallProduct.AimySetup => "--aimy-setup",
+        InstallProduct.AimyUpdate => "--aimy-update",
 #endif
         _ => throw new ArgumentOutOfRangeException(nameof(product))
     };

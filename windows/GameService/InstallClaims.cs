@@ -15,6 +15,9 @@ internal static class InstallClaims
     internal static string? Next(InstallProduct product, Guid? job = null) => product switch {
         InstallProduct.View => NextSetup(ViewPackage.Claim, job),
         InstallProduct.GameDay => NextSetup(GameDayPackage.Claim, job),
+        // A failed or interrupted AIMY run blocks both actions on the same tree.
+        InstallProduct.AimySetup or InstallProduct.AimyUpdate when AimyPackage.CanRegister(product) =>
+            NextSetup(AimyPackage.Claim, job),
         // The existing update receipt is slot zero. Only a confirmed success
         // permits a new, independently authorized setup after removal.
         InstallProduct.RefineSetup => NextSetup(RefinePackage.Claim, job),

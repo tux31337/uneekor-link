@@ -69,6 +69,8 @@ internal static class Setup
 #if LINK_GAME_SERVICE
             InstallProduct.GameDay => "Uneekor GameDay setup for the signed-in launcher",
             InstallProduct.RefineSetup => "Uneekor unified Refine setup for the signed-in launcher",
+            InstallProduct.AimySetup => "Uneekor AIMY setup for the signed-in launcher",
+            InstallProduct.AimyUpdate => "Uneekor AIMY update for the signed-in launcher",
 #endif
             _ => throw new InvalidDataException()
         };

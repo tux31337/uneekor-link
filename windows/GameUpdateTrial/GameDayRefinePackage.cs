@@ -22,6 +22,8 @@ internal enum InstallProduct : byte
 #if LINK_GAME_SERVICE
     GameDay = 3,
     RefineSetup = 4,
+    AimySetup = 5,
+    AimyUpdate = 6,
 #endif
 }
 
@@ -49,6 +51,8 @@ internal sealed record RefinePackage(string PayloadHash, string RunHash)
         InstallProduct.RefinePlus => ".RefinePlus",
         InstallProduct.GameDay => ".GameDay",
         InstallProduct.RefineSetup => ".RefineSetup",
+        InstallProduct.AimySetup => ".AimySetup",
+        InstallProduct.AimyUpdate => ".AimyUpdate",
         _ => throw new InvalidDataException()
     });
 #else

@@ -6,7 +6,7 @@ namespace UneekorLauncher.Link.GameUpdates;
 internal enum UpdatePhase
 {
     Downloading, Paused, Interrupted, Verifying, Permitted, Installing, Checking,
-    Unknown, Stopped, Failed, RepairRequired, RebootRequired, Completed, Downloaded
+    Unknown, Stopped, Failed, RepairRequired, RebootRequired, Completed, Downloaded, Queued, InstallWait
 }
 
 // Only the status crosses the UI boundary. The local binding stays on the PC.
@@ -25,10 +25,11 @@ internal sealed record UpdateStatus(string JobId, string ReleaseId, long Seq, Up
     internal bool Busy => CanCancel || InstallingOrChecking;
     internal string WirePhase => Phase switch {
         UpdatePhase.Permitted => "verifying",
+        UpdatePhase.InstallWait => "install_wait",
         UpdatePhase.RepairRequired => "repair_required",
         _ => Phase.ToString().ToLowerInvariant()
     };
-    internal bool CanCancel => Phase is UpdatePhase.Downloading or UpdatePhase.Paused
+    internal bool CanCancel => Phase is UpdatePhase.Queued or UpdatePhase.InstallWait or UpdatePhase.Downloading or UpdatePhase.Paused
         or UpdatePhase.Interrupted or UpdatePhase.Verifying;
     internal bool CanRetry => Phase == UpdatePhase.Failed || (Phase == UpdatePhase.Stopped && Reason != "session_ended");
 }
@@ -40,7 +41,20 @@ internal sealed record InstallationReport(UpdateKey Key, int? ExitCode, string P
 internal sealed partial class GameUpdateJob
 {
     private readonly UpdateRelease release;
+    internal string? QueueOwner { get; init; }
+    internal Guid Group { get; init; }
     private long downloadingSince = 1;
+
+    internal void Enqueue(bool initial)
+    {
+        if (initial) Status = Status with { Phase = UpdatePhase.Queued };
+        else Move(UpdatePhase.Queued);
+        downloadingSince = Status.Seq;
+    }
+
+    internal void Dequeue() => Move(Status.Received == Status.Total ? UpdatePhase.Verifying : UpdatePhase.Downloading);
+    internal void WaitForInstall() => Move(UpdatePhase.InstallWait);
+    internal void VerifyInstall() => Move(UpdatePhase.Verifying);
     internal UpdateKey Key { get; }
     internal UpdateStatus Status { get; private set; }
 
@@ -82,10 +96,11 @@ internal sealed partial class GameUpdateJob
             saved.Seq < 1 || saved.Seq >= int.MaxValue || saved.Total != Status.Total ||
             saved.Reason != null || saved.Version != null || saved.ObservedAtMs != null ||
             saved.Received < 0 || saved.Received >= saved.Total ||
-            saved.Phase is not (UpdatePhase.Downloading or UpdatePhase.Paused or UpdatePhase.Interrupted))
+            saved.Phase is not (UpdatePhase.Downloading or UpdatePhase.Paused or UpdatePhase.Interrupted) &&
+                !(QueueOwner != null && saved.Phase == UpdatePhase.Queued))
             return false;
         Status = saved;
-        if (saved.Phase == UpdatePhase.Downloading) Move(UpdatePhase.Interrupted);
+        if (saved.Phase is UpdatePhase.Downloading or UpdatePhase.Queued) Move(UpdatePhase.Interrupted);
         return true;
     }
 
@@ -111,7 +126,9 @@ internal sealed partial class GameUpdateJob
     internal void Pause(long seq, bool interrupted)
     {
         // A tap can cross another chunk in the same transfer, but never a pause/resume cycle.
-        if (Status.Phase == UpdatePhase.Downloading && seq >= downloadingSince && seq <= Status.Seq)
+        if ((Status.Phase is UpdatePhase.Downloading or UpdatePhase.Queued or UpdatePhase.InstallWait ||
+             (interrupted && QueueOwner != null && Status.Phase == UpdatePhase.Verifying)) &&
+            seq >= downloadingSince && seq <= Status.Seq)
             Move(interrupted ? UpdatePhase.Interrupted : UpdatePhase.Paused);
     }
 

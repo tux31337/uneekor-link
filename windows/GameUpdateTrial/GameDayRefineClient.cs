@@ -57,18 +57,18 @@ internal sealed partial class GameDayDownload
     {
         lock (gate)
         {
-            if (unavailable || ended.IsCancellationRequested || current?.Status.Busy == true ||
+            if (unavailable || ended.IsCancellationRequested || Busy ||
                 current?.Status.Phase == UpdatePhase.RepairRequired)
                 return null;
             var cached = accepted.Values.FirstOrDefault(entry =>
-                entry.Job.Status.Phase == UpdatePhase.Downloaded &&
-                entry.Job.Plan is { } plan && DesktopPackage.Matches(plan, view, url, version)).Job;
+                entry.Job.Plan is { } plan && DesktopPackage.Matches(plan, view, url, version) &&
+                HasStagedSource(entry.Job)).Job;
             if (cached == null) return null;
             return new DesktopPackage(view, async (destination, stop) => {
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop, ended);
                 lock (gate)
                 {
-                    if (current?.Status.Busy == true || unavailable) throw new InvalidDataException();
+                    if (Busy || unavailable) throw new InvalidDataException();
                     journal.CheckRoot();
                 }
                 var source = RetainedPackage.Find(registration, cached.Plan!, root, RetainedRoot, cached.StagedFiles)?.Folder
@@ -84,6 +84,18 @@ internal sealed class RefineClient : ICatalogInstaller
 {
 #if LINK_GAME_SERVICE
     internal RefineSetupParts? SetupParts { get; init; }
+
+    internal static AimyPackage? Aimy(StagingPlan? plan)
+    {
+        if (plan?.Id is not (AimyPackage.SetupId or AimyPackage.UpdateId)) return null;
+        var package = AimyPackage.Reviewed(plan.Id == AimyPackage.SetupId ? InstallProduct.AimySetup : InstallProduct.AimyUpdate);
+        if (package == null || plan.From != (package.Previous?.Version ?? "") || plan.Version != AimyPackage.Target ||
+            !PackageDownload.Allowed(plan.Image) || plan.Image.AbsoluteUri != package.Url ||
+            plan.Payload?.AbsoluteUri != package.Url[..^4] + ".nsisbin" ||
+            plan.Installer.Size != package.ImageSize || plan.Data?.Size != package.DataSize ||
+            plan.Installer.ETag != package.ImageTag || plan.Data.ETag != package.DataTag) return null;
+        return package;
+    }
 
     internal static bool UnifiedSetup(StagingPlan? plan) => plan is {
         Id: RefineSetupPackage.Basic or RefineSetupPackage.Plus, From: "", Version: RefineSetupPackage.Version,
@@ -120,6 +132,7 @@ internal sealed class RefineClient : ICatalogInstaller
         RefinePackage.Release => InstallProduct.RefinePlus,
 #if LINK_GAME_SERVICE
         GameDayPackage.Release => InstallProduct.GameDay,
+        AimyPackage.SetupId or AimyPackage.UpdateId when Aimy(plan) is { } aimy => aimy.Product,
         RefineSetupPackage.Basic or RefineSetupPackage.Plus => InstallProduct.RefineSetup,
 #endif
         _ => throw new InvalidDataException()
@@ -157,6 +170,11 @@ internal sealed class RefineClient : ICatalogInstaller
             RefinePackage.Plain(RefinePackage.Helper);
 #if LINK_GAME_SERVICE
             if (product == InstallProduct.GameDay) return GameDayPackage.Ready();
+            if (Aimy(plan) is { } aimy)
+            {
+                RefineTask.Approved(product);
+                return aimy.Ready();
+            }
 #endif
             if (!DesktopPackage.Matches(plan, view, plan.Image.AbsoluteUri, plan.Version)) return false;
             if (!view) RefinePackage.Load();
@@ -221,6 +239,11 @@ internal sealed class RefineClient : ICatalogInstaller
         if (product == InstallProduct.View)
             await Transfer(folder, "installer.part", pipe, ViewPackage.ViewSize, ViewPackage.ViewHash, timeout.Token);
 #if LINK_GAME_SERVICE
+        else if (Aimy(plan) is { } aimy)
+        {
+            await Transfer(folder, "installer.part", pipe, aimy.ImageSize, aimy.ImageHash, timeout.Token);
+            await Transfer(folder, "data.part", pipe, aimy.DataSize, aimy.DataHash, timeout.Token);
+        }
         else if (product == InstallProduct.GameDay)
         {
             await Transfer(folder, "installer.part", pipe, GameDayPackage.ImageSize, GameDayPackage.ImageHash, timeout.Token);
@@ -241,12 +264,18 @@ internal sealed class RefineClient : ICatalogInstaller
         }
         var receipt = new byte[16];
         await pipe.ReadExactlyAsync(receipt, timeout.Token);
+#if LINK_GAME_SERVICE
+        if (new Guid(receipt) == Guid.Empty) throw new GameService.SpaceRequired();
+#endif
         if (new Guid(receipt) != job) throw new InvalidDataException();
         var deadline = await permit();
         if (deadline <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return -1;
         await pipe.WriteAsync(BitConverter.GetBytes(deadline), stop);
         // Cancellation after the permit cannot unwind an external installer.
         await pipe.ReadExactlyAsync(receipt, CancellationToken.None);
+#if LINK_GAME_SERVICE
+        if (new Guid(receipt) == Guid.Empty) throw new GameService.SpaceRequired();
+#endif
         if (new Guid(receipt) != job) throw new InvalidDataException();
         started();
         var code = new byte[4];

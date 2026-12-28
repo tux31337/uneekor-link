@@ -71,7 +71,7 @@ internal static class ServiceRegistration
         dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
         scheduler.Connect();
         object folder = scheduler.GetFolder(@"\");
-        var products = Enum.GetValues<InstallProduct>();
+        var products = Enum.GetValues<InstallProduct>().Where(AimyPackage.CanRegister).ToArray();
         if (Path.Exists(GameService.Root) || products.Any(product => Setup.Find(folder, RefinePackage.TaskName(product)) != null))
             return 13;
 
@@ -157,7 +157,8 @@ internal static class ServiceRegistration
         dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
         scheduler.Connect();
         object folder = scheduler.GetFolder(@"\");
-        var actions = new[] { InstallProduct.GameDay, InstallProduct.RefineSetup };
+        var actions = Enum.GetValues<InstallProduct>().Where(p =>
+            p is not (InstallProduct.View or InstallProduct.RefinePlus) && AimyPackage.CanRegister(p));
         var missing = new List<InstallProduct>();
         foreach (var product in actions)
         {

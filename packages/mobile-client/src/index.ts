@@ -54,7 +54,18 @@ export interface Device {
 
 export type DownloadProduct = 'gameday' | 'view' | 'refine' | 'refine_plus' | 'aimy';
 
+export interface DownloadStorage {
+    total: number;
+    reusable: number;
+    download_required: number;
+    download_free: number;
+    install_required?: number;
+    install_free?: number;
+    same_volume: boolean;
+}
+
 export interface DownloadOffer {
+    storage?: DownloadStorage;
     product: DownloadProduct;
     state: 'setup' | 'update' | 'current' | 'downloaded' | 'license_required' | 'check_failed';
     release_id: string | null;
@@ -104,6 +115,8 @@ export type RefineSetup = {
     release_id: 'refine-release-setup-2.4.3' | 'refine_plus-release-setup-2.4.3';
 };
 export type RefineUpdate = { action: 'update'; request_key: string; release_id: 'refine_plus-release-update-2.4.3' };
+export type AimySetup = { action: 'setup'; request_key: string; release_id: 'aimy-release-setup-0.1.22' };
+export type AimyUpdate = { action: 'update'; request_key: string; release_id: 'aimy-release-update-0.1.22' };
 type TrialRelease<K extends 'setup' | 'update'> =
     | `${'refine' | 'refine_plus'}-release-${K}-2.4.3`
     | `view-release-${K}-2026.7.30`
@@ -112,15 +125,27 @@ type TrialRelease<K extends 'setup' | 'update'> =
 export type ProductTrialRequest = {
     [K in 'setup' | 'update']: { action: K; request_key: string; release_id: TrialRelease<K> };
 }['setup' | 'update'];
+export type DownloadBatch = {
+    action: 'enqueue';
+    items: (Extract<GameInstallRequest, {action: 'start'}> | RefineUpdate | RefineSetup | ViewSetup | GameDaySetup | AimySetup | AimyUpdate | ProductTrialRequest)[];
+};
+export type QueueJob = Omit<NonNullable<GameInstall['job']>, 'phase'> & {
+    phase: NonNullable<GameInstall['job']>['phase'] | 'downloaded' | 'queued' | 'install_wait';
+    job_action: 'start' | 'setup' | 'update';
+};
 export type SoftwareDownload = Omit<GameDownload, 'release_id' | 'total' | 'job' | 'install_supported' | 'simulated'> & {
     install_supported: boolean;
     setup_release?: ViewSetup['release_id'];
     gameday_setup_release?: GameDaySetup['release_id'];
+    aimy_setup_release?: AimySetup['release_id'];
+    aimy_update_release?: AimyUpdate['release_id'];
     refine_setup_release?: RefineSetup['release_id'];
     refine_setup_blocked?: 'service_unavailable' | 'previous_install' | 'install_conflict' | 'software_running' | 'release_changed';
     update_release?: RefineUpdate['release_id'];
-    job: GameDownload['job'] | GameInstall['job'];
+    job: GameDownload['job'] | GameInstall['job'] | Omit<QueueJob, 'job_action'>;
+    queue?: QueueJob[];
     catalog?: DownloadCatalog;
+    job_action?: 'start' | 'setup' | 'update';
     release_id: string | null;
     total: number | null;
 } & ({ simulated: false; trial_releases?: never } | { simulated: true; trial_releases: ProductTrialRequest['release_id'][] });
@@ -539,7 +564,11 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
             headers['Link-View-Setup'] = '1';
             headers['Link-GameDay-Setup'] = '1';
             headers['Link-Refine-Setup'] = '1';
+            headers['Link-Aimy-Setup'] = '1';
+            headers['Link-Aimy-Update'] = '1';
             headers['Link-Product-Catalog'] = '1';
+            headers['Link-Download-Details'] = '1';
+            headers['Link-Download-Queue'] = '1';
         }
         if (prefix !== '/pilot' && (path === '/v1/devices' || path.includes('/gameday-update') || path.startsWith('/v1/commands'))) headers['Link-Protocol'] = version;
         if (prefix !== '/pilot' && path === '/v1/devices') headers['Link-Game-Stop'] = '8';
@@ -680,7 +709,7 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         gameDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest, permissionRevision?: string) =>
             request<GameDownload>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-update',
                 control, control ? 'POST' : 'GET', controllerToken, permissionRevision),
-        softwareDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest | RefineUpdate | RefineSetup | ViewSetup | GameDaySetup | ProductTrialRequest, permissionRevision?: string) =>
+        softwareDownload: (deviceId: string, controllerToken: string, control?: GameInstallRequest | RefineUpdate | RefineSetup | ViewSetup | GameDaySetup | AimySetup | AimyUpdate | ProductTrialRequest | DownloadBatch, permissionRevision?: string) =>
             request<SoftwareDownload>('/v1/devices/' + encodeURIComponent(deviceId) + '/gameday-update?catalog=true',
                 control, control ? 'POST' : 'GET', controllerToken, permissionRevision),
         gameInstall: (deviceId: string, controllerToken: string, control?: GameInstallRequest, permissionRevision?: string) =>

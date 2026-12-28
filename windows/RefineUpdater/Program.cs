@@ -27,6 +27,7 @@ internal static class Program
 #if LINK_GAME_SERVICE
             InstallProduct.GameDay => GameDayPackage.Ready(),
             InstallProduct.RefineSetup => RefineSetupPackage.Ready(),
+            InstallProduct.AimySetup or InstallProduct.AimyUpdate => AimyPackage.Reviewed(product)?.Ready() == true,
 #endif
             InstallProduct.RefinePlus => RefinePackage.Registered(false) &&
                 RefinePackage.Installed(false, RefinePackage.OldHash) && !RefinePackage.Busy(),
@@ -60,6 +61,8 @@ internal static class Program
 #if LINK_GAME_SERVICE
                 ["--gameday"] => InstallProduct.GameDay,
                 ["--refine-setup"] => InstallProduct.RefineSetup,
+                ["--aimy-setup"] => InstallProduct.AimySetup,
+                ["--aimy-update"] => InstallProduct.AimyUpdate,
                 [] => InstallProduct.RefinePlus,
                 _ => throw new ArgumentException()
 #else
@@ -83,6 +86,8 @@ internal static class Program
             RefineTask.Approved(product, running: true);
             Deployment.Verify();
 #if LINK_GAME_SERVICE
+            var aimy = AimyPackage.Reviewed(product);
+            if (!AimyPackage.CanRegister(product)) return 2;
             // A scheduled action has no independent authority. Match the live SCM
             // dispatch to the exact desktop process, product and job before staging.
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -102,6 +107,7 @@ internal static class Program
             var required = product switch {
                 InstallProduct.GameDay => GameDayPackage.Required,
                 InstallProduct.RefineSetup => RefineSetupPackage.Required,
+                InstallProduct.AimySetup or InstallProduct.AimyUpdate => aimy!.Required,
                 _ => DemoStorage.Required(view, layout)
             };
             if (drive.AvailableFreeSpace < required)
@@ -138,6 +144,7 @@ internal static class Program
 #if LINK_GAME_SERVICE
                 InstallProduct.GameDay => (GameDayPackage.Image, "Uneekor GameDay Setup", "/S /D=" + GameDayPackage.Game),
                 InstallProduct.RefineSetup => (RefineSetupPackage.Image, "Uneekor REFINE+ Setup", "/S /D=" + RefinePackage.Game),
+                InstallProduct.AimySetup or InstallProduct.AimyUpdate => (aimy!.Image, aimy.Description, aimy.Arguments),
 #endif
                 _ => throw new InvalidDataException()
             };
@@ -147,6 +154,11 @@ internal static class Program
             {
                 if (view) await Stage(pipe, image, ViewPackage.ViewSize, ViewPackage.ViewHash, timeout.Token);
 #if LINK_GAME_SERVICE
+                else if (aimy != null)
+                {
+                    await Stage(pipe, image, aimy.ImageSize, aimy.ImageHash, timeout.Token);
+                    await Stage(pipe, data, aimy.DataSize, aimy.DataHash, timeout.Token);
+                }
                 else if (product == InstallProduct.GameDay)
                 {
                     await Stage(pipe, image, GameDayPackage.ImageSize, GameDayPackage.ImageHash, timeout.Token);
@@ -171,12 +183,27 @@ internal static class Program
 #if LINK_INTERNAL_DEMO || LINK_GAME_SERVICE
                 if (refine) DemoStorage.CheckTree(RefinePackage.Game);
 #endif
+#if LINK_GAME_SERVICE
+                // The protected copy already occupies space. Do not count it twice.
+                // Guid.Empty can never acknowledge a job and explicitly means no start.
+                async Task<bool> SpaceAvailable()
+                {
+                    if (GameService.FitsAfterStaging(required, imageLock.Length, dataLock?.Length ?? 0,
+                            drive.AvailableFreeSpace)) return true;
+                    await pipe.WriteAsync(Guid.Empty.ToByteArray(), timeout.Token);
+                    return false;
+                }
+                if (!await SpaceAvailable()) return 3;
+#endif
                 await pipe.WriteAsync(job, timeout.Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 var bytes = new byte[8];
                 await pipe.ReadExactlyAsync(bytes, timeout.Token);
                 var expires = BitConverter.ToInt64(bytes);
                 CheckPc(product);
+#if LINK_GAME_SERVICE
+                if (!await SpaceAvailable()) return 3;
+#endif
                 long remaining = expires - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (remaining is <= 0 or > 4000) return 7;
                 // A crash after this marker always requires inspection on the PC.
@@ -203,13 +230,19 @@ internal static class Program
 #if LINK_GAME_SERVICE
                         InstallProduct.GameDay => GameDayPackage.Installed(),
                         InstallProduct.RefineSetup => RefineSetupPackage.Installed(),
+                        InstallProduct.AimySetup or InstallProduct.AimyUpdate => aimy!.Installed(),
 #endif
                         _ => false
                     });
                     if (installed)
                     {
 #if LINK_GAME_SERVICE
-                        if (product == InstallProduct.GameDay)
+                        if (aimy != null)
+                        {
+                            InstallerTrust.Verify(AimyPackage.Main);
+                            InstallerTrust.Verify(AimyPackage.Shipping);
+                        }
+                        else if (product == InstallProduct.GameDay)
                         {
                             InstallerTrust.Verify(GameDayPackage.Main);
                             InstallerTrust.Verify(GameDayPackage.Shipping);

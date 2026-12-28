@@ -12,11 +12,14 @@ using System.Threading.Tasks;
 namespace UneekorLauncher.Link.GameUpdates;
 
 internal sealed record DownloadRequest(string action, Guid request_key, Guid? job_id = null,
-    long? seq = null, string? release_id = null);
+    long? seq = null, string? release_id = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    DownloadRequest[]? items = null);
 internal sealed record DownloadCall(Guid call_id, string device_id, Guid instance, string requester_tag,
     long expires_at_ms, DownloadRequest? request, bool review_supported = false, Guid? replay_job_id = null, bool catalog = false,
     Guid? update_session = null, Guid? setup_session = null, Guid? gameday_setup_session = null,
-    Guid? trial_session = null, Guid? refine_setup_session = null)
+    Guid? trial_session = null, Guid? refine_setup_session = null,
+    Guid? aimy_setup_session = null, Guid? aimy_update_session = null, string? queue_owner = null, Guid? queue_session = null)
 {
     internal Guid? InstallSession => request?.action switch {
 #if LINK_PRODUCT_TRIAL
@@ -24,12 +27,26 @@ internal sealed record DownloadCall(Guid call_id, string device_id, Guid instanc
 #endif
 #if LINK_GAME_SERVICE
         "setup" when request.release_id == GameDayPackage.Release => gameday_setup_session,
+        "setup" when request.release_id == AimyPackage.SetupId => aimy_setup_session,
+        "update" when request.release_id == AimyPackage.UpdateId => aimy_update_session,
         "setup" when request.release_id is RefineSetupPackage.Basic or RefineSetupPackage.Plus => refine_setup_session,
 #endif
         "setup" when request.release_id == ViewPackage.ViewRelease => setup_session,
         "update" when request.release_id == RefinePackage.Release => update_session,
         _ => null
     };
+}
+
+internal sealed record DownloadStorage(long total, long reusable, long download_required, long download_free,
+    bool same_volume, long? install_required, long? install_free)
+{
+    internal const long Reserve = 256L * 1024 * 1024;
+
+    // A retained package or the Refine Setup prefix streams directly into the service.
+    // Download-only always materializes a full cache unless the entire pair is retained.
+    internal static bool Fits(long staging, long free, long install, long installFree, bool sameVolume) =>
+        (staging == 0 || free >= checked(staging + Reserve)) &&
+        installFree >= checked(install + (sameVolume ? staging : 0));
 }
 
 // One login, one registered PC. An HTTP/pipe timeout is not the lifetime of a transfer.
@@ -51,12 +68,23 @@ internal sealed partial class GameDayDownload(string root, string registration, 
     // or a recoverable, unfinished download belongs on the launcher cards.
     private GameUpdateJob? visible;
     private string? lastPhase;
-    internal UpdateStatus? LauncherStatus { get { lock (gate) return visible == current ? visible?.Status : null; } }
+    internal UpdateStatus? LauncherStatus { get { lock (gate) return lanes.Count > 0 ? Foreground?.Status : visible == current ? visible?.Status : null; } }
     internal Action<UpdateStatus>? LauncherPhaseChanged { get; init; }
     private CancellationTokenSource? transfer;
     private Task worker = Task.CompletedTask;
-    internal UpdateStatus? Current { get { lock (gate) return current?.Status; } }
-    internal Task WhenIdle { get { lock (gate) return worker; } }
+    internal UpdateStatus? Current { get { lock (gate) return Foreground?.Status; } }
+    internal Task WhenIdle { get { lock (gate) return worker.IsCompleted ? worker : Drain(); } }
+
+    private async Task Drain()
+    {
+        while (true)
+        {
+            Task pendingWork;
+            lock (gate) pendingWork = worker;
+            await pendingWork;
+            lock (gate) if (pendingWork == worker) return;
+        }
+    }
 #if LINK_GAME_SERVICE
     internal string RetainedRoot { get; init; } = RetainedPackage.Root;
 #else
@@ -75,8 +103,25 @@ internal sealed partial class GameDayDownload(string root, string registration, 
             saved with { Id = plan.Id } == plan;
     }
 
+    // Cleaning up a job folder leaves its receipt in the journal for replay.
+    // That receipt alone must not hide a fresh download or bind an install to a missing source.
+    private bool HasStagedSource(GameUpdateJob job)
+    {
+        if (job.Status.Phase != UpdatePhase.Downloaded || job.Plan is not { } plan) return false;
+        if (job.StagedFiles?.Shared != true) return Directory.Exists(Path.Combine(root, job.Key.JobId));
+        try
+        {
+            return RetainedPackage.Find(registration, plan, root, RetainedRoot) != null;
+        }
+        catch (Exception error) when (CacheError(error))
+        {
+            // A damaged source still goes through the worker's integrity checks.
+            return true;
+        }
+    }
+
     private GameUpdateJob? Staged(StagingPlan plan) => accepted.Values.Select(entry => entry.Job).FirstOrDefault(job =>
-        job.Status.Phase == UpdatePhase.Downloaded && job.Plan is { } saved && SamePackage(saved, plan));
+        job.Plan is { } saved && SamePackage(saved, plan) && HasStagedSource(job));
 
     internal DownloadOffer Offer(DownloadChoice choice)
     {
@@ -87,11 +132,88 @@ internal sealed partial class GameDayDownload(string root, string registration, 
         }
     }
 
+    internal string? JobAction(string id)
+    {
+        lock (gate)
+        {
+            var job = lanes.FirstOrDefault(l => l.Job.Key.JobId == id)?.Job ?? current;
+            if (job == null || job.Key.JobId != id) return null;
+            return job.UpdateIntent ? (GameUpdateJob.SetupRelease(job.Key.ReleaseId) ? "setup" : "update") : "start";
+        }
+    }
+
+    private static long InstallBytes(StagingPlan plan)
+    {
+#if LINK_GAME_SERVICE
+        if (plan.Id == GameDayPackage.Release) return GameDayPackage.Required;
+        if (RefineClient.Aimy(plan) is { } aimy) return aimy.Required;
+        if (RefineClient.UnifiedSetup(plan)) return RefineSetupPackage.Required;
+        using var layout = typeof(GameDayDownload).Assembly.GetManifestResourceStream("refine-space.json")
+            ?? throw new InvalidDataException("Missing install layout");
+        return DemoStorage.Required(plan.Id == ViewPackage.ViewRelease, layout);
+#elif LINK_PRODUCT_TRIAL
+        return ProductTrial.Matches(plan) ? plan.Installer.Size + (plan.Data?.Size ?? 0) : 0;
+#else
+        return 0;
+#endif
+    }
+
+    private DownloadStorage Storage(StagingPlan plan, long reusable, bool install)
+    {
+        long total = checked(plan.Installer.Size + (plan.Data?.Size ?? 0));
+        var drive = new DriveInfo(Path.GetPathRoot(root)!);
+        var free = drive.AvailableFreeSpace;
+        var destination = new DriveInfo(Path.GetPathRoot(RefinePackage.Root)!);
+        bool same = string.Equals(drive.Name, destination.Name, StringComparison.OrdinalIgnoreCase);
+        long required = install ? InstallBytes(plan) : 0;
+        return new(total, reusable, reusable == total ? 0 : checked(total + DownloadStorage.Reserve),
+            free, same, required > 0 ? required : null, required > 0 ? (same ? free : destination.AvailableFreeSpace) : null);
+    }
+
+    internal object Describe(DownloadOffer offer, StagingPlan? plan, bool install)
+    {
+        if (plan == null || offer.release_id != plan.Id) return offer;
+        try
+        {
+            var retained = RetainedPackage.Find(registration, plan, root, RetainedRoot);
+            long reusable = retained?.HasFiles(plan) == true ? plan.Installer.Size + (plan.Data?.Size ?? 0) : 0;
+#if LINK_GAME_SERVICE
+            if (retained == null && RefineClient.UnifiedSetup(plan) &&
+                RetainedPackage.SetupPrefix(registration, root, RetainedRoot) is { } prefix &&
+                new FileInfo(prefix.Path).Length == RefinePackage.DataSize)
+                reusable = RetainedPackage.SharedBytes;
+#endif
+            var storage = Storage(plan, reusable, install);
+            return new { offer.product, offer.state, offer.release_id, offer.version, storage };
+        }
+        catch (Exception error) when (CacheError(error))
+        {
+            // A missing preview is not a grant. Normal validation still runs on every explicit request.
+            return offer;
+        }
+    }
+
     internal void EndSession(bool shutdown = false)
     {
         lock (gate)
         {
             if (current == null || !loaded || unavailable) return;
+            if (lanes.Count != 0)
+            {
+                // Shutdown can precede the login token being signalled. A worker
+                // closing its files must not wake the next queued job in between.
+                closing = true;
+                queueTimer?.Dispose();
+                waiting.Clear();
+                installs.Clear();
+                foreach (var lane in lanes)
+                {
+                    lane.Stop?.Cancel();
+                    if (!shutdown && lane.Job.Status.CanCancel) lane.Job.Stop("session_ended");
+                }
+                try { Remember(); } catch (Exception e) when (CacheError(e)) { unavailable = true; }
+                return;
+            }
             transfer?.Cancel();
             if (shutdown || !current.Status.CanCancel) return;
             // Cancel a catalog rehash without marking the retained source for cleanup.
@@ -126,21 +248,23 @@ internal sealed partial class GameDayDownload(string root, string registration, 
 
     private void Remember()
     {
-        if (unavailable || (ended.IsCancellationRequested && current?.UpdateIntent != true)) return;
+        if (unavailable || (lanes.Count == 0 && ended.IsCancellationRequested && current?.UpdateIntent != true)) return;
         try
         {
             journal.Save(accepted.Values.GroupBy(x => x.Job).Select(group =>
                 new GameDayJournal.Entry(group.Key.Key, group.Key.Status, group.Select(x => x.Request).ToArray(),
-                    group.Key.InstallerStarted, group.Key.Plan, group.Key.StagedFiles))
+                    group.Key.InstallerStarted, group.Key.Plan, group.Key.StagedFiles, group.Key.QueueOwner, group.Key.Group, pcFiles.Contains(group.Key.Key.JobId)))
                 .ToArray());
         }
         catch (Exception error) when (CacheError(error))
         {
             unavailable = true;
             transfer?.Cancel();
+            foreach (var lane in lanes) lane.Stop?.Cancel();
             throw;
         }
-        if (visible == current) PublishPhase();
+        if (lanes.Count != 0) PublishQueue();
+        else if (visible == current) PublishPhase();
     }
 
     // The 500 ms progress timer can miss short phases, especially when reusing files.
@@ -164,28 +288,53 @@ internal sealed partial class GameDayDownload(string root, string registration, 
                 key.User != user || key.ReleaseId != (entry.Plan?.Id ?? Release) || !Guid.TryParseExact(key.Session, "D", out _) ||
                 !Guid.TryParseExact(key.JobId, "D", out var id) || id == Guid.Empty || !jobs.Add(key.JobId) ||
                 entry.Requests is not [{ action: "start" or "update" or "setup" }, ..] || entry.Requests[0].release_id != key.ReleaseId ||
-                (current != null && current.Status.Phase is not (UpdatePhase.Stopped or UpdatePhase.Downloaded or UpdatePhase.Completed)))
+                (entry.QueueOwner != null && (entry.Plan == null || entry.Group == Guid.Empty || entry.QueueOwner.Length != 64)) ||
+                (current != null && current.QueueOwner == null && current.Status.Phase is not (UpdatePhase.Stopped or UpdatePhase.Downloaded or UpdatePhase.Completed)))
                 throw new InvalidDataException();
-            current = new GameUpdateJob(key, entry.Plan?.Target ?? Target) { Plan = entry.Plan };
+            current = new GameUpdateJob(key, entry.Plan?.Target ?? Target) { Plan = entry.Plan, QueueOwner = entry.QueueOwner, Group = entry.Group };
+            if (entry.PcFile)
+            {
+                if (entry.QueueOwner == null || entry.Requests[0].action != "start") throw new InvalidDataException();
+                pcFiles.Add(key.JobId);
+            }
             if (entry.Requests[0].action is "update" or "setup")
             {
                 if ((entry.Requests[0].action == "setup") != GameUpdateJob.SetupRelease(key.ReleaseId))
                     throw new InvalidDataException();
                 current.RestoreInstall(entry.Status, entry.Started);
+                if (entry.QueueOwner != null && !entry.Started) current.BindUpdate(Guid.Empty, entry.Requests[0].request_key, null);
             }
             else
             {
-                if (entry.Started || !current.RestoreStaging(entry.Status, historical: entry != entries[^1]))
+                if (entry.Started || !current.RestoreStaging(entry.Status, historical: entry != entries[^1] || entry.QueueOwner != null))
                     throw new InvalidDataException();
                 current.StagedFiles = entry.Staged;
             }
+            if (entry.QueueOwner != null && entry.Group == entries[^1].Group)
+            {
+                if (entry.QueueOwner != entries[^1].QueueOwner) throw new InvalidDataException();
+                var prior = lanes.FirstOrDefault(l => ProductKey(l.Job.Key.ReleaseId) == ProductKey(key.ReleaseId));
+                if (prior != null)
+                {
+                    if (prior.Job.Status.Busy) throw new InvalidDataException();
+                    lanes.Remove(prior);
+                }
+                lanes.Add(new(current));
+            }
             foreach (var request in entry.Requests)
             {
-                if (request == null || request.request_key == Guid.Empty || accepted.Count >= 513 ||
+                if (request == null || request.request_key == Guid.Empty || accepted.Count >= 517 ||
                     !accepted.TryAdd(request.request_key, (request, current))) throw new InvalidDataException();
             }
         }
         if (current == null) return;
+        if (lanes.Count > 0)
+        {
+            foreach (var lane in lanes.Where(l => l.Job.Status.Phase == UpdatePhase.Verifying))
+                BeginInspection(lane);
+            Remember();
+            return;
+        }
         // A GET rehashes locally. Keep the last complete receipt on disk until
         // the inspection finishes, even if the login changes mid-read.
         if (current.Status.Phase == UpdatePhase.Verifying)
@@ -202,7 +351,7 @@ internal sealed partial class GameDayDownload(string root, string registration, 
     internal async Task<JsonElement> HandleAsync(DownloadCall call, CancellationToken token)
     {
         var result = Handle(call);
-        if (!call.review_supported || !result.TryGetProperty("job", out var status) ||
+        if (result.TryGetProperty("queue", out _) || !call.review_supported || !result.TryGetProperty("job", out var status) ||
             status.ValueKind != JsonValueKind.Object || status.GetProperty("release_id").GetString() != Release) return result;
         // Only the original transfer may submit a review. Replays and queries
         // after process loss use the service's read-only operation, even on a miss.
@@ -226,11 +375,13 @@ internal sealed partial class GameDayDownload(string root, string registration, 
         return JsonSerializer.SerializeToElement(new { job = status, install_review = reason });
     }
 
-    internal JsonElement Handle(DownloadCall call)
+    internal JsonElement Handle(DownloadCall call) => Handle(call, false);
+
+    private JsonElement Handle(DownloadCall call, bool local)
     {
         lock (gate)
         {
-            if (ended.IsCancellationRequested || call.device_id != registration || call.instance != instance ||
+            if (closing || ended.IsCancellationRequested || call.device_id != registration || call.instance != instance ||
                 call.expires_at_ms <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return Error("unavailable");
             // A loopback grant must never reach the Windows installer, even in the pilot build.
 #if LINK_PRODUCT_TRIAL
@@ -243,6 +394,18 @@ internal sealed partial class GameDayDownload(string root, string registration, 
             try
             {
                 if (!loaded) Restore();
+                if (call.catalog && call.queue_owner is { Length: 64 } owner && (local || call.queue_session != null) &&
+                    (lanes.Count != 0 || current?.Status.Busy != true))
+                    return QueueCall(call, owner, local);
+                if (call.request?.action == "enqueue") return Error("unsupported_action");
+                if (lanes.Count != 0)
+                {
+                    if (call.request == null) return Snapshot(null);
+                    if (Busy || call.request.action is not ("start" or "setup" or "update") ||
+                        accepted.ContainsKey(call.request.request_key)) return Error("update_in_progress");
+                    lanes.Clear();
+                    current = null;
+                }
                 if (call.replay_job_id is Guid replay &&
                     (call.request is not { action: "start" or "update" or "setup" } retry ||
                      !accepted.TryGetValue(retry.request_key, out var saved) || saved.Job.Key.JobId != replay.ToString()))
@@ -263,10 +426,19 @@ internal sealed partial class GameDayDownload(string root, string registration, 
     {
         lock (gate)
         {
-            if (unavailable || ended.IsCancellationRequested || current?.Status.JobId != displayed.JobId ||
+            if (unavailable || closing || ended.IsCancellationRequested ||
                 action is not ("pause" or "resume" or "cancel")) return;
             try
             {
+                if (lanes.Count > 0)
+                {
+                    var lane = lanes.FirstOrDefault(l => l.Job.Key.JobId == displayed.JobId);
+                    if (lane == null || (action == "resume" && !CanResumeQueue(displayed.JobId))) return;
+                    QueueControl(lane, new(action, Guid.NewGuid(), Guid.Parse(displayed.JobId), action == "cancel" ? null : displayed.Seq),
+                        lane.Job.Connection == Guid.Empty ? null : lane.Job.Connection);
+                    return;
+                }
+                if (current?.Status.JobId != displayed.JobId) return;
                 Control(new(action, Guid.NewGuid(), Guid.Parse(displayed.JobId), action == "cancel" ? null : displayed.Seq),
                     reviewSupported: true, catalog: true);
             }
@@ -284,7 +456,7 @@ internal sealed partial class GameDayDownload(string root, string registration, 
         if (request.action is "start" or "update" or "setup")
         {
             bool update = request.action is "update" or "setup";
-            if (current?.Status.Phase == UpdatePhase.RepairRequired) return Error("state_changed");
+            if (current?.Status.Phase == UpdatePhase.RepairRequired || (request.release_id != null && RepairBlocked(request.release_id))) return Error("state_changed");
             if (current?.Status.InstallingOrChecking == true) return Error("update_in_progress");
             if (request.release_id is not string id || request.job_id != null || request.seq != null)
                 return Error("state_changed");
@@ -297,7 +469,8 @@ internal sealed partial class GameDayDownload(string root, string registration, 
             if (update && (!reviewSupported || (request.action == "setup") != GameUpdateJob.SetupRelease(id) ||
                 !CanUpdate(plan, session))) return Error("unsupported_action");
             if (current == null || current.Status.Phase is UpdatePhase.Stopped or UpdatePhase.Completed ||
-                (current.Status.Phase == UpdatePhase.Downloaded && (update || current.Key.ReleaseId != id)))
+                (current.Status.Phase == UpdatePhase.Downloaded && (update || current.Key.ReleaseId != id ||
+                    (plan != null && !HasStagedSource(current)))))
             {
                 var staged = plan == null ? null : Staged(plan);
                 if (staged != null && !update) return Error("state_changed");
@@ -370,8 +543,8 @@ internal sealed partial class GameDayDownload(string root, string registration, 
 
     private void QueueCleanup(UpdateKey key)
     {
-        var previous = worker;
-        worker = Task.Run(async () => { await previous; Discard(key); });
+        var previous = lanes.FirstOrDefault(l => l.Job.Key == key)?.Worker ?? worker;
+        Track(Task.Run(async () => { await previous; Discard(key); }));
     }
 
     private void Discard(UpdateKey key)
@@ -422,23 +595,46 @@ internal sealed partial class GameDayDownload(string root, string registration, 
                 }
             }
             journal.CheckRoot();
+            bool HasSpace(long staging)
+            {
+                if (inspectOnly) return true;
+                var free = FreeBytes?.Invoke() ?? new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace;
+                bool fits = staging == 0 || free >= checked(staging + DownloadStorage.Reserve);
+                if (fits && job.UpdateIntent && job.Plan != null && updater is RefineClient)
+                {
+                    var space = Storage(job.Plan, 0, true);
+                    if (space.install_required is long required && space.install_free is long available)
+                        fits = DownloadStorage.Fits(staging, space.download_free, required, available, space.same_volume);
+                }
+                if (!fits)
+                {
+                    lock (gate)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        job.Stop("disk_full");
+                        Commit();
+                    }
+                }
+                return fits;
+            }
             // Only a fresh request may discover files. A shared staging job can
             // re-open them for inspection, but never resumes the source transfer.
             if (job.Plan is { } plan && (job.StagedFiles?.Shared == true ||
-                (!inspectOnly && job.Status.Received == 0)))
+                (!inspectOnly && (job.Status.Received == 0 || (job.QueueOwner != null && job.Status.Received == job.Status.Total && !File.Exists(Path.Combine(folder,"download.json")))))))
             {
                 var retained = RetainedPackage.Find(registration, plan, root, RetainedRoot,
                     (job.Cached ?? job).StagedFiles);
                 if (retained == null && job.Cached != null) throw new InvalidDataException("Missing staged download");
                 if (retained != null)
                 {
+                    if (job.UpdateIntent && !HasSpace(0)) return;
                     lock (gate)
                     {
                         token.ThrowIfCancellationRequested();
                         if (!job.UpdateIntent) job.StagedFiles = retained.Hashes;
                         Progress(plan.Installer.Size, plan.Data?.Size ?? 0);
                     }
-                    if (job.UpdateIntent) await ApplyInstall(job, retained.Folder, token);
+                    if (job.UpdateIntent) await InstallInOrder(job, retained.Folder, token);
                     else
                     {
                         await retained.Verify(plan, token, review == null || inspectOnly ? null : Review);
@@ -459,47 +655,47 @@ internal sealed partial class GameDayDownload(string root, string registration, 
                     job.Progress(job.Plan!.Installer.Size, job.Plan.Data?.Size ?? 0);
                     Remember();
                 }
-                await ApplyInstall(job, existing, token);
+                await InstallInOrder(job, existing, token);
                 return;
             }
 #endif
 #if LINK_GAME_SERVICE
             bool unified = RefineClient.UnifiedSetup(job.Plan);
-            var prefix = unified && !inspectOnly && job.Status.Received < RefineSetupPackage.ImageSize + RetainedPackage.SharedBytes
+            var prefix = unified && !inspectOnly && (job.Status.Received < RefineSetupPackage.ImageSize + RetainedPackage.SharedBytes ||
+                (job.UpdateIntent && job.Status.Received == job.Status.Total && !File.Exists(Path.Combine(folder,"download.json"))))
                 ? RetainedPackage.SetupPrefix(registration, root, RetainedRoot) : null;
             // Direct install needs only the service's protected copy. A download-only
             // request still creates a complete, separately resumable Setup cache.
-            if (job.UpdateIntent && job.Status.Received == 0 && prefix != null && updater is RefineClient)
+            if (job.UpdateIntent && (job.Status.Received == 0 || job.Status.Received == job.Status.Total) && prefix != null && updater is RefineClient)
             {
+                if (!HasSpace(0)) return;
                 var parts = await RefineSetupParts.Read(job.Plan!, prefix, transport, token);
                 lock (gate)
                 {
                     token.ThrowIfCancellationRequested();
                     Progress(RefineSetupPackage.ImageSize, RefineSetupPackage.DataSize);
                 }
-                await ApplyInstall(job, folder, token, new RefineClient { SetupParts = parts });
+                await InstallInOrder(job, folder, token, new RefineClient { SetupParts = parts });
                 return;
             }
 #endif
             if (job.Status.Received > 0 && !File.Exists(Path.Combine(folder, "download.json")))
                 throw new InvalidDataException("Missing download checkpoint");
             if (!inspectOnly) Directory.CreateDirectory(folder);
-            if (!inspectOnly && new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < job.Status.Total - job.Status.Received + 256L * 1024 * 1024)
-            {
-                lock (gate)
-                {
-                    token.ThrowIfCancellationRequested();
-                    job.Stop("disk_full");
-                    Commit();
-                }
-                return;
-            }
+            if (!HasSpace(job.Status.Total - job.Status.Received)) return;
             void Progress(long image, long data)
             {
                 if (image + data < job.Status.Received) throw new InvalidDataException("Stale download");
                 var before = job.Status;
                 job.Progress(image, data);
-                if (before != job.Status) Remember();
+                if (before != job.Status)
+                {
+                    Remember();
+                    if (job.QueueOwner != null && job.Status.Phase == UpdatePhase.Downloading &&
+                        (FreeBytes?.Invoke() ?? new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace) <
+                            job.Status.Total - job.Status.Received + DownloadStorage.Reserve)
+                        throw new IOException("disk_full", unchecked((int)0x80070070));
+                }
             }
             async Task Review(DownloadCheckpoint receipt, Stream image, Stream data)
             {
@@ -522,12 +718,12 @@ internal sealed partial class GameDayDownload(string root, string registration, 
 #endif
                 verified: review == null || inspectOnly ? null : Review);
 #if LINK_GAME_SERVICE
-            if (unified && !RetainedPackage.ApprovedHashes(job.Plan!, completed))
-                throw new InvalidDataException("Unrecognized Refine Setup files");
+            if ((unified || RefineClient.Aimy(job.Plan) != null) && !RetainedPackage.ApprovedHashes(job.Plan!, completed))
+                throw new InvalidDataException("Unrecognized package files");
 #endif
             if (job.UpdateIntent)
             {
-                await ApplyInstall(job, folder, token);
+                await InstallInOrder(job, folder, token);
                 return;
             }
             GameDayJournal.Files? files = null;
@@ -563,7 +759,8 @@ internal sealed partial class GameDayDownload(string root, string registration, 
                 // EndSession decides whether this is a logout or a PC shutdown.
                 if (!token.IsCancellationRequested)
                 {
-                    if (error is InvalidDataException) job.Stop("file_corrupt");
+                    if (error is IOException && (error.HResult & 0xffff) is 39 or 112) job.Stop("disk_full");
+                    else if (error is InvalidDataException) job.Stop("file_corrupt");
                     else if (job.Status.Phase == UpdatePhase.Downloading &&
                         error is HttpRequestException or EndOfStreamException or OperationCanceledException)
                         job.Pause(job.Status.Seq, interrupted: true);

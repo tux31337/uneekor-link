@@ -42,6 +42,8 @@ internal sealed class LinkClient(LauncherTarget launcher)
             ws.Options.SetRequestHeader("Link-Policy-Notifications", "1");
             ws.Options.SetRequestHeader("Link-Game-Download", "1");
             ws.Options.SetRequestHeader("Link-Product-Catalog", "1");
+            ws.Options.SetRequestHeader("Link-Download-Details", "1");
+            ws.Options.SetRequestHeader("Link-Download-Queue", "1");
             if (device != null)
             {
                 ws.Options.SetRequestHeader("Link-Management", "1");
@@ -51,6 +53,8 @@ internal sealed class LinkClient(LauncherTarget launcher)
 #if LINK_GAME_SERVICE
             ws.Options.SetRequestHeader("Link-GameDay-Setup", "1");
             ws.Options.SetRequestHeader("Link-Refine-Setup", "1");
+            ws.Options.SetRequestHeader("Link-Aimy-Setup", "1");
+            ws.Options.SetRequestHeader("Link-Aimy-Update", "1");
 #endif
             if (RefineUpdates) ws.Options.SetRequestHeader("Link-Refine-Update", "1");
 #if GAME_UPDATE_TRIAL
@@ -184,7 +188,7 @@ internal sealed class LinkClient(LauncherTarget launcher)
         string? previous = null;
         LauncherControl? previousControl = null;
         string? lastContext = null;
-        Guid? lastJob = null;
+        Guid[] lastJobs = [];
         long lastSent = 0;
         var renewal = new Stopwatch();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
@@ -204,16 +208,18 @@ internal sealed class LinkClient(LauncherTarget launcher)
                         account_tag = current.GetProperty("account_tag"), game_control = true
                     });
                 Guid? job = result.management?.GetProperty("job").Deserialize<Guid?>();
-                // On reconnect the first launcher_status must reach the server
-                // before renewing a transfer against that instance.
-                bool changed = lastContext != context?.GetRawText();
-                // The start reply must also reach the store before the first renewal.
-                if (changed || (job != null && job == lastJob))
-                {
-                    await send(new { type = "management_context", context, job = changed ? null : job });
-                    lastContext = context?.GetRawText();
-                }
-                lastJob = job;
+                Guid[] jobs = result.management is { } m && m.TryGetProperty("jobs", out var list)
+                    && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() <= 5
+                    ? list.Deserialize<Guid[]>()! : job.HasValue ? [job.Value] : [];
+                // Use one legacy renewal per job. Do not renew a newly sampled ID
+                // until its acceptance has had a polling interval to reach SQLite.
+                if (lastContext != context?.GetRawText() || (jobs.Length == 0 && lastJobs.Length != 0))
+                    await send(new { type = "management_context", context, job = (Guid?)null });
+                else
+                    foreach (var id in jobs.Intersect(lastJobs))
+                        await send(new { type = "management_context", context, job = id });
+                lastContext = context?.GetRawText();
+                lastJobs = jobs;
             }
             bool pollInstall = RefineUpdates || ViewSetup;
 #if GAME_UPDATE_TRIAL

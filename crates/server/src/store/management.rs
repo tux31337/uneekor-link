@@ -61,14 +61,20 @@ impl Store {
 
     pub(crate) fn install_intent(&self, device: &str, job: Uuid) -> Result<bool> {
         Ok(self
+            .recorded_install_intent(device, job)?
+            .unwrap_or_default())
+    }
+
+    // Jobs from older WPF versions may have no row. Don't label those as file-only.
+    pub(crate) fn recorded_install_intent(&self, device: &str, job: Uuid) -> Result<Option<bool>> {
+        Ok(self
             .0
             .query_row(
                 "SELECT install_intent FROM game_downloads WHERE device=? AND job=?",
                 params![device, job.to_string()],
                 |r| r.get(0),
             )
-            .optional()?
-            .unwrap_or_default())
+            .optional()?)
     }
 
     pub(crate) fn mark_install(&self, device: &str, job: Uuid) -> Result<()> {

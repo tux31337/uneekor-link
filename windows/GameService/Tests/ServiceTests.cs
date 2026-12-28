@@ -29,6 +29,13 @@ internal static class ServiceTests
             await RefineSetupFixture.CheckPrefix();
             await Verify.Main();
             CheckProgress();
+            const long stage = 9L << 30, install = 18L << 30;
+            Expect(DownloadStorage.Fits(stage, stage + install, install, stage + install, true), "combined exact fit");
+            Expect(!DownloadStorage.Fits(stage, stage + install - 1, install, stage + install - 1, true), "combined one byte short");
+            Expect(DownloadStorage.Fits(0, 0, install, install, false), "reuse without staging");
+            Expect(!DownloadStorage.Fits(0, 0, install, install - 1, false), "reuse still requires install space");
+            Expect(!DownloadStorage.Fits(stage, stage, install, install, false), "download reserve");
+            Expect(DownloadStorage.Fits(stage, stage + DownloadStorage.Reserve, install, install, false), "separate volumes");
             CheckViewClaims();
             Expect(RegistrationFlow.Service == GameService.Name && !GameService.Ready, "Default availability");
             var owner = current.User!;
@@ -40,9 +47,10 @@ internal static class ServiceTests
             using var layout = typeof(ServiceTests).Assembly.GetManifestResourceStream("refine-space.json")!;
             Console.WriteLine($"Refine+ bytes required {DemoStorage.Required(false, layout)}, free {new DriveInfo("C").AvailableFreeSpace}");
             await Pipe(owner);
+            AimyFixture.Check();
             foreach (var product in Enum.GetValues<InstallProduct>())
             {
-                foreach (string result in new[] { "ok", "deny", "unknown", "mismatch", "space" })
+                foreach (string result in new[] { "ok", "deny", "revoked", "unknown", "mismatch", "space", "late-space", "failed" })
                     await CheckIntent(product, result);
                 await CheckIntent(product, "ok", currentFolder: true);
                 await CheckIntent(product, "ok", sameAccount: true);
@@ -52,7 +60,7 @@ internal static class ServiceTests
             await CheckIntent(InstallProduct.RefineSetup, "deny", basic: true);
             await CheckIntent(InstallProduct.RefineSetup, "ok", otherAlias: true, basic: true);
             await CheckIntent(InstallProduct.RefineSetup, "ok", currentFolder: true, sameAccount: true, otherAlias: true);
-            Console.WriteLine("GameDay + VIEW + Refine/Refine+ setup and update OK. No UAC, installer, credential change or network.");
+            Console.WriteLine("Five-product simulation OK. No UAC, installer, credential change or network.");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
@@ -149,6 +157,11 @@ internal static class ServiceTests
         context.Resolving += (loader, name) => resolver.ResolveAssemblyToPath(name) is string path
             ? loader.LoadFromAssemblyPath(path) : null;
         var assembly = context.LoadFromAssemblyPath(dll);
+        // The packaged WPF must not inherit the synthetic approvals of this test process.
+        var aimy = assembly.GetType(typeof(AimyPackage).FullName!, true)!;
+        var inventory = aimy.GetField("Approved", BindingFlags.NonPublic | BindingFlags.Static);
+        Expect(inventory?.GetValue(null) is Array { Length: 0 } && assembly.GetType("AimyFixture") == null,
+            "unreviewed AIMY release in launcher");
         const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
         var window = assembly.GetType("UneekorLauncher.Views.MainWindow", true)!;
         foreach (var method in new[] { "OnContentRendered", "ConfirmGameService", "RegisterGameService", "StartGameAgent" })
@@ -219,7 +232,7 @@ internal static class ServiceTests
             throw new Exception("wrong service PID accepted");
         }
         catch (UnauthorizedAccessException) { }
-        Console.WriteLine("Local pipe checked SID, console session, path and PID for all four actions, foreign service refused");
+        Console.WriteLine("Local pipe checked SID, console session, path and PID for every action, foreign service refused");
     }
 
     private sealed class NoNetwork : HttpMessageHandler
@@ -238,10 +251,11 @@ internal static class ServiceTests
             Expect(folder == source && ++Calls == 1, "wrong source or duplicate request");
             if (result == "space") throw new GameService.SpaceRequired();
             if (await permit() <= 0) return -1;
+            if (result == "late-space") throw new GameService.SpaceRequired();
             Starts++;
             started();
             if (result == "unknown") throw new IOException();
-            return 0;
+            return result == "failed" ? 1 : 0;
         }
     }
 
@@ -252,9 +266,11 @@ internal static class ServiceTests
         const string url = "https://download.uneekor.com/dist/fixture";
         bool view = product == InstallProduct.View, game = product == InstallProduct.GameDay;
         bool unified = product == InstallProduct.RefineSetup;
-        bool setup = view || game || unified;
+        var aimy = AimyPackage.Reviewed(product);
+        bool setup = view || game || unified || aimy?.Setup == true;
         const string gameUrl = "https://download.uneekor.com/dist/Uneekor/Gameday/" + GameDayPackage.Image;
-        var plan = unified ? new StagingPlan(basic ? RefineSetupPackage.Basic : RefineSetupPackage.Plus, "", "2.4.3",
+        var plan = aimy != null ? AimyFixture.Plan(aimy) :
+            unified ? new StagingPlan(basic ? RefineSetupPackage.Basic : RefineSetupPackage.Plus, "", "2.4.3",
             new(RefineSetupPackage.Url), new(RefineSetupPackage.Url[..^4] + ".nsisbin"),
             new(RefineSetupPackage.ImageSize, "\"a\"", null), new(RefineSetupPackage.DataSize, "\"b\"", null)) :
             game ? new StagingPlan(GameDayPackage.Release, "", GameDayPackage.Version, new(gameUrl),
@@ -310,9 +326,9 @@ internal static class ServiceTests
         }
         new GameDayJournal(originals, device, key.User).Save(history.ToArray());
         var receipt = new DownloadCheckpoint(DownloadCheckpoint.Bind(key, plan.Installer, plan.Data), plan.Installer.Size,
-            plan.Data?.Size ?? 0, game ? GameDayPackage.ImageHash : view ? ViewPackage.ViewHash :
+            plan.Data?.Size ?? 0, aimy != null ? aimy.ImageHash : game ? GameDayPackage.ImageHash : view ? ViewPackage.ViewHash :
             unified ? RefineSetupPackage.ImageHash : RefinePackage.ImageHash,
-            game ? GameDayPackage.DataHash : view ? "" : unified ? RefineSetupPackage.DataHash : RefinePackage.Observed.PayloadHash);
+            aimy != null ? aimy.DataHash : game ? GameDayPackage.DataHash : view ? "" : unified ? RefineSetupPackage.DataHash : RefinePackage.Observed.PayloadHash);
         receipt.Save(source);
         var session = Guid.NewGuid();
         var instance = Guid.NewGuid();
@@ -323,7 +339,8 @@ internal static class ServiceTests
         var phases = new List<string>();
         GameDayDownload Open() => new(cache, device, account, instance, default, () => null,
             _ => throw new InvalidOperationException(), transport, reserved: () => true, resolve: _ => offered ? plan : null,
-            recheck: (_, _) => Task.FromResult<string?>(null), updater: install, confirm: (_, _) =>
+            recheck: (_, _) => Task.FromResult<string?>(result == "revoked" && install.Calls > 0 ? "license_required" : null),
+            updater: install, confirm: (_, _) =>
             {
                 checks++;
                 return Task.FromResult<string?>(result == "mismatch" ? "installed_files" : null);
@@ -334,7 +351,8 @@ internal static class ServiceTests
         var pc = Open();
         long Deadline() => DateTimeOffset.UtcNow.AddSeconds(4).ToUnixTimeMilliseconds();
         JsonElement Send(Guid? grant) => pc.Handle(new(Guid.NewGuid(), device, instance, account, Deadline(),
-            request, true, catalog: true, setup_session: view ? grant : null, update_session: setup ? null : grant,
+            request, true, catalog: true, setup_session: view ? grant : null, update_session: product == InstallProduct.RefinePlus ? grant : null,
+            aimy_setup_session: aimy?.Setup == true ? grant : null, aimy_update_session: aimy?.Setup == false ? grant : null,
             gameday_setup_session: game ? grant : null, refine_setup_session: unified ? grant : null));
         async Task Decide(Guid job)
         {
@@ -380,6 +398,15 @@ internal static class ServiceTests
                 var snapshot = pc.Handle(new(Guid.NewGuid(), device, instance, account, Deadline(), null, true, catalog: true));
                 Expect(snapshot.GetProperty("job").ValueKind == JsonValueKind.Null, "previous login's job exposed");
             }
+            if (aimy != null)
+            {
+                var wrong = new DownloadCall(Guid.NewGuid(), device, instance, account, Deadline(), request, true,
+                    catalog: true, setup_session: session, update_session: session, gameday_setup_session: session,
+                    refine_setup_session: session, aimy_setup_session: setup ? null : session, aimy_update_session: setup ? session : null);
+                Expect(pc.Handle(wrong).TryGetProperty("error", out _) && install.Calls == 0, "wrong AIMY permission");
+                Expect(pc.Handle(wrong with { request = request with { action = setup ? "update" : "setup" } })
+                    .TryGetProperty("error", out _) && install.Calls == 0, "wrong AIMY action");
+            }
             if (unified)
             {
                 var otherGrants = new DownloadCall(Guid.NewGuid(), device, instance, account, Deadline(), request,
@@ -407,6 +434,14 @@ internal static class ServiceTests
             Expect(pc.LauncherStatus == null && phases.Count == 0, "lookup did not start a visible job");
             var job = Send(session).GetProperty("job").GetProperty("job_id").GetGuid();
             Expect(job.ToString() != key.JobId, "original job reused");
+            if (result == "revoked")
+            {
+                await pc.WhenIdle;
+                Expect(pc.Current is { Phase: UpdatePhase.Stopped, Reason: "license_required" } &&
+                    install.Calls == 1 && install.Starts == 0 && checks == 0, "late license revocation");
+                Console.WriteLine($"{plan.Id} license revoked before grant, starts=0");
+                return;
+            }
             if (result == "space")
             {
                 await pc.WhenIdle;
@@ -417,9 +452,11 @@ internal static class ServiceTests
             }
             await Decide(job);
             var expected = result switch {
-                "deny" => UpdatePhase.Stopped, "ok" => UpdatePhase.Completed, _ => UpdatePhase.RepairRequired
+                "deny" or "late-space" => UpdatePhase.Stopped, "ok" => UpdatePhase.Completed, _ => UpdatePhase.RepairRequired
             };
-            Expect(pc.Current?.Phase == expected && install.Starts == (result == "deny" ? 0 : 1) &&
+            if (result == "late-space") Expect(pc.Current?.Reason == "disk_full", "pre-start disk check");
+            if (result == "failed") Expect(pc.Current?.Reason == "installer_failed", "nonzero exit");
+            Expect(pc.Current?.Phase == expected && install.Starts == (result is "deny" or "late-space" ? 0 : 1) &&
                 checks == (result is "ok" or "mismatch" ? 1 : 0), "terminal status");
             if (result == "ok")
             {
@@ -436,14 +473,15 @@ internal static class ServiceTests
                 RetainedPackage.Find(device, plan, originals)?.Folder == source, "duplicate or lost fixture");
             Expect(phases.Count == 0 && pc.LauncherStatus == null, "no second completion on replay");
             Console.WriteLine($"{plan.Id} {result}: {expected}, starts={install.Starts}, replay suppressed");
-            if (!setup || expected == UpdatePhase.Stopped) return;
+            if (expected == UpdatePhase.Stopped) return;
             var original = request;
-            request = new DownloadRequest("setup", Guid.NewGuid(), release_id: plan.Id);
+            request = request with { request_key = Guid.NewGuid() };
             if (expected == UpdatePhase.RepairRequired)
             {
                 Expect(Send(session).TryGetProperty("error", out _) && install.Calls == 1, "repair blocks another setup");
                 return;
             }
+            if (!setup) return;
             offered = false;
             Expect(Send(session).TryGetProperty("error", out _) && install.Calls == 1, "already installed");
 
