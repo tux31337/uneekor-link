@@ -4,9 +4,9 @@
 
 ## 다음 단계
 
-**[023 관리자 웹 · DEV DB 초기화](work/023-admin-web.md#dev-db-초기화)** · 일반 관리자도 **등록 관리**에서 확인 문구만 입력해 실행한다. 로컬 임시 DB와 브라우저 검증을 마쳤다. 서울 배포와 실제 초기화는 진행하지 않았다. 배포 요청 시 [통합 DEV 백업·빌드](work/028-unified-dev.md#공통-빌드와-배포)를 먼저 확인하고 일반·최고 관리자의 삭제 범위 미리보기와 취소를 검수한다. 실제 삭제는 별도 요청이 필요하다.
+**[Power-U 선수 정보 · 앱 연동 검증](work/report-relay.md#power-u-선수-정보)** · [서울 DEV와 사내 문서](work/028-unified-dev.md#power-u-선수-정보-배포)에 반영했다. 기존 앱은 그대로 사용한다. 전환 시 [요청 예시](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)와 앱의 승인 본문을 대조하고 [모의 중계](../scripts/smoke-report.mjs)에서 제목과 선수 이름 분리, 일부·전체 생략, 재인증 시 중복 생성 0회를 확인한다. 실제 신규 생성은 원본 기기에서 별도 승인한다.
 
-> **[Power-U 공통 입력 · 앱 전환 검증](work/report-relay.md#power-u-공통-입력)** · [서울 DEV 서버](work/028-unified-dev.md#power-u-공통-입력-배포)와 [사내 문서](work/028-unified-dev.md#공통-입력-문서-게시) 배포를 완료했다. 별도 앱 전환 시 [요청 예시](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)와 세션·샷 ID, 첨부 필드를 대조하고 [모의 중계와 기기 간 요청](work/report-relay.md#power-u-공통-입력)을 확인한다.
+**[023 관리자 웹 · DEV DB 초기화](work/023-admin-web.md#dev-db-초기화)** · 일반 관리자도 **등록 관리**에서 확인 문구만 입력해 실행한다. 로컬 임시 DB와 브라우저 검증을 마쳤다. 서울 배포와 실제 초기화는 진행하지 않았다. 배포 요청 시 [통합 DEV 백업·빌드](work/028-unified-dev.md#공통-빌드와-배포)를 먼저 확인하고 일반·최고 관리자의 삭제 범위 미리보기와 취소를 검수한다. 실제 삭제는 별도 요청이 필요하다.
 
 **[다음 작업 · 024 샷 조건 조회](work/024-shot-query.md#다음-작업)** · Link 로컬에서 목록 질문의 허용 필드·정렬·건수 제한과 거부 사례부터 정의한다. [검증 기준](work/024-shot-query.md#검증-기준)과 [집계 검증 결과](work/024-shot-query.md#로컬-검증-결과)를 유지한다. 인접 모바일 앱 수정은 사용자 요청으로 보류했다. 서울 배포·실계정 작업·외부 AI 호출은 별도 승인 대상이다.
 
@@ -26,7 +26,7 @@
 
 **[자료 대기 · 025 AIMY 무인 설치](work/025-game-download.md#aimy-무인-설치-검증)** · 025 대기열은 AIMY 파일만 받는다. [Setup 수신 결과](work/025-game-download.md#실제-파일로-대기열-검수)와 Update 원본·공식 해시·구버전 보호와 복구 지침을 [동작별 검증 기준](work/025-game-download.md#aimy-검증-순서)과 대조한다. 실제 설치 승인 목록은 비어 있다.
 
-**[현재 백업과 복구 지점](work/028-unified-dev.md#첨부-배포-복구)** · 첨부 진행 중인 작업이 있는지 먼저 확인한다. 12월 27일 통합 백업과 [025 당시 전달 후보](work/025-game-download.md#서울-일반-dev와-기기-배포)는 이후 빌드와 혼용하지 않는다.
+**[현재 백업과 복구 지점](work/028-unified-dev.md#power-u-선수-정보-배포)** · 선수 정보 저장과 첨부가 끝나지 않은 작업이 있는지 먼저 확인한다. 12월 27일 통합 백업과 [025 당시 전달 후보](work/025-game-download.md#서울-일반-dev와-기기-배포)는 이후 빌드와 혼용하지 않는다.
 
 **[관리자 웹](work/023-admin-web.md#다음-작업)** · 본인 로그인과 DEV 배포 이력을 확인했다. 시스템 상태와 권한 정책 검수는 남아 있다.
 
@@ -60,6 +60,7 @@
 
 | 대상 | 반영한 기능과 제한 |
 | --- | --- |
+| [12월 28일 16:21 Power-U 선수 정보](work/028-unified-dev.md#power-u-선수-정보-배포) | 서버와 [사내 앱 가이드](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)에 선수 이름·주손·성별 선택 전송을 반영했다. 기존 완료 3건을 보존했다. 앱 설치와 실제 신규 생성은 하지 않았다. |
 | [12월 28일 12:51 Power-U 사내 문서](work/028-unified-dev.md#공통-입력-문서-게시) | [생성 예시와 공통 필드](https://d22om9ns9k2910.cloudfront.net/mobile.html#power-u-생성-요청-예시)를 게시했다. 사무실망 20개 주소에서 200과 파일 지문 일치, 외부망 20개 주소에서 403을 확인했다. |
 | [12월 28일 12:09 Power-U 공통 입력](work/028-unified-dev.md#power-u-공통-입력-배포) | 서울 DEV 서버에 [Power-U 세션과 샷 필드](integration/mobile.md#power-u-생성-요청-예시)를 반영했다. 기존 앱 호환과 완료 결과를 유지했다. 샷 조건 조회와 앱 변경은 제외했다. |
 | [12월 28일 09:37 사내 개발 문서](work/028-unified-dev.md#사내-모바일-문서-게시) | [모바일 가이드](https://d22om9ns9k2910.cloudfront.net/mobile.html)에 Power-U 생성·중지·재개·첨부·완료와 실패 복구를 게시했다. 사무실망에서 로그인 없이 20개 주소의 응답·보안 헤더·지문을 확인했다. 외부망은 모두 403이다. |
@@ -124,7 +125,7 @@
 
 | 구분 | 대조 기준 |
 | --- | --- |
-| [현재 통합 DEV](work/028-unified-dev.md#power-u-공통-입력-배포) | `link-shared` `0190bb1d…`, 프록시 `1e100afe…`. [12월 27일 검수본](work/028-unified-dev.md#배포-지문)인 Link DEV 1.0.12(82) `c01890c2…`와 AppTeam PC `e06092ab…`를 유지했다. |
+| [현재 통합 DEV](work/028-unified-dev.md#power-u-선수-정보-배포) | `link-shared` `3b3db790…`, 프록시 `1e100afe…`. [12월 27일 검수본](work/028-unified-dev.md#배포-지문)인 Link DEV 1.0.12(82) `c01890c2…`와 AppTeam PC `e06092ab…`를 유지했다. |
 | [통신 규격](remote-control.md#버전별-원격-명령) | 서울 DEV v4~v8. 12월 27일 AppTeam PC와 Link DEV는 v8이다. |
 | [12월 27일 일반 DEV와 025 기기](work/025-game-download.md#서울-일반-dev와-기기-배포) | `274e45f` 기반 작업본과 인접 저장소 변경분. 일반 서비스만 교체했다. 런처 3.0.4.0·정적 웹 26.12.3·동봉 Agent와 서비스·Link 025 DEV 1.0.12(82)의 최종 지문은 작업 문서에 있다. |
 | [직전 서울 서버](work/027-chat-report-sync.md#서울-dev-서버-교체) · [개발 문서](work/024-assistant.md#개발-문서-1130-게시) | 12월 26일 23:10:56~58 일반·027 서버 `062fc7c` 전환, 정책 1·`ApprovedOwner` 유지. 23:13:45 OpenAPI 1.13.0 게시. [직전 024](work/024-assistant.md#서울-dev-배포와-검증) · [직전 027](work/027-chat-report-sync.md#서울-dev와-pixel-검수) |

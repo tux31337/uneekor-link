@@ -808,6 +808,8 @@ HTTP 200의 `request_id`로 목록을 다시 대조한다. 수신 화면을 열�
 
 ### Power-U 생성 요청 예시
 
+**기존 앱은 그대로 사용할 수 있다.** 이번 변경을 위해 앱이나 PC 프로그램을 새로 설치할 필요가 없다. 선수 정보를 표시하려면 생성 요청의 최상위에 `user_name`, `user_hand`, `user_gender` 중 확인한 값만 추가한다. 기존 `name`은 리포트 제목으로 유지한다. 주소와 인증 방식, 응답 형식은 같다.
+
 `POST /shared/v1/report-jobs`에 로그인한 계정의 `Authorization: Bearer …`와 `Client-Id`를 사용한다. 아래 예시는 한 세션에 한 샷을 보내는 JSON이다. 실제 요청에는 승인할 때마다 새 UUID를 만든다.
 
 ```json

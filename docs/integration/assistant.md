@@ -108,6 +108,8 @@ PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)�
 
 [중계 API](../api/report-relay.yaml)는 PC, 제어 토큰, 버전 협상 없이 앱 로그인 Bearer와 Client-Id로 요청한다. 서울 DEV 지정 계정은 승인한 샷으로 생성하고 본인 작업을 조회·중지·재개한다. 이전 결과가 있어도 새 키로 다음 작업을 시작할 수 있다. [앱과 로컬 중계 검증](../work/report-relay.md#앱과-로컬-중계-검증)에서는 임시 인증서와 합성 계정을 쓴다.
 
+**기존 연동은 그대로 유지한다.** [선수 정보](mobile.md#power-u-생성-요청-예시)를 사용하는 앱만 생성 본문에 `user_name`, `user_hand`, `user_gender`를 선택해 추가한다. HTTP로 직접 연동하면 별도 패키지 설치가 필요 없다. [저장소의 TypeScript SDK](../../packages/mobile-client/src/index.ts)를 쓰는 경우 새 필드의 타입 검사가 필요하면 `ReportInput` 정의를 갱신한다. 리포트 제목은 계속 `name`에 넣는다.
+
 1. 사용자가 승인한 [샷 데이터](../work/report-mapping.md)를 확정한다. `POST /v1/report-jobs`에 [Power-U 필드 예시](mobile.md#power-u-생성-요청-예시)처럼 `request_key`(UUID), 리포트 정보와 `sessions[].shots[]`를 보낸다. [실행 예시](../../scripts/smoke-report.mjs)를 참조한다. 정상 접수는 HTTP 202와 `{"job_id":"…","state":"queued","phase":"report","sent":0,"total":3}`이다. 같은 요청이 이미 있으면 그 작업의 최신 상태가 온다.
 2. 응답을 잃으면 `GET /v1/report-jobs/by-key/{key}`로 찾는다. 재전송은 같은 키와 내용으로만 한다. 409는 내용 충돌 또는 별도 진행 작업, 413은 본문 초과다. 422의 `field`는 첫 오류 위치다. 예를 들어 `sessions[0].shots[2].club_speed`는 첫 세션 세 번째 샷의 클럽 속도다. 404는 비활성 또는 본인 작업 없음이다.
 3. `queued`, `sending`, `stopping` 동안만 `GET /v1/report-jobs/{id}`로 조회한다. 진행률은 `sent / total`이다. `POST /v1/report-jobs/{id}/stop`은 이미 보낸 요청 결과를 기록한 뒤 멈춘다. `paused`, `auth_required`에서는 유효한 로그인으로 `POST /v1/report-jobs/{id}/resume`을 호출한다. `profile_missing`은 프로필 생성이 필요하다. `failed`와 `unknown`에서는 외부 기록을 확인한다. 재개로 중복 전송하지 않는다.
