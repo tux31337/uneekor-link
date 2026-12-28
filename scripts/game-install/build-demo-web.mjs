@@ -8,8 +8,10 @@ import { parseEnv } from 'node:util';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const source = resolve(root, '../uneekor-launcher-web');
 const stage = resolve(process.argv[2]);
-if (dirname(stage) !== resolve(root, 'target') || !/^025-demo-[a-f0-9]{8}$/.test(basename(stage)))
-    throw new Error('Expected a new demo build directory');
+const staticOnly = process.argv.includes('--static-only');
+const pattern = staticOnly ? /^dev-web-[a-f0-9]{8}$/ : /^025-demo-[a-f0-9]{8}$/;
+if (dirname(stage) !== resolve(root, 'target') || !pattern.test(basename(stage)))
+    throw new Error('Expected a new web build directory');
 const web = join(stage, 'web');
 mkdirSync(web, { recursive: false });
 for (const name of ['src', 'public', 'tsconfig.json', 'package.json', 'next-env.d.ts'])
@@ -28,7 +30,7 @@ if (!env.NEXT_PUBLIC_API_KEY || !env.NEXT_PUBLIC_REST_API_ENDPOINT?.startsWith('
     throw new Error('Missing launcher account configuration');
 // Keep the same public account setting as the web client. No .env, signing
 // material, user session or Sentry upload credentials go into the package.
-if (!process.argv.includes('--static-only')) writeFileSync(join(stage, 'web-key.txt'), env.NEXT_PUBLIC_API_KEY);
+if (!staticOnly) writeFileSync(join(stage, 'web-key.txt'), env.NEXT_PUBLIC_API_KEY);
 const config = {
     output: 'export', distDir: 'build', trailingSlash: true, images: { unoptimized: true },
     reactStrictMode: false,

@@ -10,7 +10,7 @@ $project = "$native\UneekorLauncher\UneekorLauncher.csproj"
 $build = "$root\target\025-service-start"
 $out = "$native\Build\GameService025"
 if ($StageOnly) {
-    $build = Join-Path "$root\target" ("025-service-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $build = Join-Path "$root\target" ("dev-service-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     $out = Join-Path $build 'launcher'
 } elseif (Test-Path -LiteralPath "$env:ProgramFiles\UneekorLauncherGameInstall025\registration.json") {
     throw 'Already registered. Use -StageOnly and explicitly approve the replacement after verification.'

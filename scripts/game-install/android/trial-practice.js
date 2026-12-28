@@ -5,16 +5,10 @@ const { default: Config } = require('@/utils/config');
 const { getAccountScope } = require('@/data/account-scope');
 const db = require('@/data/local-db');
 const Agent = require('./original-agent').default;
-const seoul = Config.LINK_API_ENDPOINT === 'https://54.180.163.150/shared/027' &&
-    Config.REST_API_ENDPOINT?.replace(/\/$/, '') === 'https://api-v2.golfsvc.com/v2';
-const { useChatSync } = require('@/features/agent/agent-chats-store');
-const { linkClient } = require('@/data/client/link');
-
 async function populate() {
     const uid = getAccountScope();
     const check = () => {
         if (!uid || getAccountScope() !== uid) throw Error('Account changed');
-        if (seoul) return;
         if (
             !__DEV__ ||
             uid !== 'synthetic027' ||
@@ -24,16 +18,11 @@ async function populate() {
             throw Error('Wrong test account or build');
     };
     check();
-    if (seoul) {
-        const inbox = await linkClient.reportRequests(uid, new AbortController().signal);
-        if (!inbox.receiving) throw Error('Trial source phone only');
-        check();
-    }
     if ((await db.countSessions()) || (await db.getSetting('trial.027'))) throw Error('Not an empty database');
     const ids = [];
     for (const day of [19, 20]) {
         check();
-        const at = new Date(seoul ? 2026 : 2024, 11, day, 12).getTime();
+        const at = new Date(2024, 11, day, 12).getTime();
         const sessionId = await db.createSession(at);
         ids.push(sessionId);
         await db.setSetting('trial.027', JSON.stringify(ids));
@@ -86,7 +75,6 @@ async function populate() {
     }
 }
 module.exports = function TrialPractice(props) {
-    const sync = useChatSync();
     const [count, setCount] = React.useState(-1);
     const read = async () => {
         const sessions = await db.listSessions();
@@ -94,13 +82,13 @@ module.exports = function TrialPractice(props) {
         setCount(shots.flat().length);
     };
     React.useEffect(() => {
-        if (getAccountScope() && (seoul || getAccountScope() === 'synthetic027')) void read();
+        if (getAccountScope() === 'synthetic027') void read();
     }, []);
     return React.createElement(
         View,
         { style: { flex: 1 } },
         React.createElement(View, { style: { flex: 1 } }, React.createElement(Agent, props)),
-        count === 0 && (!seoul || (sync.receiving && sync.inbox?.receiving)) &&
+        count === 0 &&
             React.createElement(Button, {
                 title: 'Seed trial practice',
                 onPress: () => {
@@ -108,6 +96,6 @@ module.exports = function TrialPractice(props) {
                     void populate().then(read);
                 },
             }),
-        React.createElement(Text, { style: { color: 'white', marginBottom: 32, textAlign: 'center' } }, (seoul ? 'Link 027 DEV · ' : '') + 'Trial shots ' + count),
+        React.createElement(Text, { style: { color: 'white', marginBottom: 32, textAlign: 'center' } }, 'Trial shots ' + count),
     );
 };
