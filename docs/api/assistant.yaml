@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Uneekor Link · 연습 리포트와 PC 요청 해석
   version: 0.6.0
-  description: 로컬 shared-pc 해석 계약이다. 헤더를 생략하면 서울 DEV OpenAPI 1.13.0의 기존 요청과 응답을 유지한다.
+  description: 서울 DEV /shared와 로컬 shared-pc의 해석 계약이다. 헤더를 생략하면 서울 DEV OpenAPI 1.13.0의 기존 요청과 응답을 유지한다.
 servers:
   - url: http://127.0.0.1:8787
 paths:
@@ -24,7 +24,7 @@ paths:
           name: Link-Software-Intent
           required: false
           schema: { type: string, enum: ['1'] }
-          description: 로컬 024 앱이 설치·업데이트·파일만 받기 제안과 제품·동작 재질문을 지원할 때만 보낸다. 샷 조회 헤더와 독립적이며 다른 값과 중복 헤더는 거부한다. 게임 실행·종료 제안은 pc_command를 유지한다.
+          description: 앱이 설치·업데이트·파일만 받기 제안과 제품·동작 재질문을 지원할 때만 보낸다. 샷 조회 헤더와 독립적이며 다른 값과 중복 헤더는 거부한다. 게임 실행·종료 제안은 pc_command를 유지한다.
       requestBody:
         required: true
         content:
@@ -242,7 +242,7 @@ components:
       type: string
       enum: [install, update, download, start, stop]
     ShotInterpretation:
-      description: Link-Shot-Query 헤더가 있는 로컬 검증용 응답. 조회 조건을 완성하고 검증하기 전에는 DB를 읽지 않는다. 거리 기준이 모호하면 캐리 또는 총거리를 명시해 다시 요청한다. 기간만 빠졌으면 args에 기간을 추가하고 재검증한다.
+      description: Link-Shot-Query 헤더가 있을 때 반환하는 조회 조건 또는 재질문. 조회 조건을 완성하고 검증하기 전에는 DB를 읽지 않는다. 거리 기준이 모호하면 캐리 또는 총거리를 명시해 다시 요청한다. 기간만 빠졌으면 args에 기간을 추가하고 재검증한다.
       oneOf:
         - type: object
           additionalProperties: false

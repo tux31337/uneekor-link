@@ -137,23 +137,23 @@ Link-Shot-Query: 1
 <p>본문에는 문장과 시간대만 넣습니다. SDK의 <code>interpretWithShots(message, timeZone, signal)</code>은 집계용 헤더 1을 보냅니다. 목록·비율·어제도 지원하면 네 번째 인자로 <code>2</code>를 넘깁니다. 각 요청 본문 아래에 적용한 헤더를 표시합니다.</p>
 <p><code>ready</code>와 <code>query_shots</code>를 확인하고 응답을 검증한 뒤 <code>args</code>로 로컬 조회를 실행합니다. <code>clarify</code>이면 먼저 누락된 조건을 확인합니다. <code>unsupported</code>이면 조회를 중단합니다.</p>
 <p>기존 평균은 <code>get_report</code>로 올 수 있습니다. 샷 ID, 측정값, 계산 결과는 서버에 보내지 않습니다.</p></div></div></details>
-<div class="notice"><span>서울 DEV와 실제 앱에는 아직 적용되지 않았습니다. 화면 문구는 합성 샷으로 만든 예시입니다.</span><a href="#mobile">모바일 연동 논의 사항 ↓</a></div>
+<div class="notice"><span>서울 DEV 서버와 모바일 소스에 반영했습니다. 앱은 배포 전이며 이 예시는 합성 샷을 사용합니다.</span><a href="#mobile">모바일 연동과 검수 ↓</a></div>
 <nav aria-label="예제 분류"></nav>
 <section id="examples" aria-label="질문별 응답과 화면 예시"></section>
 <noscript>브라우저에서 JavaScript를 허용하면 이 파일에 담긴 응답과 조회 결과를 볼 수 있습니다.</noscript>
 <footer id="mobile">
-<h2>모바일 연동 논의 사항</h2>
+<h2>모바일 연동과 검수</h2>
 <div class="box">
 <ol>
-<li><strong>어떤 질문을 해석 API로 보낼까요?</strong> 현재 앱의 <code>agent-request.ts</code>에서 09번과 13번은 <code>unknown</code>으로 분류됩니다. 구질과 샷 개수 질문이 해석 요청까지 도달하도록 문장 분기 범위를 정해야 합니다.</li>
-<li><strong>결과를 어떻게 표시할까요?</strong> 04번처럼 지표마다 유효 샷 수가 다르고, 05번처럼 클럽별 결과가 여러 행일 수 있습니다. 06번처럼 표시 설정을 사용한 조건에는 실제 적용한 단위를 함께 보여 주는 안을 제안합니다.</li>
-<li><strong>어떻게 다시 물어볼까요?</strong> 12번과 15번은 기존 조건을 유지하고 기간만 선택합니다. 13번과 14번은 기간과 거리 기준이 들어간 문장 전체를 다시 보냅니다. 11번의 빈 결과, 38번의 미측정, 39번의 수량 초과는 구분합니다.</li>
+<li><strong>어떤 질문을 해석 API로 보낼까요?</strong> 앱의 Agent 채팅은 09번과 13번도 서버에서 해석합니다. 09번은 샷 수를 계산하고 13번은 거리 기준을 되묻습니다.</li>
+<li><strong>결과를 어떻게 표시할까요?</strong> 04번처럼 지표마다 유효 샷 수가 다르고, 05번처럼 클럽별 결과가 여러 행일 수 있습니다. 06번처럼 표시 설정을 사용한 조건에는 실제 적용한 단위를 함께 표시합니다.</li>
+<li><strong>어떻게 다시 물어볼까요?</strong> 12번과 15번은 기존 조건을 유지하고 기간만 선택합니다. 13번과 14번은 거리 기준을 보완한 문장을 다시 해석하고 이어서 기간을 묻습니다. 11번의 빈 결과, 38번의 미측정, 39번의 수량 초과는 구분합니다.</li>
 <li><strong>샷을 누르면 어디로 이동할까요?</strong> 19번 목록에서 행을 펼치면 상세 화면으로 전달할 두 ID가 보입니다. 이동 시 현재 계정과 로그인 세대를 확인하고 같은 세션의 샷을 다시 읽습니다.</li>
 </ol></div>
 <details class="box guide"><summary><strong>클라이언트 구현과 검수 기준</strong></summary>
 <div class="content cols">
 <div><h3>요청 및 응답 처리</h3>
-<p>현재 앱의 <code>link.ts</code>에는 지원 헤더가 없고 <code>average-request.ts</code>는 기존 응답의 키를 검사합니다. 신규 응답 검증과 화면 처리를 연결한 후 헤더를 켭니다. 01번, 17번, 18번으로 호환성을 확인합니다.</p>
+<p>앱의 Agent 채팅은 <code>Link-Shot-Query: 2</code>와 <code>Link-Software-Intent: 1</code>을 함께 보냅니다. 01번은 집계, 17번은 기존 평균이며 18번은 샷 헤더를 생략한 대조군입니다.</p>
 <p>SDK의 <code>createShotReader(context, signal)</code>로 해석 요청 전에 계정과 로그인 상태를 고정합니다. <code>isShotInterpretation</code>으로 검증한 새 응답 중 준비된 것만 <code>read(reply.args)</code>에 전달합니다. 추가 키와 알 수 없는 조합은 거부합니다.</p>
 <p>입력 교체, 화면 이탈, 취소, 계정 변경 시 같은 요청을 중단합니다. 재로그인 후 늦게 도착한 결과도 폐기합니다. <code>undefined</code>는 빈 결과로 그리지 않습니다.</p></div>
 <div><h3>조건과 집계</h3>
@@ -434,7 +434,7 @@ const cards = examples.cases.map(({id,headers,body,response,localResult}, i) => 
             target.scrollIntoView({block:'start'});
         };
     }
-    if (['09','13'].includes(id)) make(info,'span','현재 모바일 앱은 이 문장을 서버에 보내기 전에 unknown으로 분류합니다.','warning');
+    if (['09','13'].includes(id)) make(info,'span','모바일 채팅에서도 이 문장을 해석 API로 보냅니다.');
     if (localResult?.shots || localResult?.ratios) preview(area,localResult);
     if (response.status==='clarify'||response.status==='unsupported') make(area,'p','SDK 조회 전 · SQLite를 읽지 않습니다.','caption');
     const actions = make(area,'div','','actions');

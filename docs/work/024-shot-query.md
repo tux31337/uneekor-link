@@ -1,6 +1,6 @@
 # 024 샷 조건 조회
 
-**2026-12-28 · 서울 DEV 서버 반영, 앱 연동 대기** · [기존 024](024-assistant.md) · [해석 API v2](../integration/assistant.md#샷-조건-조회-v2) · [질문 40개](../integration/shot-query-examples.html) · [검증 기준](#검증-기준)
+**2026-12-28 · 서울 DEV 서버 반영, [모바일 로컬 커밋](#모바일-채팅-연동) 완료** · [기존 024](024-assistant.md) · [해석 API v2](../integration/assistant.md#샷-조건-조회-v2) · [질문 40개](../integration/shot-query-examples.html) · [검증 기준](#검증-기준)
 
 ## 설계와 범위
 
@@ -8,7 +8,7 @@
 
 1. Link가 문장을 해석한다. [기존 해석기](../../crates/server/src/assistant.rs)의 문장 길이, 거절 표현, 기간·날짜·클럽·요청어 판독을 재사용한다. 지표 사전과 비교식에 집계·목록·비율 중 하나를 조합하고 문장 전체가 맞을 때만 조건을 반환한다. 해석기가 SQL이나 계정·기기 정보를 알 필요가 없다.
 2. [공유 프로토콜](../../crates/protocol/src/assistant.rs)이 허용하는 조회 조건만 경계를 통과한다. 향후 모델도 같은 타입의 검증을 거친다. 해석 API 입력으로 조회 객체나 원본 기록을 받지 않는다.
-3. Link 저장소의 클라이언트 전용 TypeScript 코드로 검증·바인딩·계산을 시험한다. 앱 연동 전에는 [모의 DB](../../scripts/assistant-app.mjs)에서만 실행한다. 서버에는 SQL 생성기, 샷 조회 API, 사용자 DB 연결을 두지 않는다. 인접 앱 코드·계정 데이터, 서울 DEV, 외부 AI는 변경·호출 범위에서 제외한다.
+3. [SDK](../../packages/mobile-client/src/shot-query.ts)와 [앱](../../../uneekor-mobileapp/src/data/link/shot-query.ts)이 같은 검증·바인딩·계산 규칙을 사용한다. 서버에는 SQL 생성기나 사용자 DB 연결을 두지 않는다. 통합 검증은 [합성 계정과 DB](../../scripts/assistant-app.mjs)로 한다.
 
 기존 앱은 [문장 분기](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)에서 일부 키워드만 전송하고 [평균 처리](../../../uneekor-mobileapp/src/features/stats/model/average-request.ts)에서 응답 키를 엄격히 검사한다. 같은 `POST /v1/assistant`에서 `Link-Shot-Query: 1`은 기존 집계만, `2`는 집계·목록·비율을 지원한다. 두 버전의 집계 JSON은 아래와 같다. 기존 본문, 로그인, 속도 제한, PC 제안과 Power-U 승인 경계는 유지한다. 1로 내리면 목록·비율·어제를 끄고 헤더를 빼면 기존 해석만 사용한다. 구버전 서버는 헤더를 무시하거나 거절할 수 있어 응답 의도와 협상한 버전을 검사한다.
 
@@ -128,7 +128,7 @@ node --test scripts/assistant-mobile.test.mjs
 
 2026-12-28 · [예제 파일](../integration/shot-query-examples.html)의 첫 검증은 Link `622e1d5` 작업본의 로컬 HTTP 응답 18건을 당시 [해석 명세](../api/assistant.yaml)와 대조했다. 01~11번은 서울 시각 13시로 고정하고 앱 스키마의 메모리 SQLite에 합성 샷 10개를 넣어 SDK 결과를 확인했다. 나머지는 재질문 2건, 미지원 3건, 기존 평균과 헤더 생략 2건이었다. 아래 v2 작업에서 예제를 확장하고 합성 샷 12개로 다시 계산했다.
 
-모바일 `fc1c111d` 위 수정 파일을 포함한 [문장 분기](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)는 09번 구질별 샷 수와 13번 거리 기준 질문을 `unknown`으로 처리했다. 앱 연동 시 이 두 문장의 전송 여부와 04번 지표별 유효 개수, 06번 표시 단위, 11~13번 빈 결과·재질문을 함께 검수한다. 실제 앱과 서울 DEV는 변경하지 않았다.
+모바일 `fc1c111d` 위 수정 파일을 포함한 [문장 분기](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)는 09번 구질별 샷 수와 13번 거리 기준 질문을 `unknown`으로 처리했다. 이 시점에는 실제 앱과 서울 DEV를 변경하지 않았다. 두 문장의 전송과 04번 지표별 유효 개수, 06번 표시 단위, 11~13번 빈 결과·재질문은 [후속 연동](#모바일-채팅-연동)에서 확인했다.
 
 ## 목록과 비율 검증 결과
 
@@ -139,11 +139,37 @@ node --test scripts/assistant-mobile.test.mjs
 - [공통 조건](../../crates/server/tests/shot-query-cases.json) 유효 15건·거부 95건이 Rust와 TypeScript에서 일치했다. [SQLite 검사](../../scripts/shot-query.test.mjs)에서 100세션, 동점과 50개 상한, 부호·미측정·단위, 23·24·25시간인 어제, 요청 중 조건 변경·취소·재로그인·계정 교체를 확인했다.
 - Rust 형식·빌드와 워크스페이스 168건, 별도 측정 1건, SDK strict 타입, Node 37건(기존 325문장과 PC·Power-U 모의 회귀 포함), PC 모의 실행·재접속, API 문서 27건과 정적 파일 18개 검사가 통과했다. 오프라인 Chrome 폭 320·390·1260px에서 예제 분류, 요청·응답·SDK 결과, 목록 상세, 조건 보완 이동, JSON 저장을 확인했다.
 
+## 모바일 채팅 연동
+
+2026-12-28 · [서울 DEV 배포와 복구](028-unified-dev.md#채팅-명령과-샷-조회-배포) · Link `cf58d0a`·`4d05801`·`2b004df` · 모바일 `jm/new-app-test`의 `2ca2316a` 위 로컬 커밋 4개. 앱 원격 푸시·빌드·기기 설치·배포를 하지 않았다.
+
+| 문장 | 앱에서 확인한 경로 |
+| --- | --- |
+| 최근 30일 드라이버 평균 캐리 알려줘 | 기존 `get_report`와 평균 카드 유지 |
+| 볼스피드 65m/s 이상인 샷의 평균 캐리 알려줘 | 기간을 묻고 선택한 기간에 65m/s 이상 조건을 그대로 적용 |
+| 최근 7일 가장 멀리 간 샷 5개 보여줘 | 캐리 또는 총거리를 묻고 선택한 지표의 내림차순으로 최대 5개 |
+| 오늘 슬라이스 비율 알려줘 | SLICE 단독 분자, 구질이 측정된 유효 샷 분모와 제외 수 표시 |
+| 클럽별 평균 백스핀 비교해줘 | 기간을 묻고 클럽별 rpm과 측정 개수 표시 |
+
+- `1ddfac34` · 앱의 [자체 클라이언트](../../../uneekor-mobileapp/src/data/client/link.ts)에 헤더를 추가했다. SDK의 검증기와 SQLite 읽기 코드를 앱의 날짜 타입·단위 함수에 맞춰 이식했다. [맥락](../../../uneekor-mobileapp/src/features/agent/model/shot-chat.ts)은 화면과 로그인별로 5분간 유효하다. 거리 재질문에는 조건 객체가 없으므로 원문에 선택한 기준을 넣어 다시 해석한다. 기간·단위만 바꾸면 로컬에서 재검증한다.
+- `52d26406` · [카드](../../../uneekor-mobileapp/src/features/agent/components/chat/shot-reply.tsx)는 다섯 행씩 보여 준다. 상세는 [리포트 상세 화면](../../../uneekor-mobileapp/src/features/stats/report-detail-screen.tsx)에서 임시 키로 분기한다. [로컬 보기](../../../uneekor-mobileapp/src/features/stats/local-shot-detail.tsx)는 같은 계정의 샷을 다시 읽어 클럽 보기와 수치를 표시한다. 서버 리포트·공유·댓글을 시작하지 않는다. 기존 Stats의 로컬 세션 진입과 구형 Live Range 화면은 건드리지 않았다.
+- `c581837b` · 새 샷 수치·조건 객체·식별자는 화면 메모리에만 남긴다. 동의를 켠 대화에도 샷 답변과 기존 평균 수치가 나가지 않게 하고 오프라인 전송 대기 중인 평균도 제외했다. 이미 폰에 저장한 평균은 계속 열 수 있다. 기존에 동기화된 서버 자료는 변경하지 않았다.
+- `43c72d05` · [앱 회귀 검사](../../../uneekor-mobileapp/tests/agent-shot-chat.cjs)와 기존 Agent·PC·채팅·Power-U 관련 검사 273건 통과. 작업본과 선택 변경만 반영한 타입 검사, 변경 파일 Prettier 통과. ESLint 오류 0개, 기존 `axios.create` 경고 1개. 승인·설치 재시도 등 다른 작업의 변경은 커밋에서 제외했다.
+- [앱과 SDK 예문 대조](../../scripts/shot-query-examples.test.mjs)에서 합성 12샷과 예문 40건의 HTTP 응답·조회 결과가 일치했다. 준비 27건(집계 11·목록 7·비율 9), 재질문 9건, 기존 평균 1건, 미지원 3건이다. 18번은 샷 헤더를 생략한 대조군이다. 13·14번은 거리 기준을 고른 뒤 기간을 답하는 흐름까지 [화면 코드](../../scripts/assistant-chat.test.mjs)에서 검사했다.
+
+### 모바일 화면 검수
+
+디스크 복구 경고가 해소된 환경에서 위 커밋을 포함한 별도 검수본이 준비되면 합성 계정으로 다음을 확인한다. 이번 작업의 UI 검증은 컴포넌트와 화면 로직 수준이다.
+
+1. 위 다섯 문장과 [예문](../integration/shot-query-examples.html) 04·06·11~14·19·38·39번을 실행한다. 단위 전환과 긴 번역, 좁은 화면에서 키보드·스크롤·뒤로가기와 미측정·빈 결과·0%를 대조한다.
+2. 19번 목록의 동점 순서와 상세의 시각·클럽·수치를 확인한다. 샷 삭제와 계정 전환, 재로그인 뒤에 이전 샷이나 다른 계정의 같은 번호가 열리지 않아야 한다. 샷 조회와 상세 열기에서 측정값·경로·이미지·식별자 전송은 0건이어야 한다.
+3. 기간을 바꾸고 5분 만료·취소·화면 이탈 후 재질문을 다시 누른다. 이전 조건에 의한 재조회가 없어야 한다. [제품 제어](024-assistant.md#채팅-명령-화면-검수)와 섞어도 확인 없이 PC 명령이나 Power-U 생성을 시작하지 않는다.
+
 ## 다음 작업
 
 Link 로컬 후속은 [기간 비교 검증 기준](#기간-비교-검증-기준)에 따라 16번 기간 비교의 달력 경계·표본 수와 미측정 사례를 합성 SQLite 테스트로 먼저 고정한다. 기간 비교·추세와 손잡이에 따른 인투아웃 해석은 현재 `unsupported`다.
 
-사용자가 모바일 변경을 요청하면 [앱 연동 기준](#검증-기준)에 따라 진행한다. [서울 DEV 서버](028-unified-dev.md#휴대폰별-승인과-등록-관리-배포)에 해석기를 반영했다. 앱 변경과 실기 검증, 외부 AI 호출은 하지 않았다.
+[모바일 화면 검수](#모바일-화면-검수)는 별도 검수본과 정상 디스크 환경을 기다린다. 기존 앱 설치본은 유지한다.
 
 ### 기간 비교 검증 기준
 

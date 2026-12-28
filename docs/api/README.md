@@ -25,8 +25,8 @@ OpenAPI와 소켓 문서는 `/shared`의 앱·Agent 계약을 다룬다. 명세�
 | 서울 관리자 웹 `/admin/` | [진단 조회](../work/023-seoul-admin.md#조회-api)와 [관리자 인증·권한 변경](../work/023-admin-web.md#관리-api). `/shared` 요청과 관리 쿠키를 분리한다. |
 | 로컬 관리 리스너 | [가상 PC와 시험 초기화](../work/023-link-admin.md#다음-작업-시작점). 격리 모의 계정과 전용 키로 검증한다. |
 | Power-U 중계 | [대화 동기화와 폰 간 요청](chat-sync.yaml)과 [중계 0.4.0](report-relay.yaml)은 로컬과 [서울 공통 경로](../work/028-unified-dev.md#power-u-샷-첨부-배포)에서 제공한다. 서울 지정 계정은 수신함의 `trial_creation=available`과 `report_media=true`를 확인한 뒤 첨부를 선택한다. |
-| 서울 DEV 샷 조회 조건 | [해석 계약 0.5.0](assistant.yaml)은 `Link-Shot-Query: 1`에서 [집계](../integration/assistant.md#샷-조건-조회-v1)를 유지하고, `2`에서 [목록·비율·어제](../integration/assistant.md#샷-조건-조회-v2)를 추가한다. 서울 공개 명세 1.13.0과 기존 앱의 본문·응답은 유지한다. |
-| 024 로컬 채팅 명령 | [해석 계약 0.6.0](assistant.yaml)은 `Link-Software-Intent: 1`로 [설치·업데이트·파일만 받기와 재질문](../integration/assistant.md#채팅에서-제품-제어)을 추가한다. 서울의 공개 계약과 배포본은 유지한다. |
+| 서울 DEV 샷 조회 조건 | [해석 계약 0.6.0](assistant.yaml)은 `Link-Shot-Query: 1`에서 [집계](../integration/assistant.md#샷-조건-조회-v1)를 유지하고, `2`에서 [목록·비율·어제](../integration/assistant.md#샷-조건-조회-v2)를 추가한다. 서울 공개 명세 1.13.0과 기존 앱의 본문·응답은 유지한다. |
+| 서울 DEV 채팅 명령 | [해석 계약 0.6.0](assistant.yaml)은 `Link-Software-Intent: 1`로 [설치·업데이트·파일만 받기와 재질문](../integration/assistant.md#채팅에서-제품-제어)을 추가한다. [서버 배포](../work/028-unified-dev.md#채팅-명령과-샷-조회-배포) 후 두 헤더를 함께 사용할 수 있다. |
 | Windows Agent 배포 | 서울의 [DEV 설치본과 관리자 배포](../work/023-agent-release.md#관리자-운용)는 별도 경로를 사용한다. [서울 프록시](../work/027-chat-report-sync.md#서울-dev-서버-교체)는 상태 보고 `POST /shared/v1/pc/updates`를 전달하고 같은 주소의 트레이 조회 GET은 404로 닫아 둔다. [격리 배포 시험](../work/023-agent-deployments.md#격리-배포-api)의 시험 키와 QA 승격 절차는 서울 DEV에 적용하지 않는다. |
 | 제품별 원격 다운로드 | [서울 DEV 다섯 제품 목록](game-download.md#제품별-다운로드). 최초 설정이 끝난 검수 PC에서 [VIEW](game-download.md#view-신규-설치-요청)·[GameDay](game-download.md#gameday-신규-설치-요청)·[Refine 통합판](game-download.md#refine-통합판-신규-설치) 신규 설치와 [Refine+ 업데이트](game-download.md#refine-업데이트-요청)를 요청할 수 있다. |
 | GameDay 신규 설치와 업데이트 | 사내 작업본의 [GameDay 신규 설치](game-download.md#gameday-신규-설치-요청)는 제품별 다운로드 경로를 사용한다. `/v1/devices/{device_id}/gameday-install`은 [서명된 소형 패키지 시험](game-download.md#격리-설치-시험) 전용이다. |

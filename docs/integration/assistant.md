@@ -4,7 +4,7 @@
 
 ## 자연어로 평균 조회
 
-로컬 `shared-pc`의 [해석 계약 0.6.0](../api/assistant.yaml)은 샷 조회와 소프트웨어 해석 헤더를 생략하면 [서울 DEV 1.13.0](../api/openapi.yaml)과 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
+[서울 DEV와 로컬](../work/028-unified-dev.md#채팅-명령과-샷-조회-배포)의 [해석 계약 0.6.0](../api/assistant.yaml)은 샷 조회와 소프트웨어 해석 헤더를 생략하면 [서울 DEV 1.13.0](../api/openapi.yaml)과 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
 
 ~~~http
 POST /v1/assistant HTTP/1.1
@@ -24,11 +24,11 @@ Content-Type: application/json
 
 ## 샷 조건 조회 v1
 
-**Link 로컬 전용** · [지원 지표와 통계 기준](../work/024-shot-query.md#허용-지표) · [클라이언트 모듈](../../packages/mobile-client/src/shot-query.ts) · [실행 가능한 예제](../../scripts/shot-query.test.mjs)
+**서울 DEV와 로컬** · [지원 지표와 통계 기준](../work/024-shot-query.md#허용-지표) · [클라이언트 모듈](../../packages/mobile-client/src/shot-query.ts) · [실행 가능한 예제](../../scripts/shot-query.test.mjs)
 
 [모바일 연동용 질문과 응답 40가지](shot-query-examples.html)를 브라우저로 열면 요청 본문, 서버 응답, 합성 샷으로 계산한 SDK 결과와 화면 예시를 볼 수 있다. 파일 하나로 공유할 수 있고 **예제 JSON 저장**을 누르면 테스트 데이터도 받을 수 있다. [v2](#샷-조건-조회-v2)는 집계에 목록과 비율을 추가한다.
 
-같은 로그인과 본문으로 `POST /v1/assistant`에 `Link-Shot-Query: 1`을 추가한다. Link SDK는 `interpretWithShots(message, timeZone, signal)`로 보낸다. 일반 평균, PC 동작, Power-U 제안은 기존 처리로 유지한다. 지원 헤더를 생략하면 새 응답이 오지 않는다. 실제 앱에는 아직 이 헤더나 화면 처리가 없다.
+같은 로그인과 본문으로 `POST /v1/assistant`에 `Link-Shot-Query: 1`을 추가한다. Link SDK는 `interpretWithShots(message, timeZone, signal)`로 보낸다. 일반 평균, PC 동작, Power-U 제안은 기존 처리로 유지한다. 지원 헤더를 생략하면 새 응답이 오지 않는다. 모바일 Agent 채팅의 [로컬 커밋](../work/024-shot-query.md#모바일-채팅-연동)은 아래 v2를 사용한다.
 
 ~~~http
 POST /v1/assistant HTTP/1.1
@@ -53,7 +53,7 @@ Link-Shot-Query: 1
 
 ## 샷 조건 조회 v2
 
-**Link 로컬 전용** · 같은 로그인과 요청 본문에 `Link-Shot-Query: 2`를 사용한다. SDK의 네 번째 인자를 생략하면 v1이다. 버전 2를 모르는 서버에서 400을 받으면 사용자 조건을 바꿔 재전송하지 않는다. 기존 평균·PC·Power-U 응답은 해당 의도의 검증기를 그대로 거친다.
+**서울 DEV와 로컬** · 같은 로그인과 요청 본문에 `Link-Shot-Query: 2`를 사용한다. SDK의 네 번째 인자를 생략하면 v1이다. 버전 2를 모르는 서버에서 400을 받으면 사용자 조건을 바꿔 재전송하지 않는다. 기존 평균·PC·Power-U 응답은 해당 의도의 검증기를 그대로 거친다.
 
 ~~~ts
 import { createShotReader, isShotInterpretation } from '@uneekor/link-client/shot-query';
@@ -72,6 +72,15 @@ if (isShotInterpretation(reply, 2) && reply.status === 'ready') {
 
 `query_shots`의 `args`와 `shot_period`의 조건에는 `aggregations`, `list`, `ratio` 중 한 키만 있다. `ready`에는 최근 1~90일, 날짜, 이번 달·지난달, 어제 중 하나가 필수다. `relative_day: "yesterday"`는 기기 현지의 어제 자정부터 오늘 자정 직전까지다. 모든 결과에 `args`, `from`, `to`가 있다. 서버는 SDK 결과를 받거나 반환하지 않는다.
 
+### Agent 채팅의 후속 질문
+
+[모바일 자체 클라이언트](../../../uneekor-mobileapp/src/data/link/link-actions.ts)는 직접 입력한 질문에 `Link-Shot-Query: 2`와 `Link-Software-Intent: 1`을 함께 보낸다. SDK와 동일하게 허용 필드·조합·범위를 검사한 뒤 폰에서 SQL에 값을 바인딩한다. [예문 40개](shot-query-examples.html) 중 18번은 호환성 검사로 샷 헤더를 생략한다. “최근 30일 드라이버 평균 캐리 알려줘”는 기존 평균 경로다.
+
+- “볼스피드 65m/s 이상인 샷의 평균 캐리 알려줘”와 “클럽별 평균 백스핀 비교해줘”는 `shot_period`를 받는다. 원래 필터에 오늘 또는 최근 7·30·90일을 고르거나 기간을 입력한다. 결과 직후 “어제”, “최근 7일”, “이번 달”, “지난달” 등 기간만 물어도 같은 조건을 다시 검증한다.
+- “최근 7일 가장 멀리 간 샷 5개 보여줘”의 `distance_metric`에는 계획이 없다. 캐리·총거리 중 선택한 기준을 넣은 전체 문장을 보내 다시 해석한다. 기간도 없으면 이어서 기간을 묻는다. `display` 단위가 설정되지 않은 비교는 사용자가 단위를 고른 뒤에만 계산한다.
+- 이전 질문은 같은 화면과 로그인에서 5분 동안만 유효하다. 다른 질문·취소·화면 이탈·계정 변경으로 이전 선택을 실행할 수 없다. 조회 도중 입력을 바꾸거나 로그인 세대가 바뀌면 늦은 결과를 폐기한다.
+- 화면의 샷 결과와 식별자는 동기화하지 않는다. 새 클라이언트는 기존 평균 답변의 수치도 전송 대기열에서 뺀다. 동기화에 동의한 대화의 사용자 문장과 사용자가 별도로 확인한 Power-U 생성은 각각 기존 경로를 사용한다.
+
 ### 샷 목록과 상세 화면
 
 “최근 30일 드라이버 캐리가 가장 긴 샷 5개 보여줘”에 대한 응답이다.
@@ -82,7 +91,7 @@ if (isShotInterpretation(reply, 2) && reply.status === 'ready') {
 
 - 정렬을 생략하면 `created_at` 내림차순, 수량을 생략하면 10개다. [수치 지표 24종](../work/024-shot-query.md#허용-지표)의 오름차순 `asc`와 내림차순 `desc`를 지원한다. 미측정 정렬값은 제외하고 반올림 전 값으로 정렬한다. 같은 값이면 최신 시각, 같은 시각이면 큰 샷 ID를 우선한다. 동점도 1~50개 제한 안에서 자른다. 51개 이상은 `unsupported`다. 목록에 그룹을 지정할 수 없다.
 - SDK의 `shots[]`에는 `shot_id`, `session_id`, `created_at`(epoch ms), `club`, `ball_flight_type`(미측정은 null), `values[]`가 있다. `values[]`의 `field`로 캐리·총거리·볼스피드·스매시팩터와 추가 정렬·비교 지표를 찾는다. `value`는 저장 단위이고 `display.value`와 `display.unit`은 표시용이다. 빈 배열은 조건에 맞는 샷이 없는 경우다.
-- 행을 누르면 계정·로그인 세대와 요청 상태를 다시 확인하고 같은 계정 DB에서 세션 ID와 샷 ID가 모두 맞는 기록만 연다. 계정 전환·삭제 뒤에 같은 번호의 다른 기록을 열지 않는다. 경로·기기 식별자·이미지는 목록에 없다.
+- 행을 누르면 계정·로그인 세대와 요청 상태를 다시 확인하고 같은 계정 DB에서 세션 ID와 샷 ID가 모두 맞는 기록만 연다. 계정 전환·삭제 뒤에 같은 번호의 다른 기록을 열지 않는다. 경로·기기 식별자·이미지는 목록에 없다. 모바일 앱은 리포트 상세 경로에 임시 키만 넘기고, 생성 시각과 클럽까지 대조해 로컬 샷을 연다. 이 경로에서는 클라우드 리포트 조회·공유를 시작하지 않는다.
 - “가장 멀리 친 샷 10개”는 `distance_metric`을 먼저 묻는다. 캐리나 총거리와 기간을 넣어 다시 해석한다. “스매시팩터 1.45 이상인 샷만 보여줘”는 `shot_period`로 조건과 정렬을 유지한다. 사용자가 고른 기간을 추가하고 `isShotQuery`로 확인한다.
 
 ### 조건 충족 비율
@@ -131,7 +140,7 @@ PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)�
 
 ## 채팅에서 제품 제어
 
-**로컬 검증본 · 서울 미배포** · [SDK](../../packages/mobile-client/src/index.ts)의 `interpretWithSoftware(message, timeZone, signal?)`과 [앱의 Agent 채팅](../../../uneekor-mobileapp/src/data/link/link-actions.ts)은 `POST /v1/assistant`에 `Link-Software-Intent: 1`을 보낸다. 로그인과 `{"message":"VIEW 설치해줘","time_zone":"Asia/Seoul"}` 외에 대화 이력, PC·배포 ID, 제어 자격은 해석기로 보내지 않는다. 기존 `interpret`와 샷 조회는 바뀌지 않는다. 두 선택 헤더는 함께 쓸 수 있다. 중복 또는 미지원 버전은 400, 인증 실패는 401, 요청 제한은 429다. 해석 재시도로 명령을 접수하지 않는다.
+**[서울 DEV 서버 반영](../work/028-unified-dev.md#채팅-명령과-샷-조회-배포) · 모바일 설치본 유지** · [SDK](../../packages/mobile-client/src/index.ts)의 `interpretWithSoftware(message, timeZone, signal?)`과 [앱의 Agent 채팅](../../../uneekor-mobileapp/src/data/link/link-actions.ts)은 `POST /v1/assistant`에 `Link-Software-Intent: 1`을 보낸다. 로그인과 `{"message":"VIEW 설치해줘","time_zone":"Asia/Seoul"}` 외에 대화 이력, PC·배포 ID, 제어 자격은 해석기로 보내지 않는다. 기존 `interpret`와 샷 조회는 바뀌지 않는다. 두 선택 헤더는 함께 쓸 수 있다. 중복 또는 미지원 버전은 400, 인증 실패는 401, 요청 제한은 429다. 해석 재시도로 명령을 접수하지 않는다.
 
 | 문장 | 응답 예시 |
 | --- | --- |
