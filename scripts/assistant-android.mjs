@@ -1,6 +1,6 @@
 // Disposable API 31 AVD and offline debug build. No shared test devices or production endpoints.
 import assert from 'node:assert/strict';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { databases } from './assistant-app.mjs';
 import { localAssistant } from './assistant-local.mjs';
 import { mockReports, reportQuestion, result, seedReport } from './assistant-report.mjs';
+import { image, video } from './assistant-media-fixtures.mjs';
 import { androidAccount } from './game-install/android-account.mjs';
 import { buildAndroid, nativeEnv } from './game-install/android-build.mjs';
 import { boot, camera, capture, command, installApp, metro, shell, shutdown } from './game-install/android-device.mjs';
@@ -22,7 +23,8 @@ const source = syncMode && await import('./game-install/android-device.mjs?sourc
 const sourceServices = {};
 const chatMode = process.argv.includes('--chat');
 const resultMode = process.argv.includes('--result');
-const reportMode = syncMode || resultMode || process.argv.includes('--report');
+const mediaMode = process.argv.includes('--media');
+const reportMode = syncMode || resultMode || mediaMode || process.argv.includes('--report');
 const reports = mockReports();
 let summaries = 0,
     details = 0,
@@ -31,7 +33,7 @@ const accounts = new Map(),
     login = androidAccount(accounts, uid);
 const services = {},
     servers = [];
-const screens = resolve(syncMode ? 'target/027-android' : 'target/024-android', chatMode ? 'chat' : '.');
+const screens = resolve(syncMode ? 'target/027-android' : 'target/024-android', chatMode ? 'chat' : mediaMode ? 'media' : '.');
 const photo = join(scratch, 'camera.jpg');
 const shotFile = 'uneekor_' + uid + '.db';
 const picture = (name) => capture(join(screens, name + '.png'));
@@ -58,6 +60,18 @@ async function seed() {
         );
     }
     if (reportMode) await seedReport(db);
+    if (mediaMode) {
+        const { id } = await db.getFirstAsync('SELECT min(id) id FROM live_range_shots WHERE session_id=3');
+        const dir = 'uneekor/acct-' + uid + '/live-range/3/' + id + '/';
+        await db.runAsync('UPDATE live_range_shots SET device_model_id=4520 WHERE id=?', id);
+        await local.setShotImages(id,[dir+'impact_00.jpg'],[dir+'club_00.jpg',dir+'club_02.jpg'],false);
+        await shell('run-as', 'com.uneekor.app', 'mkdir', '-p', 'files/' + dir);
+        for (const [name, payload] of [['impact_00.jpg',image(1)],['club_00.jpg',image(2)],['club_02.jpg',image(3)],['right.mp4',video(1)]]) {
+            await writeFile(join(scratch, name),payload);
+            await command('push',join(scratch,name),'/data/local/tmp/'+name);
+            await shell('run-as','com.uneekor.app','cp','/data/local/tmp/'+name,'files/'+dir+name);
+        }
+    }
     await local.closeLocalDb();
     await command('push', join(scratch, shotFile), '/data/local/tmp/' + shotFile);
     await shell('run-as', 'com.uneekor.app', 'mkdir', '-p', 'files/SQLite');
@@ -107,8 +121,20 @@ function reportData(req, res) {
     }
     return false;
 }
+const uploaded = [];
+async function relay(req,res) {
+    if (!mediaMode || !req.url.startsWith('/v2/oldmyuneekor/shot/')) return reports.relay(req,res);
+    const form = await new Response(req, {headers:req.headers}).formData();
+    const [[name,file]] = [...form];
+    const failed = name === 'topview00' && !uploaded.includes(name);
+    const expected = {ballimpact:image(1),topview00:image(2),topview02:image(3),right:video(1)};
+    assert.equal(req.url, '/v2/oldmyuneekor/shot/1/' + (name === 'right' ? 'videos' : 'images'));
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()),expected[name]);
+    uploaded.push(name);
+    res.end(JSON.stringify(failed ? {uploaded:[],failed:[{name,error:'trial'}]} : {uploaded:[name],failed:[]}));
+}
 async function endpoints() {
-    const { origin, mock } = await localAssistant({ androidAccounts: accounts, relay: reportMode ? reports.relay : undefined,
+    const { origin, mock } = await localAssistant({ androidAccounts: accounts, relay: reportMode ? relay : undefined,
         chat: syncMode, ownerOf: syncMode ? () => uid : undefined });
     servers.push(mock);
     const tls = { cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')) };
@@ -286,11 +312,13 @@ async function checkReport() {
     await ask(reportQuestion);
     await tap(/^MEDIUM$/);
     await tap(/^Review shots$/);
-    await wait(/^Create report$/);
+    const create = mediaMode ? /^Create with files$/ : /^Create report$/;
+    await wait(create);
+    if (mediaMode) await wait(/Images 3.*Videos 1/);
     await picture('review');
     assert.deepEqual({ interpretations, commands, jobs }, { interpretations: 1, commands: 0, jobs: 0 });
     assert.equal(reports.calls.length, 0);
-    await tap(/^Create report$/);
+    await tap(create);
     await wait(/100 (of|\/) 320/, 14000);
     await picture('progress');
     await tap(/^Stop$/);
@@ -300,7 +328,18 @@ async function checkReport() {
     await wait(/200 (of|\/) 320/);
     await picture('paused');
     await tap(/^Continue$/);
+    if (mediaMode) {
+        await wait(/^Retry failed files$/);
+        await wait(/Files sent 3 \/ 4/);
+        await picture('partial');
+        await tap(/^Retry failed files$/);
+    }
     await wait(/Your report is ready/);
+    if (mediaMode) {
+        await wait(/Files sent 4 \/ 4/);
+        assert.deepEqual(uploaded,['ballimpact','topview00','topview02','right','topview00']);
+        console.log('PASS native media review, file read, multipart relay and retry');
+    }
     await wait(/320 (of|\/) 320/);
     await picture('done');
     assert.deepEqual({ interpretations, commands, jobs }, { interpretations: 1, commands: 0, jobs: 1 });

@@ -7,6 +7,7 @@ fn trial_allows_same_key_but_never_a_second_report() {
         key: key.into(),
         name: "trial".into(),
         total: 1,
+        files: vec![],
         groups: vec![],
     };
     init(&db).unwrap();
@@ -36,6 +37,7 @@ fn recovery_between_calls_keeps_acknowledged_ids_and_clears_input_on_completion(
         key: "demo".into(),
         name: "demo".into(),
         total: 2,
+        files: vec![],
         groups: vec![json!({"session":{},"shots":[{"client_shot_id":"4"},{"client_shot_id":"2"}]})],
     };
     let (accepted, _) = admit(&db, "owner", plan, &[1], false).unwrap();

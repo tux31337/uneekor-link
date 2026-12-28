@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appClient, clubs, databases, load, mobile, parser } from './assistant-app.mjs';
+import { appClient, clubs, databases, load, mobile, parser, reportMedia } from './assistant-app.mjs';
 import { localAssistant } from './assistant-local.mjs';
 import { mockReports, reportQuestion, result, seedReport } from './assistant-report.mjs';
 import { cleanup, waitFor } from './processes.mjs';
@@ -14,29 +14,7 @@ const crypto = {
     digestStringAsync: async (_, text) => createHash('sha256').update(text).digest('hex'),
 };
 const id = randomUUID();
-test('027 trial routes require the exact DEV path and company origin', async () => {
-    const link = 'https://54.180.163.150/shared/027';
-    const rest = 'https://api-v2.golfsvc.com/v2';
-    const stub = async () => ({ data: {} });
-    const signal = new AbortController().signal;
-    for (const suffix of ['', '/']) {
-        const app = appClient(link + suffix, stub, rest + suffix);
-        assert.equal(app.localReportsEnabled, true);
-        assert.equal(app.pcInterpretationEnabled, false);
-        await app.linkClient.syncChats('local-A', { cursor: 0, changes: [] }, signal);
-        await app.linkClient.reportRequests('local-A', signal);
-        await app.linkClient.reportJob('local-A', id, signal);
-        assert.ok(app.calls.every(c => c.baseURL === link));
-        assert.equal(app.pcApiEndpoint, 'https://54.180.163.150/shared');
-    }
-    for (const [base, api] of [[link + '-test', rest], [link, rest + '/other'], [link, 'https://localhost'],
-        [link.replace('https:', 'http:'), rest]]) {
-        const app = appClient(base, stub, api);
-        await assert.rejects(app.linkClient.reportRequests('local-A', signal), { kind: 'unsupported' });
-        assert.equal(app.calls.length, 0);
-    }
-});
-test('Seoul DEV permits text interpretation only with the matching account service', async () => {
+test('Seoul DEV shares one endpoint across PC, interpretation, chats and reports with matching company login', async () => {
     const link = 'https://54.180.163.150/shared';
     const rest = 'https://api-v2.golfsvc.com/v2';
     const { signal } = new AbortController();
@@ -45,9 +23,10 @@ test('Seoul DEV permits text interpretation only with the matching account servi
     const stub = async () => ({ data });
     for (const suffix of ['', '/']) {
         const app = appClient(link + suffix, stub, rest + suffix);
-        assert.equal(app.localReportsEnabled, false);
-        assert.equal(app.pcInterpretationEnabled, false);
+        assert.equal(app.localReportsEnabled, true);
+        assert.equal(app.pcInterpretationEnabled, true);
         assert.deepEqual(await app.linkClient.interpret(message, signal), data);
+        assert.equal(app.pcApiEndpoint, link);
         const { linkClient: client } = app;
         for (const request of [
             () => client.createReportJob('local-A', {}, signal),
@@ -60,17 +39,19 @@ test('Seoul DEV permits text interpretation only with the matching account servi
             () => client.reportRequests('local-A', signal),
             () => client.requestReport('local-A', {}, signal),
             () => client.resolveReport('local-A', id, 'cancel', signal),
-        ]) await assert.rejects(request(), { kind: 'unsupported' });
-        assert.equal(app.calls.length, 1);
+        ]) await request();
+        assert.equal(app.calls.length, 11);
+        assert.ok(app.calls.every(c => c.baseURL === undefined));
         const [input] = app.calls;
         assert.equal(input.method, 'post');
         assert.equal(input.url, '/v1/assistant');
         assert.deepEqual(Object.keys(input.data).sort(), ['message', 'time_zone']);
         assert.equal(input.data.message, message);
     }
-    for (const [base, account] of [[link, 'http://localhost'], [link + '/other', rest], [link.replace('https:', 'http:'), rest],
+    for (const [base, account] of [[link, 'http://localhost'], [link + '/other', rest], [link + '/027', rest], [link.replace('https:', 'http:'), rest],
         [link.replace('/shared', '.example.invalid/shared'), rest], [link, rest + '/test']]) {
         const app = appClient(base, stub, account);
+        await assert.rejects(app.linkClient.reportRequests('local-A', signal), { kind: 'unsupported' });
         await assert.rejects(app.linkClient.interpret(message), { kind: 'unsupported' });
         assert.equal(app.calls.length, 0);
     }
@@ -277,6 +258,8 @@ test('mobile SQLite → authenticated Link jobs → local Power-U, including int
     });
     const deps = {
         'expo-crypto': crypto,
+        './report-media': reportMedia(local, scope),
+        './model/report-media': reportMedia(local, scope),
         '@/data/account-scope': scope,
         '@/data/link/report': wire,
         '@/utils/auth-utils': app.utils,

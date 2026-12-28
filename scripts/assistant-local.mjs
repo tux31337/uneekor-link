@@ -7,7 +7,7 @@ import { createCertificates, listen, root } from './local-tls.mjs';
 import { launch, scratch, waitFor } from './processes.mjs';
 
 export const account = { client_id: 'local-A', access_token: 'synthetic-local-A' };
-export async function localAssistant({ relay, proxy = false, androidAccounts, chat = false, ownerOf = id => id, trialOwner } = {}) {
+export async function localAssistant({ relay, proxy = false, androidAccounts, chat = false, ownerOf = id => id, trialOwner, devAccounts, live = false } = {}) {
     await createCertificates();
     const mock = createServer(
         {
@@ -35,6 +35,8 @@ export async function localAssistant({ relay, proxy = false, androidAccounts, ch
         if (relay) await writeFile(report, 'relay');
         const ownerFile = join(scratch, 'trial-owner');
         if (trialOwner) await writeFile(ownerFile, createHash('sha256').update('account:' + trialOwner).digest());
+        const accounts = join(scratch, 'dev-accounts');
+        if (devAccounts) await writeFile(accounts, Buffer.concat(devAccounts.map(id => createHash('sha256').update('account:' + id).digest())));
         const name = process.platform === 'win32' ? 'link-server.exe' : 'link-server';
         const binary = join(scratch, name);
         await copyFile(resolve(process.env.CARGO_TARGET_DIR || 'target', 'debug', name), binary);
@@ -51,7 +53,9 @@ export async function localAssistant({ relay, proxy = false, androidAccounts, ch
                 LINK_SERVER_DB: join(scratch, 'test.sqlite'),
                 LINK_TRUST_PROXY: proxy ? '1' : '0',
                 ...(relay && { LINK_REPORT_KEY_FILE: report }),
+                ...(live && { LINK_REPORT_LIVE: '1' }),
                 ...(chat && { LINK_CHAT_SYNC: '1', ...(relay && { LINK_REPORT_REQUESTS: '1' }) }),
+                ...(devAccounts && { LINK_CHAT_ACCOUNTS_FILE: accounts, LINK_REPORT_REQUESTS: '1' }),
                 ...(trialOwner && { LINK_TRIAL_OWNER_FILE: ownerFile, LINK_REPORT_REQUESTS: '1' }),
             },
             binary,

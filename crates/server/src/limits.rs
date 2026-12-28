@@ -21,6 +21,7 @@ pub enum Group {
     Update,
     Installer,
     Submit,
+    Media,
     AppSocket,
     AgentSocket,
 }
@@ -33,6 +34,7 @@ impl Group {
             Self::Approve | Self::Revoke => 10,
             Self::Read | Self::Update | Self::Assistant | Self::Chat => 40,
             Self::Submit => 12,
+            Self::Media => 80,
             Self::AppSocket | Self::AgentSocket => 16,
         }
     }
@@ -146,6 +148,7 @@ mod tests {
             Update,
             Installer,
             Submit,
+            Media,
             AppSocket,
             AgentSocket,
         ] {

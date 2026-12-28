@@ -341,6 +341,9 @@ impl Hub {
 struct App {
     reports: Option<Arc<store::reports::Relay>>,
     trial_owner: Option<[u8; 32]>,
+    chat_accounts: Option<Arc<[[u8; 32]]>>,
+    chat_sync: bool,
+    report_requests: bool,
     log: admin::Log,
     hub: Arc<Mutex<Hub>>,
     auth: Arc<auth::Auth>,
@@ -358,6 +361,18 @@ impl App {
         if self
             .trial_owner
             .is_some_and(|expected| pairing::digest(&owner) != expected)
+        {
+            return Err(ApiError::not_found());
+        }
+        Ok((owner, login))
+    }
+
+    async fn chat_login(&self, headers: &HeaderMap) -> ApiResult<(String, auth::Login)> {
+        let (owner, login) = self.assistant_login(headers).await?;
+        if self
+            .chat_accounts
+            .as_ref()
+            .is_some_and(|allowed| !allowed.contains(&pairing::digest(&owner)))
         {
             return Err(ApiError::not_found());
         }
@@ -1034,6 +1049,29 @@ async fn main() -> anyhow::Result<()> {
     }
     let chat_sync = env::var("LINK_CHAT_SYNC").as_deref() == Ok("1");
     let requests = env::var("LINK_REPORT_REQUESTS").as_deref() == Ok("1");
+    let chat_accounts = env::var_os("LINK_CHAT_ACCOUNTS_FILE")
+        .map(fs::read)
+        .transpose()?
+        .map(|bytes| -> anyhow::Result<Arc<[[u8; 32]]>> {
+            ensure!(
+                chat_sync && requests && env::var_os("LINK_TRIAL_OWNER_FILE").is_none(),
+                "DEV chat accounts require requests and exclude single-owner trials"
+            );
+            ensure!(
+                match env::var_os("LINK_REPORT_KEY_FILE") {
+                    None => env::var_os("LINK_REPORT_LIVE").is_none(),
+                    Some(_) => env::var("LINK_REPORT_LIVE").as_deref() == Ok("1"),
+                },
+                "DEV relay requires both a key and LINK_REPORT_LIVE=1"
+            );
+            let (accounts, tail) = bytes.as_chunks::<32>();
+            ensure!(
+                !accounts.is_empty() && tail.is_empty(),
+                "invalid DEV chat accounts"
+            );
+            Ok(Arc::from(accounts))
+        })
+        .transpose()?;
     let trial_owner = env::var_os("LINK_TRIAL_OWNER_FILE")
         .map(fs::read)
         .transpose()?
@@ -1052,13 +1090,23 @@ async fn main() -> anyhow::Result<()> {
                 && auth.shared_pc()
                 && matches!(&auth, auth::Auth::Account { endpoint, .. }
                     if endpoint.host_str() == Some("127.0.0.1")
-                    || (trial_owner.is_some() && endpoint.as_str() == auth::COMPANY_ACCOUNT_URL)),
+                    || ((trial_owner.is_some() || chat_accounts.is_some())
+                        && endpoint.as_str() == auth::COMPANY_ACCOUNT_URL)),
             "chat trials require loopback shared-pc and local or restricted trial accounts"
         );
     }
-    let reports = store::reports::Relay::load(&auth, trial_owner.is_some(), requests)?;
+    let mut reports = store::reports::Relay::load(
+        &auth,
+        trial_owner.is_some() || chat_accounts.is_some(),
+        requests,
+    )?;
     // The request inbox reads job progress even when the external relay is disabled.
     store.init_assistant(chat_sync, requests || reports.is_some())?;
+    if let Some(accounts) = &chat_accounts {
+        if !store.dev_report_relay_approved(accounts)? {
+            reports = None;
+        }
+    }
     let window_controls_only = match env::var("LINK_WINDOW_CONTROLS_ONLY").as_deref() {
         Ok("1") => true,
         Err(env::VarError::NotPresent) => false,
@@ -1068,6 +1116,9 @@ async fn main() -> anyhow::Result<()> {
         downloads: shared_pc::game_download::Settings::load(&auth, window_controls_only),
         reports,
         trial_owner,
+        chat_accounts,
+        chat_sync,
+        report_requests: requests,
         log,
         hub: Arc::new(Mutex::new(Hub {
             store,

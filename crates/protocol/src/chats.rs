@@ -87,6 +87,8 @@ pub struct Inbox {
     pub requests: Vec<RequestStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trial_creation: Option<TrialCreation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_media: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,6 +111,16 @@ pub struct RequestStatus {
     pub sent: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<ReportFiles>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ReportFiles {
+    pub total: usize,
+    pub sent: usize,
+    pub failed: usize,
+    pub next: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize)]

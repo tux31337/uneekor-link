@@ -2,11 +2,28 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 
 export const mobile = createRequire(new URL('../../uneekor-mobileapp/package.json', import.meta.url));
 export const { load } = mobile('./scripts/tests/lib/connection-test-harness.cjs');
 export const clubs = load('src/theme/clubs.ts', { './club-colors': load('src/theme/club-colors.ts', {}) });
 export const parser = load('src/features/agent/model/agent-request.ts', { '@/theme/clubs': clubs });
+
+// Use the native app's path checks, selection, digest and read logic with a disposable document directory.
+export function reportMedia(local, scope, File) {
+    return load('src/features/agent/model/report-media.ts', {
+        'expo-crypto': {
+            CryptoDigestAlgorithm: { SHA256: 'sha256' },
+            digest: async (algorithm, data) => Uint8Array.from(createHash(algorithm).update(data).digest()).buffer,
+        },
+        'expo-file-system': { File, Paths: { document: 'file:///sandbox/' } },
+        '@/data/account-scope': scope,
+        '@/data/local-db': local,
+        '@/features/stats/model/report-camera': load('src/features/stats/model/report-camera.ts', {}),
+        '@/utils/constants': { IS_WEB: !File },
+        '@/utils/local-data': { LOCAL_DATA_ROOT: 'uneekor' },
+    }, { ArrayBuffer, Uint8Array });
+}
 
 export function databases(file = () => ':memory:') {
     const scope = load('src/data/account-scope.ts', {});

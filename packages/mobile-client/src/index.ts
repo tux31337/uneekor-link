@@ -346,6 +346,7 @@ export type Interpretation =
 
 export interface ReportShot {
     id: number;
+    media?: { model_id?: number; files: { kind: string; sha256: string }[] };
     clubId: string | null;
     isPutt: boolean;
     ballFlightType: string | null;
@@ -397,6 +398,7 @@ export interface ReportRequest {
 }
 export type ReportDecision = 'cancel' | 'decline' | 'no_records';
 export interface ReportInbox {
+    report_media?: boolean;
     device_id: string;
     receiving: boolean;
     trial_creation?: 'disabled' | 'available' | 'used';
@@ -407,6 +409,7 @@ export interface ReportInbox {
         job_id?: string;
         sent?: number;
         total?: number;
+        files?: ReportStatus['files'];
     })[];
 }
 export interface ReportInput {
@@ -425,8 +428,9 @@ export interface ReportResult {
 
 export interface ReportStatus {
     job_id: string;
-    state: 'queued' | 'sending' | 'stopping' | 'paused' | 'auth_required' | 'unknown' | 'failed' | 'profile_missing' | 'done';
-    phase: 'report' | 'session' | 'shots' | 'done';
+    state: 'queued' | 'sending' | 'files' | 'partial' | 'stopping' | 'paused' | 'auth_required' | 'unknown' | 'failed' | 'profile_missing' | 'done';
+    phase: 'report' | 'session' | 'shots' | 'files' | 'done';
+    files?: { total: number; sent: number; failed: number; next: number | null };
     sent: number;
     total: number;
     result?: ReportResult;
@@ -542,12 +546,12 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         if (token.client_id) headers['Client-Id'] = token.client_id;
         if (permissionRevision) headers['Link-Permission-Revision'] = permissionRevision;
         if (controllerToken) headers['Link-Controller-Token'] = controllerToken;
-        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        if (body !== undefined) headers['Content-Type'] = body instanceof ArrayBuffer ? 'application/octet-stream' : 'application/json';
         const response = await fetch(origin.origin + prefix + path, {
             method,
             redirect: 'error',
             headers,
-            body: body === undefined ? undefined : JSON.stringify(body),
+            body: body instanceof ArrayBuffer ? body : body === undefined ? undefined : JSON.stringify(body),
         });
         if (!response.ok) {
             const payload = await response.json().catch(() => null);
@@ -657,6 +661,9 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         reportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId)),
         stopReportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId) + '/stop', {}),
         resumeReportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId) + '/resume', {}),
+        uploadReportFile: (jobId: string, index: number, file: ArrayBuffer) =>
+            request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId) + '/files/' + index, file, 'PUT'),
+        finishReportJob: (jobId: string) => request<ReportStatus>('/v1/report-jobs/' + encodeURIComponent(jobId) + '/finish', {}),
         selectedDevice: () => request<DeviceSelection>('/v1/selected-device'),
         selectDevice: (deviceId: string) => request<DeviceSelection>('/v1/selected-device', { device_id: deviceId }, 'PUT'),
         clearSelectedDevice: () => request<DeviceSelection>('/v1/selected-device', undefined, 'DELETE'),

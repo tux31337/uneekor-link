@@ -1,4 +1,5 @@
 pub(super) mod mapping;
+mod media;
 #[cfg(test)]
 mod tests;
 use crate::{auth, limits, ApiError, ApiResult, App, Group};
@@ -6,9 +7,10 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
+use link_protocol::chats::ReportFiles;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -62,7 +64,7 @@ impl Relay {
                 )?)?)?);
         }
         let base = format!(
-            "{}/v2/oldmyuneekor/report",
+            "{}/v2/oldmyuneekor",
             endpoint.origin().ascii_serialization()
         );
         Ok(Some(Arc::new(Self {
@@ -74,13 +76,38 @@ impl Relay {
     }
 }
 
+impl super::Store {
+    // A fresh or restored read-only DB must not start sending just because the
+    // service still has its credential. Approval belongs to the exact DEV list.
+    pub fn dev_report_relay_approved(&self, accounts: &[[u8; 32]]) -> anyhow::Result<bool> {
+        self.0.execute(
+            "CREATE TABLE IF NOT EXISTS dev_report_relay(
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                accounts_sha256 BLOB NOT NULL CHECK(length(accounts_sha256)=32))",
+            [],
+        )?;
+        let digest = Sha256::digest(accounts.as_flattened());
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dev_report_relay WHERE accounts_sha256=?1)",
+            [&digest[..]],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 pub(super) fn init(db: &Connection) -> anyhow::Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS report_jobs(
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS report_jobs(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, request_key TEXT NOT NULL, digest BLOB NOT NULL,
  status TEXT NOT NULL, progress TEXT NOT NULL, payload TEXT,
  UNIQUE(owner,request_key));
- UPDATE report_jobs SET status=CASE WHEN status IN ('sending','stopping') THEN 'unknown' ELSE 'auth_required' END
- WHERE status IN ('queued','sending','stopping');")?;
+ UPDATE report_jobs SET status=CASE
+ WHEN json_extract(progress,'$.files.next') IS NOT NULL
+ AND json_extract(progress,'$.sent')=json_extract(progress,'$.total') THEN 'paused'
+ WHEN status IN ('sending','stopping') THEN 'unknown' ELSE 'auth_required' END
+ WHERE status IN ('queued','sending','stopping');",
+    )?;
+    media::init(db)?;
     Ok(())
 }
 
@@ -94,6 +121,10 @@ struct Progress {
     result: Option<Report>,
     sessions: Vec<String>,
     shots: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<ReportFiles>,
+    #[serde(default)]
+    videos: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct Report {
@@ -173,6 +204,8 @@ impl Job {
         let state = &self.state;
         let phase = if state == "done" {
             "done"
+        } else if p.sent == p.total && p.files.is_some() {
+            "files"
         } else if p.result.is_none() {
             "report"
         } else if p.sessions.len() == p.group {
@@ -183,6 +216,9 @@ impl Job {
         let mut v = json!({
             "job_id": self.id, "state": state, "sent": p.sent, "total": p.total, "phase": phase
         });
+        if let Some(files) = &p.files {
+            v["files"] = json!(files);
+        }
         if state == "done" {
             v["result"] = json!(p.result);
         }
@@ -210,7 +246,7 @@ fn admit(
     }
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM report_jobs WHERE owner=?
-         AND status IN ('queued','sending','stopping','paused','auth_required'))",
+         AND status IN ('queued','sending','stopping','paused','auth_required','files','partial'))",
         [owner],
         |r| r.get::<_, bool>(0),
     )? {
@@ -222,6 +258,13 @@ fn admit(
         progress: Progress {
             name: plan.name,
             total: plan.total,
+            files: (!plan.files.is_empty()).then_some(ReportFiles {
+                total: plan.files.len(),
+                sent: 0,
+                failed: 0,
+                next: Some(0),
+            }),
+            videos: plan.files.iter().any(|f| f.endpoint == "videos"),
             ..Progress::default()
         },
     };
@@ -237,6 +280,7 @@ fn admit(
             serde_json::to_string(&plan.groups)?
         ],
     )?;
+    media::reserve(db, &job.id, &plan.files)?;
     Ok((job, true))
 }
 
@@ -281,7 +325,11 @@ fn prepare(db: &Connection, owner: &str, id: &str) -> ApiResult<Option<Call>> {
         Call {
             end_group: false,
             path: "",
-            body: json!({"name":p.name}),
+            body: if p.videos {
+                json!({"name":p.name, "swingoptix":"O"})
+            } else {
+                json!({"name":p.name})
+            },
         }
     };
     // A crash from this commit until the response commit must never replay a POST.
@@ -295,11 +343,22 @@ enum Reply {
 }
 impl Relay {
     async fn send(&self, call: &Call, login: &auth::Login) -> Reply {
-        let request = self.client.post(format!("{}{}", self.base, call.path));
+        let request = self
+            .client
+            .post(format!("{}/report{}", self.base, call.path))
+            .json(&call.body);
+        self.execute(request, login, 201).await
+    }
+
+    async fn execute(
+        &self,
+        request: reqwest::RequestBuilder,
+        login: &auth::Login,
+        expected: u16,
+    ) -> Reply {
         let Ok(mut response) = login
             .authorize(request)
             .header("api-key", &self.key)
-            .json(&call.body)
             .send()
             .await
         else {
@@ -321,7 +380,7 @@ impl Relay {
         }
         let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
         match status {
-            201 => Reply::Success(value),
+            code if code == expected => Reply::Success(value),
             404 if value
                 .pointer("/data/errors/key")
                 .or_else(|| value.get("key"))
@@ -385,27 +444,43 @@ fn finish(db: &Connection, owner: &str, id: &str, call: Call, reply: Reply) -> A
         Reply::Success(v) => {
             if apply(&mut p, call, v).is_none() {
                 "unknown"
-            } else if p.sent == p.total {
+            } else if p.sent == p.total && p.files.is_none() {
                 "done"
             } else if state == "stopping" {
                 "paused"
+            } else if p.sent == p.total {
+                "files"
             } else {
                 "queued"
             }
         }
     };
     let tx = db.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE report_jobs SET status=?1,progress=?2,
-         payload=CASE WHEN ?1 IN ('done','failed','profile_missing') THEN NULL ELSE payload END
-         WHERE id=?3",
-        params![next, serde_json::to_string(&p)?, id],
-    )?;
-    if next == "done" {
-        super::chats::requests::completed(&tx, owner, id, &p.name, p.total)?;
-    }
+    save_progress(&tx, owner, id, next, &p)?;
     tx.commit()?;
     Ok(next == "queued")
+}
+
+fn save_progress(
+    db: &Connection,
+    owner: &str,
+    id: &str,
+    next: &str,
+    p: &Progress,
+) -> ApiResult<()> {
+    db.execute(
+        "UPDATE report_jobs SET status=?1,progress=?2,
+         payload=CASE WHEN ?1 IN ('done','failed','profile_missing') OR ?4 THEN NULL ELSE payload END
+         WHERE id=?3",
+        params![next, serde_json::to_string(&p)?, id, p.sent == p.total],
+    )?;
+    if p.files.is_some() && matches!(next, "done" | "failed" | "profile_missing") {
+        db.execute("DELETE FROM report_files WHERE job_id=?", [id])?;
+    }
+    if next == "done" {
+        super::chats::requests::completed(db, owner, id, &p.name, p.total)?;
+    }
+    Ok(())
 }
 
 struct ReportSession {
@@ -416,7 +491,7 @@ struct ReportSession {
 impl ReportSession {
     async fn open(app: &App, headers: &HeaderMap) -> ApiResult<Self> {
         let relay = app.reports.clone().ok_or_else(ApiError::not_found)?;
-        let (owner, login) = app.assistant_login(headers).await?;
+        let (owner, login) = app.chat_login(headers).await?;
         Ok(Self {
             relay,
             owner,
@@ -500,12 +575,19 @@ async fn create(
         .await
 }
 
+async fn result_owner(app: &App, headers: &HeaderMap) -> ApiResult<String> {
+    if app.reports.is_none() && app.chat_accounts.is_none() {
+        return Err(ApiError::not_found());
+    }
+    Ok(app.chat_login(headers).await?.0)
+}
+
 async fn status(
     State(app): State<App>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let owner = ReportSession::open(&app, &headers).await?.owner;
+    let owner = result_owner(&app, &headers).await?;
     app.with_hub(move |h| {
         Ok(response(
             StatusCode::OK,
@@ -519,7 +601,7 @@ async fn lookup(
     Path(key): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let owner = ReportSession::open(&app, &headers).await?.owner;
+    let owner = result_owner(&app, &headers).await?;
     app.with_hub(move |h| {
         let job = Job::by_key(&h.store.0, &owner, &key, None)?.ok_or_else(ApiError::not_found)?;
         Ok(response(StatusCode::OK, job.view()))
@@ -537,11 +619,17 @@ async fn control(
         .with_hub(move |h| {
             let db = &h.store.0;
             let mut job = Job::read(db, &session.owner, &id)?;
+            if job.progress.files.is_some() && job.progress.sent == job.progress.total {
+                return media::control(db, &session.owner, job, &action);
+            }
             let next = match (action.as_str(), job.state.as_str()) {
                 ("stop", "sending") => "stopping",
                 ("stop", "queued") => "paused",
                 ("resume", "paused" | "auth_required") => "queued",
                 ("stop" | "resume", _) => return Ok(response(StatusCode::OK, job.view())),
+                ("finish", _) => {
+                    return Err(ApiError::new(StatusCode::CONFLICT, "files_not_ready"))
+                }
                 _ => return Err(ApiError::not_found()),
             };
             db.execute("UPDATE report_jobs SET status=? WHERE id=?", (next, &id))?;
@@ -570,4 +658,11 @@ pub(crate) fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
             limits.route(Group::Submit, post(control)),
         )
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .route(
+            "/v1/report-jobs/{id}/files/{file_id}",
+            limits.route(
+                Group::Media,
+                put(media::upload).layer(DefaultBodyLimit::max(media::MAX_BYTES)),
+            ),
+        )
 }

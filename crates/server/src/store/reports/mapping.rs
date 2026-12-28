@@ -104,6 +104,7 @@ pub(super) struct Plan {
     pub name: String,
     pub groups: Vec<Value>,
     pub total: usize,
+    pub files: Vec<super::media::File>,
 }
 
 pub(super) fn plan(body: &Value) -> Result<Plan, String> {
@@ -131,6 +132,7 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
     let mut session_ids = HashSet::new();
     let mut shot_ids = HashSet::new();
     let mut groups: Vec<Value> = vec![];
+    let mut files = Vec::new();
     for (i, s) in sessions.iter().enumerate() {
         let p = format!("sessions[{i}]");
         if !fields(s, &["id", "date", "ball", "shots", "ended_date"])
@@ -164,8 +166,10 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
             let q = format!("{p}.shots[{j}]");
             if !v.as_object().is_some_and(|o| {
                 o.keys().all(|k| {
-                    matches!(k.as_str(), "id" | "clubId" | "ballFlightType" | "isPutt")
-                        || METRICS.iter().any(|(a, _)| a == k)
+                    matches!(
+                        k.as_str(),
+                        "id" | "clubId" | "ballFlightType" | "isPutt" | "media"
+                    ) || METRICS.iter().any(|(a, _)| a == k)
                 })
             }) {
                 return Err(q);
@@ -205,6 +209,13 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
                 "show": 1, "type": shape.replace('_',"").to_ascii_lowercase(),
                 "shot_type": if putt {"putting"} else {"normal"}
             });
+            if let Some(media) = v.get("media") {
+                let model = super::media::plan(shot, media, &mut files)
+                    .ok_or_else(|| format!("{q}.media"))?;
+                if let Some(model) = model {
+                    item["sensor_name"] = json!(model.to_string());
+                }
+            }
             for &(src, dest) in METRICS {
                 if !v[src].is_number() {
                     return Err(format!("{q}.{src}"));
@@ -232,6 +243,7 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
         key,
         name,
         groups,
+        files,
         total: shot_ids.len(),
     })
 }

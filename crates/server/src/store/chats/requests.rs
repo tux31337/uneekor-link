@@ -27,7 +27,7 @@ pub(super) fn routes(limits: &Arc<limits::Limits>) -> Router<App> {
 }
 
 async fn identity(app: &App, h: &HeaderMap) -> ApiResult<(String, String)> {
-    let (owner, login) = app.assistant_login(h).await?;
+    let (owner, login) = app.chat_login(h).await?;
     Ok((owner, login.client_id))
 }
 
@@ -72,15 +72,18 @@ async fn receiving(State(app): State<App>, h: HeaderMap, body: Bytes) -> ApiResu
 
 async fn list(State(app): State<App>, h: HeaderMap) -> ApiResult<Response> {
     let (owner, client) = identity(&app, &h).await?;
-    let trial_relay = app.trial_owner.map(|_| app.reports.is_some());
+    let dev = app.chat_accounts.is_some();
+    let trial = app.trial_owner.is_some();
+    let relay = app.reports.is_some();
     app.with_hub(move |hub| {
         let db = &hub.store.0;
         let mut page = inbox(db, &owner, &client)?;
-        page.trial_creation = match trial_relay {
-            None => None,
-            Some(_) if reports::trial_used(db)? => Some(TrialCreation::Used),
-            Some(true) => Some(TrialCreation::Available),
-            Some(false) => Some(TrialCreation::Disabled),
+        page.report_media = Some(relay);
+        page.trial_creation = match (dev, trial, relay) {
+            (false, false, _) => None,
+            (_, true, _) if reports::trial_used(db)? => Some(TrialCreation::Used),
+            (_, _, true) => Some(TrialCreation::Available),
+            _ => Some(TrialCreation::Disabled),
         };
         Ok(reply(page))
     })
@@ -110,7 +113,8 @@ fn inbox(db: &Connection, owner: &str, client: &str) -> ApiResult<Inbox> {
         "SELECT spec,expires,job,
                 CASE WHEN q.state='pending' AND expires<=?1 THEN 'expired'
                      ELSE coalesce(j.status,q.state) END,
-                json_extract(j.progress,'$.sent'),json_extract(j.progress,'$.total')
+                json_extract(j.progress,'$.sent'),json_extract(j.progress,'$.total'),
+                json_extract(j.progress,'$.files')
          FROM report_requests q LEFT JOIN report_jobs j ON j.owner=q.owner AND j.id=q.job
          WHERE q.owner=?2 AND (sender=?3 OR target=?3) AND NOT EXISTS
              (SELECT 1 FROM chat_events WHERE owner=q.owner AND chat=q.chat AND kind='delete')
@@ -128,9 +132,15 @@ fn inbox(db: &Connection, owner: &str, client: &str) -> ApiResult<Inbox> {
             state: row.get(3)?,
             sent: row.get(4)?,
             total: row.get(5)?,
+            files: row
+                .get::<_, Option<String>>(6)?
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?,
         });
     }
     Ok(Inbox {
+        report_media: None,
         trial_creation: None,
         device,
         targets,

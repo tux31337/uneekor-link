@@ -265,7 +265,7 @@ fn exchange(db: &Connection, owner: &str, input: Sync) -> ApiResult<Page> {
 }
 
 async fn sync(State(app): State<App>, headers: HeaderMap, body: Bytes) -> ApiResult<Response> {
-    let (owner, _) = app.assistant_login(&headers).await?;
+    let (owner, _) = app.chat_login(&headers).await?;
     let input = parse(&body)?;
     app.with_hub(move |h| Ok(reply(exchange(&h.store.0, &owner, input)?)))
         .await
