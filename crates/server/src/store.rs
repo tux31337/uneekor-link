@@ -9,6 +9,7 @@ mod account_reset;
 pub(crate) mod chats;
 mod controllers;
 pub(crate) mod deployments;
+pub(crate) mod dev_reset;
 pub(crate) mod game_download;
 mod management;
 mod member_reset;

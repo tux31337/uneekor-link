@@ -86,6 +86,8 @@ Get-FileHash -LiteralPath target/start-019-3/dist/UneekorLinkAgent.exe -Algorith
 
 [계정과 허용망](docs/work/023-admin-web.md#접속-주소와-허용망) · [실제 요청 대조](docs/work/023-seoul-admin.md#다음-작업) · [개발자 등록 관리](docs/work/023-developer-reset.md)
 
+개발용 관리자 웹의 로컬 작업본에서 일반·최고 관리자는 **등록 관리 → [DB 초기화](docs/work/023-admin-web.md#dev-db-초기화)** 로 모든 계정의 서버 테스트 데이터를 지울 수 있다. 삭제 범위를 확인하고 60초 안에 `DEV 전체 삭제`를 입력한다. 최고 관리자만 인증 앱의 새 코드를 추가로 입력한다. 실행 후 PC와 휴대폰은 새 QR로 등록해야 하며 Power-U 외부 생성은 차단된다. 서울 DEV에는 아직 배포하지 않았다.
+
 ### 로컬 관리자 페이지
 
 [로컬 환경](docs/legacy.md#pc-공유-로컬-검증)을 준비하고 아래에서 한 가지를 선택한다. 미리보기에서는 터미널에 나온 루프백 주소와 임시 키를 사용한다. Enter로 종료하면 시험 DB와 키가 정리된다.

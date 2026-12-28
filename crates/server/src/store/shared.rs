@@ -433,7 +433,7 @@ impl Store {
         Ok((requested, others))
     }
 
-    fn review_filter() -> String {
+    pub(super) fn review_filter() -> String {
         format!("({ACTIVE} OR (granted_ms IS NOT NULL AND json_extract(data,'$.state')='unknown'))")
     }
 

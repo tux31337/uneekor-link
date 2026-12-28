@@ -42,6 +42,11 @@ impl Reservations {
         self.0.retain(|_, entry| entry.expires > now);
     }
 
+    pub fn in_progress(&self) -> bool {
+        let now = Instant::now();
+        self.0.values().any(|entry| entry.expires > now)
+    }
+
     pub fn allow_command(&self, device: &str) -> ApiResult<()> {
         if self
             .0

@@ -2,6 +2,7 @@
 
 (() => {
     let invitation, challenge, enroll, current, revision = 0;
+    let canResetDatabase = false, isSuper = false;
     const login = $('#login'), name = $('#reader-name'), password = $('#key');
     const minimum = Number(login.dataset.passwordMin);
     const confirm = $('#confirm-password'), otp = $('#otp'), factor = $('#factor');
@@ -42,6 +43,7 @@
         revision++;
         dialog.close();
         menu.replaceChildren();
+        canResetDatabase = isSuper = false;
         delete window.manageRegistration;
         invitation = challenge = current = undefined;
         name.readOnly = false;
@@ -90,6 +92,8 @@
     function signedIn(result) {
         reset();
         token = result.session;
+        canResetDatabase = result.can_reset_database === true;
+        isSuper = result.role === 'super';
         current = result.name;
         sessionExpiry = setTimeout(() => logout('로그인 시간이 만료됐습니다.'), result.expires_in * 1000);
         $('#access').textContent = roles[result.role];
@@ -97,7 +101,7 @@
             window.manageRegistration = registration;
             menu.append(button('등록 관리', () => registrations(), ''));
         }
-        if (result.role === 'super') menu.append(button('관리자 관리', () => openPanel('admins'), ''));
+        if (isSuper) menu.append(button('관리자 관리', () => openPanel('admins'), ''));
         if (result.mfa) menu.append(button('복구 코드', () => confirmChange('복구 코드 재발급', '이전 코드는 모두 폐기됩니다.', '/recovery', {}), ''));
         if (result.recovery) showCodes(result.recovery);
         return refresh();
@@ -175,6 +179,8 @@
             if (version !== revision) return;
             const content = el('div', 'web-content');
             if (message) content.append(el('strong', '', message));
+            if (canResetDatabase) content.append(el('div', 'web-row',
+                el('div', '', 'DEV 전체 계정의 테스트 데이터'), button('DB 초기화', () => openPanel('database'), '')));
             content.append(el('p', '', users.accounts.length ? '관리할 계정을 선택하세요. PC 이름과 등록 ID를 확인하세요.' : '등록된 계정이 없습니다.'));
             for (const user of users.accounts) {
                 const owned = pcs.devices.filter(pc => pc.owner === user.account);
@@ -313,12 +319,16 @@
         };
         return node;
     }
-    function confirmChange(title, impact, path, body, method = 'POST') {
-        const code = el('input'), reason = options(reasons);
+    function verificationCode() {
+        const code = el('input');
         code.required = true;
         code.autocomplete = 'one-time-code';
         code.inputMode = 'numeric';
         code.pattern = '[0-9]{6}';
+        return code;
+    }
+    function confirmChange(title, impact, path, body, method = 'POST') {
+        const code = verificationCode(), reason = options(reasons);
         const request_id = crypto.randomUUID();
         panel(title, el('p', '', impact), form('변경 확인', () => {
             const value = code.value;
@@ -404,19 +414,97 @@
                 el('p','',kst(entry.at_ms).slice(0,19) + ' KST'), ...diff(entry.previous,entry.current).map(line => el('p','',line)))))
                 : [el('p','','저장된 변경이 없습니다.')])];
     }
+    function databaseReset({counts, sessions, blocked, confirm, confirmation_id, expires_in}) {
+        const retry = button('다시 조회', () => openPanel('database'), '');
+        const summary = el('div', 'web-reset',
+            el('strong', '', 'DEV의 모든 계정에 적용됩니다. 삭제한 데이터는 되돌릴 수 없습니다.'),
+            el('dl', 'web-counts', ...[
+                ['등록 PC', counts.registrations], ['휴대폰', counts.controllers], ['공유·신청', counts.members],
+                ['명령', counts.commands], ['게임 다운로드', counts.game_downloads], ['대화 이벤트', counts.chat_events],
+                ['리포트 요청', counts.report_requests], ['리포트 작업', counts.report_jobs], ['첨부 기록', counts.report_files],
+            ].map(([label, n]) => el('div', '', el('dt', '', label), el('dd', '', (n ?? 0).toLocaleString('ko-KR'))))),
+            el('p', '', '연결된 PC ' + sessions + '대와 앱 구독을 끊고 휴대폰 인증 정보, 요청 키, 등록 관리 이력과 요청·연결 기록도 삭제합니다. 다시 연결하려면 새 QR이 필요합니다.'),
+            el('p', '', '서버에 동기화된 대화와 Power-U 생성 승인을 삭제합니다. 휴대폰 원본, PC 파일과 외부 리포트는 유지됩니다.'),
+            el('p', '', '관리자 계정·허용망·감사 이력, PC 설치 자격, 권한 정책과 Agent 배포 설정은 유지됩니다.'));
+        if (blocked || !confirmation_id) {
+            const blockers = {commands:'진행 중이거나 결과가 확인되지 않은 명령이 있습니다.', downloads:'다운로드나 설치가 끝나지 않았습니다.',
+                reports:'대기 중이거나 전송 중인 리포트가 있습니다.', update:'Agent를 업데이트하고 있습니다.', registration:'QR 등록이 진행 중입니다.'};
+            return [summary, el('p', 'web-error', (blockers[blocked] || '진행 중인 작업이 있습니다.') + ' 작업이 끝난 후 다시 조회하세요.'), retry];
+        }
+        const typed = el('input'), code = isSuper ? verificationCode() : null, apply = el('button', 'danger', '전체 삭제');
+        typed.autocomplete = 'off';
+        typed.required = true;
+        if (code) code.maxLength = 6;
+        apply.disabled = true;
+        const error = el('p', 'web-error');
+        error.setAttribute('role','alert');
+        const fields = el('form','web-form', el('label','','확인 문구 ‘' + confirm + '’ 입력', typed));
+        if (code) fields.append(el('label','','인증 앱의 새 코드 6자리', code));
+        fields.append(apply, error);
+        const deadline = Date.now() + expires_in * 1000;
+        const status = el('div','web-row', el('div','',clock(deadline).slice(0,8) + ' KST까지 확인'), retry);
+        const timeout = '확인 시간이 지났습니다. 다시 조회하세요.';
+        const expired = setTimeout(() => {
+            if (fields.isConnected && !typed.disabled) fields.replaceWith(el('p', 'web-error', timeout));
+        }, expires_in * 1000);
+        fields.oninput = () => { apply.disabled = typed.value !== confirm || !fields.checkValidity(); };
+        fields.onsubmit = async event => {
+            event.preventDefault();
+            if (apply.disabled || typed.value !== confirm || !fields.isConnected) return;
+            apply.disabled = typed.disabled = retry.disabled = true;
+            const body = {confirmation_id, confirm:typed.value};
+            if (code) {
+                body.code = code.value;
+                code.disabled = true;
+                code.value = '';
+            }
+            const session = token;
+            try {
+                await api('/database/reset', body);
+                if (token === session) void openView('requests');
+                if (fields.isConnected) panel('DEV DB 초기화 완료',
+                    el('p', '', '테스트 데이터가 삭제됐습니다. PC와 휴대폰을 새 QR로 등록하세요.'),
+                    el('p', '', '작업 ID ' + confirmation_id), isSuper
+                        ? button('감사 이력', () => openPanel('audit'), '')
+                        : button('등록 상태 확인', () => registrations(), ''));
+            } catch (err) {
+                if (!fields.isConnected) return;
+                if (err.message === '401' && !code) return logout(denied);
+                if (err.message === '401' && Date.now() < deadline) {
+                    error.textContent = '인증 앱의 새 코드를 입력하세요. 로그인이 만료됐다면 다시 로그인하세요.';
+                    typed.disabled = code.disabled = retry.disabled = false;
+                    code.focus();
+                    return;
+                }
+                const message = {
+                    400:messages[400], 401:timeout, 403:messages[403], 429:messages[429],
+                    409:'확인이 만료되거나 대상이 바뀌었습니다. 다시 조회하세요.',
+                }[err.message] || '처리 결과를 확인할 수 없습니다. 재시도 전에 등록 상태를 확인하세요. 작업 ID ' + confirmation_id;
+                fields.replaceWith(el('p', 'web-error', message));
+                retry.disabled = false;
+            } finally {
+                if (typed.disabled) clearTimeout(expired);
+            }
+        };
+        return [summary, status, fields];
+    }
     async function openPanel(view) {
         const content = el('div', 'web-content');
-        const choices = {admins:'관리자 관리','access-rules':'접근 설정','permission-policy':'권한 정책',audit:'감사 이력'};
-        panel(choices[view], el('div', 'web-tabs', ...Object.entries(choices).map(([key, label]) =>
-            button(label, () => openPanel(key), key === view ? 'primary' : ''))), content);
+        const choices = isSuper ? {admins:'관리자 관리','access-rules':'접근 설정','permission-policy':'권한 정책',audit:'감사 이력'} : {};
+        if (canResetDatabase) choices.database = 'DB 초기화';
+        const tabs = isSuper ? el('div', 'web-tabs', ...Object.entries(choices).map(([key, label]) =>
+            button(label, () => openPanel(key), key === view ? 'primary' : ''))) : button('등록 관리', () => registrations(), '');
+        panel(choices[view], tabs, content);
         try {
-            const data = await api('/' + view);
+            const data = view === 'database' ? await api('/database/prepare', {}) : await api('/' + view);
             if (!content.isConnected) return;
-            if (view === 'admins') content.append(...members(data));
+            if (view === 'database') content.append(...databaseReset(data));
+            else if (view === 'admins') content.append(...members(data));
             else if (view === 'permission-policy') content.append(...permissions(data));
             else if (view === 'access-rules') content.append(...networks(data));
             else for (const entry of data) content.append(el('div', 'web-row',
-                el('div', '', el('strong', '', [entry.actor || '미인증',entry.action,entry.target,entry.status,reasons[entry.reason]].filter(Boolean).join(' · ')),
+                el('div', '', el('strong', '', [entry.actor || '미인증',entry.action,entry.target,entry.status,
+                    entry.reason === 'test_cleanup' ? 'DEV DB 초기화 완료' : reasons[entry.reason]].filter(Boolean).join(' · ')),
                     el('p', '', kst(entry.at_ms).slice(0,19) + ' KST · ' + entry.request_id))));
         } catch (err) {
             if (['401','403'].includes(err.message)) logout(denied);

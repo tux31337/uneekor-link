@@ -91,7 +91,12 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
     await start({...options,LINK_ADMIN_READERS:mode.LINK_ADMIN_READERS},true);
     await start({...options,LINK_ADMIN_WEB_POLICY:'unknown'},true);
     await start({...mode,LINK_ADMIN_WEB_POLICY:'development'},true);
-    let proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development'});
+    const accounts = createHash('sha256').update('account:one').digest();
+    const dev = {...options,LINK_ADMIN_WEB_POLICY:'development',LINK_CHAT_SYNC:'1',LINK_REPORT_REQUESTS:'1',
+        LINK_CHAT_ACCOUNTS_FILE:primary+'.accounts',LINK_REPORT_KEY_FILE:(await makeKey('mock-report.key')).file,
+        LINK_REPORT_LIVE:'1'};
+    await writeFile(dev.LINK_CHAT_ACCOUNTS_FILE,accounts);
+    let proc = await start(dev);
     const url = () => proc.output.text.match(/Link admin listening on (http:\/\/127\.0\.0\.1:\d+)/)[1];
     try {
         const bootstrap = await fetch(url()+'/login',{method:'POST',headers:{Origin:url(),'Content-Type':'application/json'},
@@ -135,6 +140,8 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         const first = await tunnel('/enrollment/finish',200,{challenge:setup.challenge,code:firstCode});
         assert.equal(first.expires_in,3600);
         assert.equal(first.role,'super');
+        assert.equal(first.can_reset_database,undefined);
+        for (const path of ['/database/prepare','/database/reset']) await tunnel(path,404,{},first.session);
         assert.equal(first.recovery.length,6);
         assert.equal((await fetch(web,{redirect:'manual'})).status,308);
         for(const path of ['/','/admin.css','/admin.js','/system.js','/web.js']) {
@@ -285,7 +292,9 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
         const {privateKey} = generateKeyPairSync('ec',{namedCurve:'prime256v1'});
         const catalog = primary + '.catalog.json';
         await writeFile(catalog,JSON.stringify({public_key:publicKey(privateKey),builds:[]}));
-        proc = await start({...options,LINK_ADMIN_WEB_POLICY:'development',LINK_AGENT_CATALOG:catalog});
+        const data = new DatabaseSync(primary);
+        data.prepare('INSERT INTO dev_report_relay VALUES(1,?)').run(createHash('sha256').update(accounts).digest());
+        proc = await start({...dev,LINK_AGENT_CATALOG:catalog});
         const devBase = url();
         const devProxy = await proxy(devBase,port,true,200);
         try {
@@ -293,13 +302,21 @@ export async function checkWeb({mode,start,configure,database,makeKey,app:mobile
             const appOrigin = await startProxy(appPort);
             const peerSession = await call('/enrollment/start',200,peerJoin);
             assert.equal(peerSession.role,'admin');
+            assert.equal(peerSession.can_reset_database,true);
             assert.equal(peerSession.can_manage_registrations,true);
             const peerAdmin = (path,status,body) => call(path,status,body,peerSession.session);
             await checkInstaller({call,web,appOrigin,privateKey,session:peerSession.session});
-            await developmentCheck({web,name,password,secret:rescue.secret,call,db,resetStep,appOrigin,mobile,other,peerAdmin});
+            await developmentCheck({web,name,password,secret:rescue.secret,call,db,data,resetStep,appOrigin,mobile,other,peerAdmin,peerJoin});
         } finally {
+            data.close();
             await stop(devProxy.child);
         }
+        await stop(proc.child);
+        proc = await start({...dev,LINK_AGENT_CATALOG:catalog});
+        const restarted = proc.output.text.match(/Link server listening on http:\/\/127\.0\.0\.1:(\d+)/)[1];
+        const client = createLinkClient(await startProxy(restarted), () => mobile);
+        assert.equal((await client.reportRequests()).trial_creation,'disabled');
+        await assert.rejects(client.createReportJob({}), {status:404});
     } finally {
         db.close();
         await stop(proc.child);
@@ -407,9 +424,10 @@ async function checkRegistrationResets(admin,origin,mobile,other,peerAdmin) {
     assert.deepEqual((await admin('/registrations')).history,empty.history);
     await checkWebDeployments(admin, peerAdmin, origin, mine, fresh.device_id, theirs, peerFresh.device_id);
     console.log('PASS: admin and super without assignments, selected account and actor checks, stale approval, revoke, unlink and independent QR resets');
+    return {mine,theirs,fresh,owner};
 }
 
-async function developmentCheck({web,name,password,secret,call,db,resetStep,appOrigin,mobile,other,peerAdmin}) {
+async function developmentCheck({web,name,password,secret,call,db,data,resetStep,appOrigin,mobile,other,peerAdmin,peerJoin}) {
     const auth = await call('/login',200,{name,password});
     assert.ok(auth.challenge && !auth.session && !auth.qr);
     resetStep(name);
@@ -418,7 +436,8 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     assert.ok(owner.mfa);
     const admin = (path,status,body,method) => call(path,status,body,owner.session,web,method);
     assert.equal(owner.can_manage_registrations, true);
-    await checkRegistrationResets(admin,appOrigin,mobile,other,peerAdmin);
+    assert.equal(owner.can_reset_database,true);
+    const pcs = await checkRegistrationResets(admin,appOrigin,mobile,other,peerAdmin);
     const staff = {name:'dev-staff',password:randomBytes(4).toString('hex')};
     const invite = await admin('/admins/invitations',201,{name:staff.name,role:'admin',request_id:randomUUID()});
     const join = {...staff,invitation:new URLSearchParams(new URL(invite.link).hash.slice(1)).get('invite')};
@@ -436,6 +455,8 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     await call('/devices',401,undefined,registered.session);
     await call('/devices',200,undefined,logged.session);
     assert.equal(logged.can_manage_registrations,true);
+    assert.equal(logged.can_reset_database,true);
+    const oldPreview = await call('/database/prepare',200,{},logged.session);
     const path = '/registrations/' + (await admin('/accounts')).accounts[0].account;
     const review = await call(path+'/prepare',200,{target:{kind:'account'}},logged.session);
     await call('/admins',403,undefined,logged.session);
@@ -462,7 +483,17 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     await edit('viewer');
     await call('/admins',401,undefined,promoted.session);
     const viewer = await call('/login',200,staff);
-    assert.ok(viewer.session && !viewer.mfa && !viewer.can_manage_registrations);
+    assert.ok(viewer.session && !viewer.mfa && !viewer.can_manage_registrations && !viewer.can_reset_database);
+    const outdated = {confirmation_id:oldPreview.confirmation_id, confirm:oldPreview.confirm};
+    await call('/database/reset',401,outdated,logged.session);
+    await call('/database/reset',403,outdated,viewer.session);
+    await peerAdmin('/database/reset',409,outdated);
+    await peerAdmin('/audit',403);
+    for (const path of ['/database/prepare','/database/reset']) {
+        await call(path,401,{});
+        await call(path,403,{},viewer.session);
+        assert.equal((await fetch(appOrigin+path,{method:'POST',body:'{}'})).status,404);
+    }
     assert.equal((await call('/deployments',200,undefined,viewer.session)).operator,null);
     await call('/deployments',403,{request_id:randomUUID(),action:'stop',reason:'denied',channel:'DEV',
         devices:[],release:null,revision:0},viewer.session);
@@ -481,14 +512,91 @@ async function developmentCheck({web,name,password,secret,call,db,resetStep,appO
     assert.equal(expiry.lifetime,43200000);
     db.prepare('UPDATE admins SET until_ms=0 WHERE name=?').run(staff.name);
     await call('/devices',401,undefined,viewer.session);
+    await checkDatabaseReset({admin,peerAdmin,db,data,appOrigin,...pcs,code:()=>{resetStep(name);return otp(secret)}});
     if (process.env.LINK_ADMIN_BROWSER) {
         resetStep(name);
-        await browserCheck(web,name,password,secret,resetStep,true);
+        await browserCheck(web,name,password,secret,resetStep,peerJoin);
     }
     console.log('PASS: development 8-128, 12h, no staff OTP, OTP on promotion, demotion, recovery gate, expiry');
 }
 
-async function browserCheck(web,name,password,secret,resetStep,development=false) {
+async function checkDatabaseReset({admin,peerAdmin,db,data,appOrigin,mine,theirs,owner,fresh,code}) {
+    const preview = () => admin('/database/prepare',200,{});
+    const execute = (p,status,extra) => admin('/database/reset',status,{
+        confirmation_id:p.confirmation_id,confirm:p.confirm,code:code(),...extra,
+    });
+    const registry = await admin('/permission-policy');
+    const packages = (await admin('/deployments')).imports;
+    const inbox = await owner.reportRequests();
+    assert.equal(inbox.trial_creation,'available');
+    await admin('/database/prepare',400,{table:'devices'});
+    const first = await preview();
+    assert.equal(first.counts.registrations,2);
+    assert.equal(first.counts.dev_report_relay,1);
+    assert.equal(first.confirm,'DEV 전체 삭제');
+    await execute(first,400,{confirm:'wrong'});
+    await execute(first,400,{code:undefined});
+    await execute(first,401,{code:'wrong'});
+    data.exec("INSERT INTO report_jobs VALUES('test','test','test',x'00','sending','{}',NULL)");
+    await execute(first,409);
+    const blocked = await preview();
+    assert.equal(blocked.blocked,'reports');
+    assert.equal(blocked.confirmation_id,null);
+    data.exec("UPDATE report_jobs SET status='done'");
+    await assert.rejects(owner.openLauncher(fresh.device_id,randomUUID(),fresh.token),{code:'device_offline'});
+    await waitFor(async()=> (await admin('/attempts')).attempts.length > 0, 'request history before reset');
+    const stale = await preview();
+    const socket = agentSocket(appOrigin,mine.agent_token,fresh.device_id,4);
+    await once(socket,'open');
+    socket.send(JSON.stringify({type:'hello',version:4,mode:'launcher'}));
+    try {
+        await waitFor(async()=> (await admin('/devices')).devices.some(d=>d.online),'online before reset');
+        await execute(stale,409);
+        const before = await preview();
+        assert.equal(before.sessions,1);
+        db.exec("CREATE TRIGGER break_reset BEFORE INSERT ON audit WHEN NEW.action='POST /database/reset' BEGIN SELECT RAISE(ABORT,'offline'); END");
+        await execute(before,503);
+        db.exec('DROP TRIGGER break_reset');
+        assert.equal((await admin('/devices')).devices.length,2);
+        assert.ok((await admin('/attempts')).attempts.length);
+        assert.ok((await admin('/devices/'+fresh.device_id+'/connections')).sessions.length);
+        assert.equal((await owner.reportRequests()).trial_creation,'available');
+        assert.equal(socket.readyState,socket.OPEN);
+        const ready = await peerAdmin('/database/prepare',200,{});
+        const body = {confirmation_id:ready.confirmation_id,confirm:ready.confirm};
+        await peerAdmin('/database/reset',400,{...body,confirm:'wrong'});
+        await peerAdmin('/database/reset',204,body);
+        await waitFor(()=>socket.readyState===socket.CLOSED,'socket closed by database reset');
+        await peerAdmin('/database/reset',409,body);
+        const audit = await admin('/audit');
+        assert.equal(audit.filter(e=>e.actor==='dev-peer' && e.request_id===ready.confirmation_id && e.status===204 && e.reason==='test_cleanup').length,1);
+    } finally {socket.close()}
+    assert.deepEqual((await admin('/devices')).devices,[]);
+    assert.deepEqual((await admin('/accounts')).accounts,[]);
+    assert.deepEqual((await admin('/attempts')).attempts,[]);
+    assert.deepEqual((await admin('/devices/'+fresh.device_id+'/connections')).sessions,[]);
+    assert.deepEqual((await admin('/registrations')).history,[]);
+    assert.deepEqual(await admin('/permission-policy'),registry);
+    assert.deepEqual((await admin('/deployments')).imports,packages);
+    assert.deepEqual(data.prepare('PRAGMA foreign_key_check').all(),[]);
+    assert.ok(Object.values((await preview()).counts).every(n=>n===0));
+    assert.equal((await admin('/system')).report_relay,false);
+    const after = await owner.reportRequests();
+    assert.notEqual(after.device_id,inbox.device_id);
+    assert.equal(after.trial_creation,'disabled');
+    assert.equal(after.report_media,false);
+    await assert.rejects(owner.createReportJob({}),{status:404});
+    await assert.rejects(owner.resumeReportJob(randomUUID()),{status:404});
+    const next = await mine.claim();
+    assert.notEqual(next.device_id,fresh.device_id);
+    assert.notEqual(next.token,fresh.token);
+    await assert.rejects(owner.previewUnlink(next.device_id,fresh.token),{status:403});
+    await theirs.claim();
+    console.log('PASS: DEV database reset, MFA, stale preview, audit rollback, socket close, relay revocation and fresh QR');
+}
+
+async function browserCheck(web,name,password,secret,resetStep,peer) {
+    const development = !!peer;
     const {chromium}=createRequire(import.meta.url)(process.env.LINK_ADMIN_BROWSER);
     const certificate=new X509Certificate(await readFile(join(scratch,'test.pem')));
     const pin=createHash('sha256').update(certificate.publicKey.export({type:'spki',format:'der'})).digest('base64');
@@ -588,6 +696,7 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         assert.equal(await viewer.locator('.web-menu').getByText('복구 코드').count(),development?0:1);
         assert.equal(await viewer.getByText('관리자 관리').count(),0);
         assert.equal(await viewer.getByRole('button',{name:'등록 관리'}).count(),0);
+        assert.equal(await viewer.getByRole('button',{name:'DB 초기화'}).count(),0);
         assert.ok(await viewer.locator('body').evaluate(node=>node.scrollWidth<=node.clientWidth));
         if (development) {
             await viewer.click('[data-view=deployments]');
@@ -622,6 +731,51 @@ async function browserCheck(web,name,password,secret,resetStep,development=false
         }
         await owner.getByRole('button',{name:'감사 이력'}).click();
         await owner.locator('.web-row').first().waitFor();
+        const database = owner.getByRole('button',{name:'DB 초기화',exact:true});
+        if (development) {
+            await owner.setViewportSize({width:390,height:840});
+            await database.click();
+            const submit = policyPanel.getByRole('button',{name:'전체 삭제',exact:true});
+            await submit.waitFor();
+            assert.ok(await submit.isDisabled());
+            assert.ok(await policyPanel.evaluate(node=>node.scrollWidth<=node.clientWidth));
+            await policyPanel.getByRole('button',{name:'닫기'}).click();
+            await manage.click();
+            await database.click();
+            await policyPanel.getByText('등록 PC',{exact:true}).waitFor();
+            assert.equal(await policyPanel.locator('dd').first().textContent(),'1');
+            await policyPanel.getByLabel(/확인 문구/).fill('DEV');
+            resetStep(name);
+            await policyPanel.getByLabel(/인증 앱/).fill(otp(secret));
+            assert.ok(await submit.isDisabled());
+            await policyPanel.getByLabel(/확인 문구/).fill('DEV 전체 삭제');
+            await submit.click();
+            await policyPanel.getByText('DEV DB 초기화 완료',{exact:true}).waitFor();
+            await policyPanel.getByRole('button',{name:'감사 이력'}).click();
+            await policyPanel.getByText(/POST \/database\/reset · 204 · DEV DB 초기화 완료/).first().waitFor();
+
+            const regular = await open(web+'/',390);
+            await regular.fill('#reader-name',peer.name);
+            await regular.fill('#key',peer.password);
+            await regular.click('#login .primary');
+            await regular.locator('main').waitFor();
+            await regular.reload();
+            await regular.getByRole('button',{name:'등록 관리'}).click();
+            const dataPanel = regular.locator('dialog[open]');
+            await dataPanel.getByRole('button',{name:'DB 초기화'}).click();
+            const wipe = dataPanel.getByRole('button',{name:'전체 삭제',exact:true});
+            await wipe.waitFor();
+            assert.ok(await wipe.isDisabled());
+            assert.equal(await dataPanel.locator('input').count(),1);
+            assert.equal(await dataPanel.getByRole('button',{name:/관리자 관리|감사 이력|권한 정책|접근 설정/}).count(),0);
+            await dataPanel.getByLabel(/확인 문구/).fill('DEV 전체 삭제');
+            await wipe.click();
+            await dataPanel.getByText('DEV DB 초기화 완료',{exact:true}).waitFor();
+            assert.equal(await dataPanel.getByRole('button',{name:'감사 이력'}).count(),0);
+            await dataPanel.getByRole('button',{name:'등록 상태 확인'}).click();
+            await dataPanel.getByText('등록된 계정이 없습니다.').waitFor();
+            console.log('PASS: regular admin session restore and reset without MFA, no super-only menus');
+        } else assert.equal(await database.count(),0);
         await owner.locator('dialog[open]').getByText('닫기').click();
         await Promise.all([owner.waitForResponse(r=>r.url()===web+'/logout' && r.status()===204),owner.click('#logout')]);
         await owner.reload();

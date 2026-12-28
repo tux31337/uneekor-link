@@ -15,10 +15,19 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, env, fs, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    env, fs,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use uuid::Uuid;
 
 pub(crate) struct Relay {
+    revoked: AtomicBool,
     requests: bool,
     client: reqwest::Client,
     base: String,
@@ -26,6 +35,10 @@ pub(crate) struct Relay {
 }
 
 impl Relay {
+    pub fn revoke(&self) {
+        self.revoked.store(true, Ordering::Release);
+    }
+
     pub fn load(
         auth: &auth::Auth,
         restricted: bool,
@@ -68,11 +81,20 @@ impl Relay {
             endpoint.origin().ascii_serialization()
         );
         Ok(Some(Arc::new(Self {
+            revoked: AtomicBool::new(false),
             requests,
             client: builder.build()?,
             base,
             key,
         })))
+    }
+}
+
+impl App {
+    pub(crate) fn report_relay(&self) -> Option<&Arc<Relay>> {
+        self.reports
+            .as_ref()
+            .filter(|relay| !relay.revoked.load(Ordering::Acquire))
     }
 }
 
@@ -496,7 +518,10 @@ struct ReportSession {
 }
 impl ReportSession {
     async fn open(app: &App, headers: &HeaderMap) -> ApiResult<Self> {
-        let relay = app.reports.clone().ok_or_else(ApiError::not_found)?;
+        let relay = app
+            .report_relay()
+            .cloned()
+            .ok_or_else(ApiError::not_found)?;
         let (owner, login) = app.chat_login(headers).await?;
         Ok(Self {
             relay,
@@ -551,6 +576,8 @@ async fn create(
     let digest = Sha256::digest(serde_json::to_vec(&body)?);
     app.clone()
         .with_hub(move |h| {
+            // A DEV reset can commit while authentication is awaiting the account server.
+            app.report_relay().ok_or_else(ApiError::not_found)?;
             let tx = h.store.0.unchecked_transaction()?;
             let (job, start) = admit(
                 &tx,
@@ -583,7 +610,7 @@ async fn create(
 }
 
 async fn result_owner(app: &App, headers: &HeaderMap) -> ApiResult<String> {
-    if app.reports.is_none() && app.chat_accounts.is_none() {
+    if app.report_relay().is_none() && app.chat_accounts.is_none() {
         return Err(ApiError::not_found());
     }
     Ok(app.chat_login(headers).await?.0)

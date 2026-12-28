@@ -25,6 +25,7 @@ pub struct Log(Option<Arc<Writer>>);
 
 struct Writer {
     tx: SyncSender<Event>,
+    reset_at: Mutex<Option<Instant>>,
     dropped: AtomicU64,
     paused: AtomicBool,
     aliases: hmac::Key,
@@ -33,6 +34,7 @@ struct Writer {
 
 #[derive(Default)]
 struct Event {
+    queued: Option<Instant>,
     stage: &'static str,
     at_ms: i64,
     attempt_id: Option<Uuid>,
@@ -140,6 +142,7 @@ impl Log {
         (
             Self(Some(Arc::new(Writer {
                 tx,
+                reset_at: Mutex::default(),
                 dropped: AtomicU64::new(0),
                 paused: AtomicBool::new(false),
                 aliases: hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes()),
@@ -190,6 +193,14 @@ impl Log {
                         Err(_) => break,
                     };
                     let Some(writer) = weak.upgrade() else { break };
+                    // The DEV reset holds this gate through commit. Discard events queued
+                    // before that commit instead of recreating the cleared request history.
+                    let Ok(reset_at) = writer.reset_at.lock() else {
+                        break;
+                    };
+                    if reset_at.is_some() && event.queued <= *reset_at {
+                        continue;
+                    }
                     if writer.paused.load(Ordering::Relaxed) {
                         writer.dropped.fetch_add(1, Ordering::Relaxed);
                         continue;
@@ -227,6 +238,7 @@ impl Log {
 
     fn emit(&self, mut event: Event) {
         if let Some(writer) = &self.0 {
+            event.queued = Some(Instant::now());
             event.boot = writer.boot;
             if writer.tx.try_send(event).is_err() {
                 self.missed();

@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::path::Path as FilePath;
 
 mod auth;
+mod database;
 mod management;
 mod session;
 mod test_links;
@@ -56,7 +57,8 @@ struct Config {
 pub(in crate::admin) struct Web {
     policy: Policy,
     config: Config,
-    path: PathBuf,
+    primary: PathBuf,
+    resets: Mutex<HashMap<String, database::Confirmation>>,
     key: aead::LessSafeKey,
     key_hash: String,
     hashing: Arc<Semaphore>,
@@ -107,7 +109,8 @@ impl Web {
         Ok(Self {
             policy,
             config,
-            path: primary.with_added_extension("admin-web"),
+            primary: primary.into(),
+            resets: Mutex::default(),
             key: aead::LessSafeKey::new(key),
             key_hash: fingerprint(&secret),
             hashing: Arc::new(Semaphore::new(1)),
@@ -116,8 +119,9 @@ impl Web {
     }
 
     fn open(&self) -> Result<Connection> {
-        retention::check_space(&self.path)?;
-        let db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let path = self.primary.with_added_extension("admin-web");
+        retention::check_space(&path)?;
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(Duration::from_millis(800))?;
         db.pragma_update(None, "foreign_keys", true)?;
         let expected: String = db.query_row("SELECT key_hash FROM meta", [], |r| r.get(0))?;
@@ -371,6 +375,7 @@ async fn handle(
         } else {
             None
         };
+        let mut reset = None;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let event = Event::new(format!("{method} {path}"));
         let mut op = Operation {
@@ -395,6 +400,17 @@ async fn handle(
                         op.event.actor = Some(actor.name.clone());
                         if resume {
                             op.resume(&actor, auth.as_deref().context("missing session")?)
+                        } else if matches!(path.as_str(), "/database/prepare" | "/database/reset") {
+                            let (response, pending) = database::run(
+                                &app,
+                                &mut op,
+                                &actor,
+                                auth.context("missing session")?,
+                                path == "/database/reset",
+                                input,
+                            )?;
+                            reset = pending;
+                            response
                         } else {
                             op.manage(actor, &method, &path, params.get("id"), input)?
                         }
@@ -406,6 +422,9 @@ async fn handle(
         };
         op.event.record(&tx, response.status())?;
         tx.commit()?;
+        if let Some(reset) = reset {
+            reset.committed();
+        }
         Ok(response)
     })
     .await;
@@ -417,7 +436,13 @@ async fn handle(
 
 pub(in crate::admin) fn routes(data: Router, web: Arc<Web>, app: App) -> Router {
     let tests = test_links::routes(&web, app.clone());
-    let api = Router::new()
+    let mut api = Router::new();
+    if web.database_reset_enabled(&app) {
+        api = api
+            .route("/database/prepare", post(handle))
+            .route("/database/reset", post(handle));
+    }
+    let api = api
         .route("/session", get(handle))
         .route("/login", post(handle))
         .route("/login/otp", post(handle))

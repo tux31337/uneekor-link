@@ -87,6 +87,9 @@ impl Operation<'_> {
         if self.web.can_manage_registrations(role) {
             info["can_manage_registrations"] = json!(true);
         }
+        if self.web.can_reset_database(self.app, role) {
+            info["can_reset_database"] = json!(true);
+        }
         info
     }
 

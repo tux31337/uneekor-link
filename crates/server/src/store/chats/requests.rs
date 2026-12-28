@@ -74,20 +74,21 @@ async fn list(State(app): State<App>, h: HeaderMap) -> ApiResult<Response> {
     let (owner, client) = identity(&app, &h).await?;
     let dev = app.chat_accounts.is_some();
     let trial = app.trial_owner.is_some();
-    let relay = app.reports.is_some();
-    app.with_hub(move |hub| {
-        let db = &hub.store.0;
-        let mut page = inbox(db, &owner, &client)?;
-        page.report_media = Some(relay);
-        page.trial_creation = match (dev, trial, relay) {
-            (false, false, _) => None,
-            (_, true, _) if reports::trial_used(db)? => Some(TrialCreation::Used),
-            (_, _, true) => Some(TrialCreation::Available),
-            _ => Some(TrialCreation::Disabled),
-        };
-        Ok(reply(page))
-    })
-    .await
+    app.clone()
+        .with_hub(move |hub| {
+            let relay = app.report_relay().is_some();
+            let db = &hub.store.0;
+            let mut page = inbox(db, &owner, &client)?;
+            page.report_media = Some(relay);
+            page.trial_creation = match (dev, trial, relay) {
+                (false, false, _) => None,
+                (_, true, _) if reports::trial_used(db)? => Some(TrialCreation::Used),
+                (_, _, true) => Some(TrialCreation::Available),
+                _ => Some(TrialCreation::Disabled),
+            };
+            Ok(reply(page))
+        })
+        .await
 }
 
 fn inbox(db: &Connection, owner: &str, client: &str) -> ApiResult<Inbox> {

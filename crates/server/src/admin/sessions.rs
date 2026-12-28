@@ -17,7 +17,8 @@ impl Event {
             )?.execute(params![self.session,self.at_ms,self.error])?,
             _ => return Ok(false),
         };
-        if count == 0 {
+        // A subscription may finish after its connection history was reset.
+        if count == 0 && self.stage != "closed" {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
         Ok(true)
