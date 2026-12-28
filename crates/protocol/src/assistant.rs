@@ -3,6 +3,30 @@ use serde::{Deserialize, Serialize};
 
 pub mod shots;
 
+pub const SOFTWARE_HEADER: &str = "link-software-intent";
+pub const SOFTWARE_VERSION: &str = "1";
+
+/// The catalog includes standalone Refine. It has no standalone game command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoftwareProduct {
+    Gameday,
+    View,
+    Refine,
+    RefinePlus,
+    Aimy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoftwareAction {
+    Install,
+    Update,
+    Download,
+    Start,
+    Stop,
+}
+
 pub const MAX_PERIOD_DAYS: u8 = 90;
 
 #[derive(Deserialize)]
@@ -46,12 +70,23 @@ pub enum Intent {
     PcCommand {
         action: crate::Action,
     },
+    ManageSoftware {
+        product: SoftwareProduct,
+        action: SoftwareAction,
+    },
     GetOccupancy {},
 }
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum PromptArgs {
+    SoftwareAction {
+        action: SoftwareAction,
+    },
+    SoftwareProduct {
+        product: SoftwareProduct,
+        actions: Vec<SoftwareAction>,
+    },
     Filters(ReportFilters),
     Shots(shots::ShotPlan),
     OnDate {
@@ -108,6 +143,8 @@ pub enum ReportPeriod {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Missing {
+    SoftwareProduct,
+    SoftwareAction,
     PeriodDays,
     ReportKind,
     ShotPeriod,

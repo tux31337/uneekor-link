@@ -4,7 +4,7 @@
 
 ## 자연어로 평균 조회
 
-로컬 `shared-pc`의 [해석 계약 0.4.0](../api/assistant.yaml)은 샷 조회 헤더를 생략하면 [서울 DEV 1.13.0](../api/openapi.yaml)과 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
+로컬 `shared-pc`의 [해석 계약 0.6.0](../api/assistant.yaml)은 샷 조회와 소프트웨어 해석 헤더를 생략하면 [서울 DEV 1.13.0](../api/openapi.yaml)과 요청과 응답 형식이 같다. 서울에서는 `POST /shared/v1/assistant`를 호출한다. 로그인 Bearer와 Client-Id를 사용한다. 기기·제어 토큰이나 PC 버전 협상은 필요 없다.
 
 ~~~http
 POST /v1/assistant HTTP/1.1
@@ -78,7 +78,27 @@ Link-Shot-Query: 1
 
 날짜는 `M월 D일`, `YYYY년 M월 D일`, `YYYY-MM-DD`를 받는다. 연도를 생략하면 오늘을 포함해 가장 최근에 해당하는 현지 날짜로 정한다. 명시한 미래 날짜와 유효하지 않은 날짜, 날짜·기간 중복은 조회하지 않는다. 날짜를 지정한 평균에는 최근 30일 연장을 표시하지 않는다.
 
-PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)만 받는다. [모바일 앱](../../../uneekor-mobileapp/src/features/agent/model/agent-request.ts)은 리포트와 PC 해석을 구분하고, 거절된 문장을 다른 요청으로 바꾸지 않는다. PC 응답의 추가 필드, 입력·계정·대상·권한이 바뀐 뒤의 결과는 폐기한다. 현재 [앱 설정](../../../uneekor-mobileapp/src/data/client/link.ts)의 `pcInterpretationEnabled`는 두 서비스가 모두 로컬이거나 서울 `/shared`와 회사 인증 서버 조합이면 켜진다.
+PC 동작은 [정해진 단일 표현](../../crates/server/src/assistant/pc.rs)만 받는다. [모바일 앱](../../../uneekor-mobileapp/src/features/agent/model/assistant-request.ts)은 리포트와 PC 해석을 구분하고, 거절된 문장을 다른 요청으로 바꾸지 않는다. PC 응답의 추가 필드, 입력·계정·대상·권한이 바뀐 뒤의 결과는 폐기한다.
+
+## 채팅에서 제품 제어
+
+**로컬 검증본 · 서울 미배포** · [SDK](../../packages/mobile-client/src/index.ts)의 `interpretWithSoftware(message, timeZone, signal?)`과 [앱의 Agent 채팅](../../../uneekor-mobileapp/src/data/link/link-actions.ts)은 `POST /v1/assistant`에 `Link-Software-Intent: 1`을 보낸다. 로그인과 `{"message":"VIEW 설치해줘","time_zone":"Asia/Seoul"}` 외에 대화 이력, PC·배포 ID, 제어 자격은 해석기로 보내지 않는다. 기존 `interpret`와 샷 조회는 바뀌지 않는다. 두 선택 헤더는 함께 쓸 수 있다. 중복 또는 미지원 버전은 400, 인증 실패는 401, 요청 제한은 429다. 해석 재시도로 명령을 접수하지 않는다.
+
+| 문장 | 응답 예시 |
+| --- | --- |
+| VIEW 설치해줘 | `{"status":"ready","intent":"manage_software","args":{"product":"view","action":"install"}}` |
+| Refine+ 업데이트해줘 | `{"status":"ready","intent":"manage_software","args":{"product":"refine_plus","action":"update"}}` |
+| AIMY 파일만 받아줘 | `{"status":"ready","intent":"manage_software","args":{"product":"aimy","action":"download"}}` |
+| 게임데이 꺼줘 | `{"status":"ready","intent":"pc_command","args":{"action":"gameday.stop"}}` |
+| 켜줘 | `{"status":"clarify","missing":["software_product"],"args":{"action":"start"}}` |
+| 리파인 플러스 최신 걸로 맞춰줘 | `{"status":"clarify","missing":["software_action"],"args":{"product":"refine_plus","actions":["install","update"]}}` |
+| 설치하지 마 · 설치하고 바로 켜줘 | 각각 `{"status":"unsupported"}` |
+
+1. [앱의 해석 결과 검사와 맥락](../../../uneekor-mobileapp/src/features/agent/model/software-chat.ts)은 [지원 조합](../remote-control.md#제품별-지원-범위)을 검사한다. 명시한 제품이 우선이다. 제품만 또는 동작만 말해 재질문에 답하거나 버튼을 누를 수 있다. 생략한 대상은 같은 대화·계정·PC에서 마지막으로 확인한 제품 한 개로만 보충한다. 확인 시점부터 5분 미만에만 유효하다. 실패, 취소, 계정·권한·PC 변경이나 화면 이탈 뒤에는 다시 고른다. 기록은 답변만 표시한다.
+2. [설치 확인 카드](../../../uneekor-mobileapp/src/features/agent/components/chat/install-turn.tsx)는 PC·제품·버전과 동작을 표시한다. 확인 후 같은 권한과 최신 목록에서 배포 ID·버전·설치 제안·대기열 지원이 일치하면 [025 API](../api/game-download.md#여러-제품-대기열)로 한 건 보낸다. 설치에는 `setup`, 업데이트에는 `update`, 파일만 받기에는 `start`를 쓴다. 응답이 유실되면 같은 키와 본문으로 한 번 재전송한다. 파일만 받은 뒤 설치나 게임 실행을 예약하지 않는다.
+3. 재질문의 `start`·`stop`은 게임 실행·종료다. [게임 확인 카드](../../../uneekor-mobileapp/src/features/agent/components/chat/command-turn.tsx)에서 **소프트웨어 확인**을 눌러야 `software.status`를 보낸다. 유효한 조회 결과, 권한, 사용권과 점유 상태를 확인한 뒤 **실행** 또는 **종료**를 따로 승인한다. 기존 v7·v8 제어 계약을 유지한다.
+
+구버전 서버는 새 헤더를 무시하고 모르는 문장은 거절한다. 확장 기능을 끄려면 헤더를 생략한다. [선택적 해석기와 로컬 검증](../work/024-assistant.md#024-채팅-명령-로컬-검증)에 실제 모델 호출은 없다.
 
 ## 모바일에서 확인할 데이터
 

@@ -5,6 +5,7 @@ mod clubs;
 mod pc;
 mod request;
 mod shots;
+pub mod software;
 
 use self::request::Request;
 use link_protocol::assistant::{

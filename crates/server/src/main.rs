@@ -339,6 +339,7 @@ impl Hub {
 
 #[derive(Clone)]
 struct App {
+    software_interpreter: Option<Arc<dyn link_server::assistant::software::SoftwareInterpreter>>,
     reports: Option<Arc<store::reports::Relay>>,
     trial_owner: Option<[u8; 32]>,
     chat_accounts: Option<Arc<[[u8; 32]]>>,
@@ -790,14 +791,29 @@ async fn interpret(
     {
         return Err(invalid());
     }
-    use link_protocol::assistant::shots;
-    let mut versions = headers.get_all(shots::HEADER).iter();
-    let reply = match (versions.next(), versions.next()) {
-        (None, None) => link_server::assistant::interpret(&request.message),
-        (Some(v), None) if v == shots::VERSION => {
-            link_server::assistant::interpret_with_shots(&request.message)
-        }
+    use link_protocol::assistant::{shots, SOFTWARE_HEADER, SOFTWARE_VERSION};
+    use link_server::assistant;
+    let mut software = headers.get_all(SOFTWARE_HEADER).iter();
+    let extended = match (software.next(), software.next()) {
+        (None, None) => false,
+        (Some(v), None) if v == SOFTWARE_VERSION => true,
         _ => return Err(invalid()),
+    };
+    let mut versions = headers.get_all(shots::HEADER).iter();
+    let legacy: fn(&str) -> _ = match (versions.next(), versions.next()) {
+        (None, None) => assistant::interpret,
+        (Some(v), None) if v == shots::VERSION => assistant::interpret_with_shots,
+        _ => return Err(invalid()),
+    };
+    let reply = if extended {
+        assistant::software::interpret(
+            &request.message,
+            app.software_interpreter.as_deref(),
+            legacy,
+        )
+        .await
+    } else {
+        legacy(&request.message)
     };
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],
@@ -1122,6 +1138,7 @@ async fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!("LINK_WINDOW_CONTROLS_ONLY must be 1 or unset"),
     };
     let app = App {
+        software_interpreter: None,
         downloads: shared_pc::game_download::Settings::load(&auth, window_controls_only),
         reports,
         trial_owner,

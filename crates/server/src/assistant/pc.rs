@@ -2,14 +2,18 @@
 //! must never leave the app with a command for whichever PC happens to be selected.
 use link_protocol::{assistant::Intent, Action};
 
-pub(super) fn read(message: &str) -> Option<Intent> {
-    let sentence = message
+pub(super) fn sentence(message: &str) -> String {
+    message
         .trim()
         .trim_end_matches(['?', '!', '.', '？', '！', '。'])
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .to_lowercase();
+        .to_lowercase()
+}
+
+pub(super) fn read(message: &str) -> Option<Intent> {
+    let sentence = sentence(message);
     let joined = sentence.replace(' ', "");
     let compact = joined.as_str();
     let text = sentence.as_str();

@@ -371,6 +371,16 @@ export type Interpretation =
     | { status: 'clarify'; reason: 'confirm_change'; candidate: AverageArgs }
     | { status: 'unsupported' };
 
+export type SoftwareAction = 'install' | 'update' | 'download' | 'start' | 'stop';
+/** Interpretation only. Resolve the release and confirm on the selected PC before submitting. */
+export type SoftwareInterpretation =
+    | { status: 'ready'; intent: 'manage_software'; args:
+        | { product: Exclude<DownloadProduct, 'aimy'>; action: 'install' }
+        | { product: 'refine_plus'; action: 'update' }
+        | { product: DownloadProduct; action: 'download' } }
+    | { status: 'clarify'; missing: ['software_product']; args: { action: SoftwareAction } }
+    | { status: 'clarify'; missing: ['software_action']; args: { product: DownloadProduct; actions: SoftwareAction[] } };
+
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 type Frame = `${0 | 1 | 2}${Digit}` | `3${0 | 1 | 2 | 3 | 4}`;
 export type ReportFile = { sha256: string } & (
@@ -593,7 +603,7 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
     }
 
     async function request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST',
-        controllerToken?: string, permissionRevision?: string, shotQuery?: { version: 1; signal?: AbortSignal }): Promise<T> {
+        controllerToken?: string, permissionRevision?: string, assistant?: { version?: 1; software?: boolean; signal?: AbortSignal }): Promise<T> {
         const token = await credentials();
         const headers: Record<string, string> = { Authorization: 'Bearer ' + token.access_token };
         if (path.endsWith('/gameday-update?catalog=true')) {
@@ -610,13 +620,14 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         if (prefix !== '/pilot' && (path === '/v1/devices' || path.includes('/gameday-update') || path.startsWith('/v1/commands'))) headers['Link-Protocol'] = version;
         if (prefix !== '/pilot' && path === '/v1/devices') headers['Link-Game-Stop'] = '8';
         if (token.client_id) headers['Client-Id'] = token.client_id;
-        if (shotQuery) headers['Link-Shot-Query'] = String(shotQuery.version);
+        if (assistant?.version !== undefined) headers['Link-Shot-Query'] = String(assistant.version);
+        if (assistant?.software) headers['Link-Software-Intent'] = '1';
         if (permissionRevision) headers['Link-Permission-Revision'] = permissionRevision;
         if (controllerToken) headers['Link-Controller-Token'] = controllerToken;
         if (body !== undefined) headers['Content-Type'] = body instanceof ArrayBuffer ? 'application/octet-stream' : 'application/json';
         const response = await fetch(origin.origin + prefix + path, {
             method,
-            signal: shotQuery?.signal,
+            signal: assistant?.signal,
             redirect: 'error',
             headers,
             body: body instanceof ArrayBuffer ? body : body === undefined ? undefined : JSON.stringify(body),
@@ -718,6 +729,9 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
 
     return {
         interpret: (message: string, timeZone: string) => request<Interpretation>('/v1/assistant', { message, time_zone: timeZone }),
+        interpretWithSoftware: (message: string, timeZone: string, signal?: AbortSignal) =>
+            request<Interpretation | SoftwareInterpretation>('/v1/assistant', { message, time_zone: timeZone },
+                'POST', undefined, undefined, { software: true, signal }),
         interpretWithShots: (message: string, timeZone: string, signal?: AbortSignal) =>
             request<Interpretation | ShotInterpretation>('/v1/assistant', { message, time_zone: timeZone },
                 'POST', undefined, undefined, { version: 1, signal }),

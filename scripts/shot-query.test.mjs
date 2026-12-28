@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { createLinkClient } from '../packages/mobile-client/src/index.ts';
 import { createShotReader, isShotInterpretation, isShotPlan, isShotQuery } from '../packages/mobile-client/src/shot-query.ts';
@@ -8,9 +9,6 @@ import { account, localAssistant } from './assistant-local.mjs';
 import { cleanup } from './processes.mjs';
 
 const units = load('src/utils/units.ts', {});
-const { queryPracticeAverage } = load('src/features/stats/model/practice-average.ts', {
-    'date-fns': mobile('date-fns'), '@/theme/clubs': clubs,
-});
 const now = new Date(2026, 11, 28, 13).getTime();
 const start = new Date(2026, 10, 29).getTime();
 const ready = (args) => ({ status: 'ready', intent: 'query_shots', args });
@@ -79,7 +77,7 @@ test('the Rust and TypeScript validators agree and reject invalid inputs before 
     assert.equal(opens, 0);
 });
 
-test('actual app schema and existing practice average agree on eligibility, dates, session cap and metric counts', async (t) => {
+test('actual app schema: shot dates, session cap and metric counts', async (t) => {
     const { db, session, shot, local, run } = await setup(t);
     await shot(200, { total: 230, created_at: start });
     await shot(220, { total: 0 });
@@ -99,11 +97,19 @@ test('actual app schema and existing practice average agree on eligibility, date
     ]) await shot(400, extra);
     for (const value of [null, -5, 'bad', Infinity]) await shot(value);
     await shot(120, { club_id: 'IRON7' });
-    const old = await queryPracticeAverage({ period_days: 30, club: 'all', aggregation: 'average', metric: 'summary' },
-        range => local.listAverageShots(range, 100), now);
     const actual = await run(q);
-    assert.deepEqual(actual.groups.map(g => [g.club, ...g.values.map(v => [v.value, v.count])]), Array.from(old.clubs,
-        g => [g.clubId, [g.carry.meters, g.carry.count], [g.total.meters ?? null, g.total.count]]));
+    const groups = actual.groups.map(g => [g.club, ...g.values.map(v => [v.value, v.count])]);
+    assert.deepEqual(groups, [['DRIVER', [210, 2], [230, 1]], ['IRON7', [120, 1], [null, 0]]]);
+    // Only the older stats reader uses the same shot timestamps. Agent averages use session dates.
+    if (existsSync(new URL('../../uneekor-mobileapp/src/features/stats/model/practice-average.ts', import.meta.url))) {
+        const { queryPracticeAverage } = load('src/features/stats/model/practice-average.ts', {
+            'date-fns': mobile('date-fns'), '@/theme/clubs': clubs,
+        });
+        const old = await queryPracticeAverage({ period_days: 30, club: 'all', aggregation: 'average', metric: 'summary' },
+            range => local.listAverageShots(range, 100), now);
+        assert.deepEqual(groups, Array.from(old.clubs,
+            g => [g.clubId, [g.carry.meters, g.carry.count], [g.total.meters ?? null, g.total.count]]));
+    }
     assert.deepEqual(actual.groups[0].values.map(v => v.value), [210, 230]);
     const legit = Array.from(clubs.CLUBS).filter(c => c.id !== 'PUTTER');
     assert.equal(legit.length, 41);

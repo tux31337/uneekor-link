@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Uneekor Link · 연습 리포트와 PC 요청 해석
-  version: 0.4.0
+  version: 0.6.0
   description: 로컬 shared-pc 해석 계약이다. 헤더를 생략하면 서울 DEV OpenAPI 1.13.0의 기존 요청과 응답을 유지한다.
 servers:
   - url: http://127.0.0.1:8787
@@ -20,6 +20,11 @@ paths:
           required: false
           schema: { type: string, enum: ['1'] }
           description: 샷 조회 조건과 재질문을 검증할 수 있을 때만 보낸다. 다른 값과 중복 헤더는 거부한다.
+        - in: header
+          name: Link-Software-Intent
+          required: false
+          schema: { type: string, enum: ['1'] }
+          description: 로컬 024 앱이 설치·업데이트·파일만 받기 제안과 제품·동작 재질문을 지원할 때만 보낸다. 샷 조회 헤더와 독립적이며 다른 값과 중복 헤더는 거부한다. 게임 실행·종료 제안은 pc_command를 유지한다.
       requestBody:
         required: true
         content:
@@ -145,11 +150,12 @@ paths:
                       intent: { type: string, enum: [get_occupancy] }
                       args: { type: object, additionalProperties: false }
                   - $ref: '#/components/schemas/ShotInterpretation'
+                  - $ref: '#/components/schemas/SoftwareInterpretation'
               example:
                 status: ready
                 intent: get_report
                 args: { period_days: 7, aggregation: average, club: DRIVER, metric: carry }
-        '400': { description: 잘못된 본문이나 시간대 또는 지원하지 않는 샷 조회 버전 }
+        '400': { description: '잘못된 본문이나 시간대, 지원하지 않거나 중복된 해석 버전' }
         '401': { description: 로그인 갱신 후 한 번 재시도 }
         '429':
           description: IP당 10초 40건. PC 요청과 분리한다.
@@ -162,6 +168,79 @@ components:
     Login: { type: http, scheme: bearer }
     ClientId: { type: apiKey, in: header, name: Client-Id }
   schemas:
+    SoftwareInterpretation:
+      description: Link-Software-Intent 헤더 1에서만 반환한다. PC, 배포, 권한은 앱이 확인한다. 해석 단계에는 작업 접수와 자동 실행이 없다.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [status, intent, args]
+          properties:
+            status: { type: string, enum: [ready] }
+            intent: { type: string, enum: [manage_software] }
+            args:
+              type: object
+              additionalProperties: false
+              required: [product, action]
+              properties:
+                product: { $ref: '#/components/schemas/SoftwareProduct' }
+                action: { type: string, enum: [install, update, download] }
+              oneOf:
+                - properties:
+                    product: { type: string, enum: [view, gameday, refine, refine_plus] }
+                    action: { type: string, enum: [install] }
+                - properties:
+                    product: { type: string, enum: [refine_plus] }
+                    action: { type: string, enum: [update] }
+                - properties:
+                    action: { type: string, enum: [download] }
+        - type: object
+          additionalProperties: false
+          required: [status, missing, args]
+          properties:
+            status: { type: string, enum: [clarify] }
+            missing: { type: array, minItems: 1, maxItems: 1, items: { type: string, enum: [software_product] } }
+            args:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { $ref: '#/components/schemas/SoftwareAction' }
+        - type: object
+          additionalProperties: false
+          required: [status, missing, args]
+          properties:
+            status: { type: string, enum: [clarify] }
+            missing: { type: array, minItems: 1, maxItems: 1, items: { type: string, enum: [software_action] } }
+            args:
+              type: object
+              additionalProperties: false
+              required: [product, actions]
+              properties:
+                product: { $ref: '#/components/schemas/SoftwareProduct' }
+                actions:
+                  type: array
+                  uniqueItems: true
+                  minItems: 1
+                  maxItems: 5
+                  items: { $ref: '#/components/schemas/SoftwareAction' }
+              oneOf:
+                - properties:
+                    product: { type: string, enum: [refine_plus] }
+                - properties:
+                    product: { type: string, enum: [view, gameday] }
+                    actions: { type: array, items: { type: string, enum: [install, download, start, stop] } }
+                - properties:
+                    product: { type: string, enum: [refine] }
+                    actions: { type: array, items: { type: string, enum: [install, download] } }
+                - properties:
+                    product: { type: string, enum: [aimy] }
+                    actions: { type: array, items: { type: string, enum: [download, start, stop] } }
+    SoftwareProduct:
+      type: string
+      enum: [view, gameday, refine, refine_plus, aimy]
+    SoftwareAction:
+      type: string
+      enum: [install, update, download, start, stop]
     ShotInterpretation:
       description: Link-Shot-Query 헤더가 1인 로컬 검증용 응답. 조회 조건을 완성하고 검증하기 전에는 DB를 읽지 않는다.
       oneOf:

@@ -10,6 +10,98 @@ const DEVELOPMENT: &str = include_str!("assistant-dev-cases.json");
 const QUESTIONS: &str = include_str!("assistant-question-cases.json");
 const FINAL_FRAMES: &str = include_str!("assistant-final-frames.json");
 
+#[tokio::test]
+async fn software_negotiation_distinguishes_single_actions_missing_targets_and_ambiguous_words() {
+    let interpret =
+        |text, provider| link_server::assistant::software::interpret(text, provider, interpret);
+    use serde_json::json;
+    for (text, product, action) in [
+        ("VIEW 설치해줘", "view", "install"),
+        ("게임 데이를 깔아 주세요", "gameday", "install"),
+        ("게임데이 설치 좀 해줄래?", "gameday", "install"),
+        ("Refine+ 업데이트해줘", "refine_plus", "update"),
+        ("리파인 설치해줘", "refine", "install"),
+        ("VIEW 파일만 다운로드해줘", "view", "download"),
+        ("에이미 업데이트 파일만 받아줘", "aimy", "download"),
+        ("뷰 다운로드만 해주세요", "view", "download"),
+        ("Download GameDay", "gameday", "download"),
+        ("Please update Refine Plus", "refine_plus", "update"),
+    ] {
+        assert_eq!(
+            link_server::assistant::interpret(text),
+            Interpretation::Unsupported
+        );
+        assert_eq!(
+            serde_json::to_value(interpret(text, None).await).unwrap(),
+            json!({"status":"ready","intent":"manage_software","args":{"product":product,"action":action}}),
+            "{text}"
+        );
+    }
+    for (text, action) in [
+        ("켜줘", "start"),
+        ("게임을 켜줘", "start"),
+        ("실행해 줘", "start"),
+        ("꺼주세요", "stop"),
+        ("종료", "stop"),
+        ("그 게임 종료시켜 줄래요?", "stop"),
+        ("그거 설치해", "install"),
+        ("업데이트해줘", "update"),
+        ("파일만 받아줘", "download"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(interpret(text, None).await).unwrap(),
+            json!({"status":"clarify","missing":["software_product"],"args":{"action":action}}),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(interpret("리파인 플러스 최신 걸로 맞춰줘", None).await).unwrap(),
+        json!({"status":"clarify","missing":["software_action"],"args":{"product":"refine_plus","actions":["install","update"]}})
+    );
+    for text in [
+        "게임데이 켜줘",
+        "view 종료해줘",
+        "lance Refine+",
+        "beende Refine Plus",
+        "启动Refine+",
+        "런처 열어 줘",
+        "7일 평균",
+        "리포트 만들어줘",
+    ] {
+        assert_eq!(
+            interpret(text, None).await,
+            link_server::assistant::interpret(text),
+            "{text}"
+        );
+    }
+    for text in [
+        "설치하지 마",
+        "설치하고 바로 켜줘",
+        "취소",
+        "게임데이와 VIEW 설치해줘",
+        "게임데이 켜지 마",
+        "설치해줘 말고 업데이트",
+        "VIEW 설치해줘 취소",
+        "집 PC에서 VIEW 설치해줘",
+        "리파인 플러스 최신 걸로 맞춰줘 그리고 꺼줘",
+        "AIMY 설치",
+        "VIEW 업데이트",
+        "Refine 실행해줘",
+        "lance Refine",
+        "beende Refine",
+        "启动Refine",
+        "리포트 만들고 설치",
+        "VIEW 삭제",
+        "don't install VIEW",
+    ] {
+        assert_eq!(
+            interpret(text, None).await,
+            Interpretation::Unsupported,
+            "{text}"
+        );
+    }
+}
+
 // Sentences per category. Development and final evaluation use the same plan.
 const PLAN: [(&str, usize); 7] = [
     ("ready_plain", 60),
@@ -20,6 +112,93 @@ const PLAN: [(&str, usize); 7] = [
     ("unsupported_multiple", 20),
     ("unsupported_scope", 20),
 ];
+
+#[tokio::test]
+async fn optional_provider_only_receives_safe_ambiguity_and_cannot_extend_the_candidates() {
+    use futures_util::future::BoxFuture;
+    use link_protocol::assistant::{SoftwareAction, SoftwareProduct};
+    use link_server::assistant::software::{self, ModelInput, ProviderError, SoftwareInterpreter};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Mock<'a>(&'a AtomicUsize, &'a str);
+    impl SoftwareInterpreter for Mock<'_> {
+        fn propose(&self, input: ModelInput) -> BoxFuture<'_, Result<String, ProviderError>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(input.phrase, "최신 버전으로 맞춰줘");
+            assert_eq!(input.product, SoftwareProduct::RefinePlus);
+            assert_eq!(
+                input.actions,
+                [SoftwareAction::Install, SoftwareAction::Update]
+            );
+            Box::pin(async move {
+                match self.1 {
+                    "timeout" => std::future::pending().await,
+                    "unavailable" => Err(ProviderError),
+                    raw => Ok(raw.to_owned()),
+                }
+            })
+        }
+    }
+
+    let calls = AtomicUsize::new(0);
+    let provider = Mock(
+        &calls,
+        r#"{"intent":"manage_software","product":"refine_plus","action":"update"}"#,
+    );
+    let vague = "리파인 플러스 최신 걸로 맞춰줘";
+    let question = software::interpret(vague, None, interpret).await;
+    for message in [
+        "설치하지 마",
+        "설치하고 바로 켜줘",
+        "켜줘",
+        "파일만 받아줘",
+        "VIEW 설치해줘",
+        "GameDay 실행",
+        "Refine+ 업데이트",
+        "리파인 플러스",
+        "평균",
+        "다른 사람",
+        "임의의 표현",
+        "다른 PC에서 꺼줘",
+        "리파인 플러스 최신 걸로 맞춰줘 취소",
+        "리파인 플러스 최신 걸로 맞춰줘 user@example.org",
+        &format!("{vague}{}취소", " ".repeat(256)),
+    ] {
+        assert_eq!(
+            software::interpret(message, Some(&provider), interpret).await,
+            software::interpret(message, None, interpret).await,
+            "{message}"
+        );
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        software::interpret(vague, Some(&provider), interpret).await,
+        software::interpret("Refine+ 업데이트해줘", None, interpret).await
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    // Valid JSON with trailing whitespace must still respect the response size limit.
+    let oversized = format!("{:513}", provider.1);
+    for raw in [
+        oversized.as_str(),
+        "timeout",
+        "unavailable",
+        "invalid",
+        r#"{"intent":"clarify","product":"refine_plus","missing":"software_action"}"#,
+        r#"{"intent":"manage_software","product":"refine_plus","action":"install","device_id":"other"}"#,
+        r#"{"intent":"manage_software","product":"refine_plus","action":"update","release_id":"other"}"#,
+        r#"{"intent":"manage_software","product":"refine_plus","action":"start"}"#,
+        r#"{"intent":"manage_software","product":"view","action":"install"}"#,
+        r#"{"intent":"pc_command","product":"refine_plus","action":"update"}"#,
+    ] {
+        let before = calls.load(Ordering::Relaxed);
+        assert_eq!(
+            software::interpret(vague, Some(&Mock(&calls, raw)), interpret).await,
+            question,
+            "{raw}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), before + 1);
+    }
+}
 
 #[derive(Deserialize)]
 struct Cases {

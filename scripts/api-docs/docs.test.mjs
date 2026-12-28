@@ -256,17 +256,35 @@ test('Seoul and local interpretation agree on dates, PC proposals and report fil
     assert.deepEqual(op.requestBody, source.requestBody);
     const media = op.responses[200].content['application/json'];
     const localSchema = source.responses[200].content['application/json'].schema;
-    // Keep the published schema intact. The extra branch is negotiated only in local builds.
-    assert.deepEqual(localSchema, { oneOf: [...media.schema.oneOf, local.components.schemas.ShotInterpretation] });
+    // Local opt-in responses must not widen the existing public contract.
+    assert.deepEqual(localSchema, { oneOf: [...media.schema.oneOf, local.components.schemas.ShotInterpretation, local.components.schemas.SoftwareInterpretation] });
     assert.equal(source.parameters[0].name, 'Link-Shot-Query');
     assert.equal(source.parameters[0].required, false);
     assert.deepEqual(source.parameters[0].schema.enum, ['1']);
+    assert.equal(source.parameters[1].name, 'Link-Software-Intent');
+    assert.equal(source.parameters[1].required, false);
+    assert.deepEqual(source.parameters[1].schema.enum, ['1']);
     assert.deepEqual(op.responses[200].headers, source.responses[200].headers);
     const proposals = media.schema.oneOf.find(v => v.properties.intent?.enum.includes('pc_command'));
     assert.deepEqual([...proposals.properties.args.properties.action.enum].sort(),
         api.components.schemas.Action.enum.filter(action => !action.endsWith('.status')).sort());
     const date = { month: 12, day: 20 };
     const ready = (intent, args) => ({ status: 'ready', intent, args });
+    const software = (product, action) => ready('manage_software', { product, action });
+    const ask = (missing, args) => ({ status: 'clarify', missing: [missing], args });
+    for (const proposal of [
+        software('view', 'install'), software('refine_plus', 'update'), software('aimy', 'download'),
+        ask('software_product', { action: 'stop' }), ask('software_action', { product: 'refine_plus', actions: ['install', 'update'] }),
+    ]) {
+        check(localSchema, proposal);
+        assert.equal(ajv.validate(media.schema, proposal), false);
+    }
+    for (const invalid of [
+        software('aimy', 'install'), software('gameday', 'update'), software('view', 'start'),
+        ready('manage_software', { product: 'view', action: 'install', release_id: 'x' }),
+        ask('software_product', { action: 'start', device_id: 'x' }),
+        ask('software_action', { product: 'refine', actions: ['stop'] }),
+    ]) assert.equal(ajv.validate(localSchema, invalid), false);
     const shots = args => ready('query_shots', args);
     const cases = JSON.parse(await read('crates/server/tests/shot-query-cases.json'));
     for (const patch of cases.valid) {
