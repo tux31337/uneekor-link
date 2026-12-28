@@ -38,8 +38,14 @@ test('Power-U session and shot fields keep the requested club, date and receivin
     await waitFor(async () => (await sender.reportJob(job_id)).state === 'done', 'Power-U request');
     const { ended_date, shots, ...fields } = session;
     assert.deepEqual(reports.calls[0].body, { name: data.name, swingoptix: 'X' });
-    assert.deepEqual(reports.calls[1].body, { ...fields, report_id: result.report_id });
-    assert.deepEqual(reports.calls[2].body, { session_id: '1', shots });
+    assert.deepEqual(reports.calls[1], { path: `/${result.report_id}/user-info`,
+        body: { user_hand: 'L', user_gender: 'F', user_name: '김하늘' } });
+    assert.deepEqual(reports.calls[2].body, { ...fields, report_id: result.report_id });
+    assert.deepEqual(reports.calls[3].body, { session_id: '1', shots });
+    assert.equal(reports.calls.length, 4);
     assert.equal((await sender.reportRequests()).requests[0].state, 'done');
-    assert.equal((await sender.syncChats(0, [])).changes.at(-1).outcome.job_id, job_id);
+    const outcome = (await sender.syncChats(0, [])).changes.at(-1).outcome;
+    assert.equal(outcome.job_id, job_id);
+    assert.equal(outcome.name, data.name);
+    assert.ok(!JSON.stringify(outcome).includes(data.user_name));
 });

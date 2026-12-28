@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Uneekor Link · Power-U 샷과 첨부 중계
-  version: 0.5.0
+  version: 0.6.0
   description: >
     서울 DEV 지정 계정은 수신함의 trial_creation이 available이면 사용자 승인 후 새 작업을 접수한다.
     JSON은 최대 2 MiB다. 완료 후 다른 키로 새 작업을 접수할 수 있다. 진행 중인 작업은 계정당 하나다.
@@ -148,7 +148,10 @@ components:
       properties:
         request_key: { type: string, format: uuid }
         report_request_id: { type: string, format: uuid, description: 다른 기기에서 받은 요청을 수락할 때만 포함한다. 이 경우 리포트 name과 각 세션의 ended_date가 필요하다. }
-        name: { type: string, maxLength: 255, description: 생략하거나 공백만 보내면 Power-U가 UTC 생성일로 저장한다. 다른 기기의 요청을 수락할 때는 공백이 아닌 UTF-8 256바이트 이하 이름을 보낸다. }
+        name: { type: string, maxLength: 255, description: 리포트 제목. 생략하거나 공백만 보내면 Power-U가 UTC 생성일로 저장한다. 다른 기기의 요청을 수락할 때는 공백이 아닌 UTF-8 256바이트 이하 제목을 보낸다. }
+        user_name: { type: string, minLength: 1, maxLength: 255, pattern: '^(?![\s\S]*[\x00-\x1f\x7f-\x9f])\s*\S', description: 리포트에 표시할 선수 이름. 앞뒤 공백은 제거한다. }
+        user_hand: { type: string, enum: ['L', 'R'], description: 선수의 주손. L은 왼손이고 R은 오른손이다. }
+        user_gender: { type: string, enum: ['M', 'F', 'N'], description: 선수의 성별. M은 남성이고 F는 여성이고 N은 기타다. }
         webcam: { type: string, maxLength: 255 }
         swingoptix: { type: string, enum: ['O', 'X'] }
         uid: { type: string, maxLength: 255, description: 라운드를 생성한 장비 UID }
@@ -250,7 +253,7 @@ components:
       properties:
         job_id: { type: string, format: uuid }
         state: { type: string, enum: [queued, sending, files, partial, stopping, paused, auth_required, unknown, failed, profile_missing, done] }
-        phase: { type: string, enum: [report, session, shots, files, done] }
+        phase: { type: string, enum: [report, session, shots, files, done], description: report 단계에는 선택한 선수 정보 저장도 포함된다. }
         files:
           type: object
           required: [total, sent, failed, next]

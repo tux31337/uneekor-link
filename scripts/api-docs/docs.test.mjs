@@ -383,6 +383,14 @@ test('the mobile guide renders the shared chat and report contracts with usable 
     check(fields.get('POST /v1/report-requests').request, request);
     const input = fields.get('POST /v1/report-jobs').request;
     check(input, report);
+    const { user_name, user_hand, user_gender, ...withoutPlayer } = report;
+    assert.deepEqual([user_name, user_hand, user_gender], ['김하늘', 'L', 'F']);
+    check(input, withoutPlayer);
+    check(input, { ...withoutPlayer, user_gender: 'N' });
+    for (const bad of [{ user_name: '  ' }, { user_name: 'A\nB' }, { user_name: 'a'.repeat(256) },
+        { user_hand: 'left' }, { user_gender: null }, { user_gender: 'X' }]) {
+        assert.equal(ajv.validate(input, { ...report, ...bad }), false);
+    }
     const shot = report.sessions[0].shots[0];
     assert.equal(shot.client_session_id, report.sessions[0].client_session_id);
     const schema = input.properties.sessions.items.properties.shots.items;

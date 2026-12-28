@@ -6,6 +6,7 @@ fn trial_allows_same_key_but_never_a_second_report() {
     let plan = |key: &str| mapping::Plan {
         key: key.into(),
         report: json!({"name":"trial"}),
+        user_info: Default::default(),
         total: 1,
         files: vec![],
         groups: vec![],
@@ -36,6 +37,7 @@ fn recovery_between_calls_keeps_acknowledged_ids_and_clears_input_on_completion(
     let plan = mapping::Plan {
         key: "demo".into(),
         report: json!({"name":"demo"}),
+        user_info: Default::default(),
         total: 2,
         files: vec![],
         groups: vec![json!({"session":{},"shots":[{"client_shot_id":"4"},{"client_shot_id":"2"}]})],
@@ -62,7 +64,7 @@ fn recovery_between_calls_keeps_acknowledged_ids_and_clears_input_on_completion(
     db.execute("UPDATE report_jobs SET status='queued'", [])
         .unwrap();
     let call = prepare(&db, "owner", id).unwrap().unwrap();
-    assert_eq!(call.body["session_id"], "22");
+    assert!(matches!(&call, Call::Shots { body, .. } if body["session_id"] == "22"));
     assert!(!finish(
         &db,
         "owner",
@@ -87,6 +89,57 @@ fn recovery_between_calls_keeps_acknowledged_ids_and_clears_input_on_completion(
         .query_row("SELECT payload IS NULL FROM report_jobs", [], |r| r
             .get::<_, bool>(0))
         .unwrap());
+}
+
+#[test]
+fn player_update_recovers_after_creation_and_forgets_personal_data() {
+    for crash in [false, true] {
+        let db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        let plan = mapping::Plan {
+            key: "player".into(),
+            report: json!({"name":"Round"}),
+            user_info: BTreeMap::from([("user_name".into(), "Player".into())]),
+            total: 1,
+            files: vec![],
+            groups: vec![json!({"session":{}})],
+        };
+        let (job, _) = admit(&db, "owner", &plan, &[1], false).unwrap();
+        let id = &job.id;
+        let call = prepare(&db, "owner", id).unwrap().unwrap();
+        assert!(matches!(&call, Call::Report(body) if body == &plan.report));
+        let report = json!({"report_id":"11","url_key":"abcdefghijkl","report_cnt":1,
+            "url":"https://my.uneekor.com/power-u-report?id=11&key=abcdefghijkl"});
+        assert!(finish(&db, "owner", id, call, Reply::Success(report)).unwrap());
+        init(&db).unwrap();
+        let pending = Job::read(&db, "owner", id).unwrap().view();
+        assert_eq!(pending["state"], "auth_required");
+        assert_eq!(pending["phase"], "report");
+        assert!(!pending.to_string().contains("Player"));
+        db.execute("UPDATE report_jobs SET status='queued'", [])
+            .unwrap();
+        let call = prepare(&db, "owner", id).unwrap().unwrap();
+        assert!(matches!(&call, Call::UserInfo { report_id, fields }
+            if report_id == "11" && fields == &plan.user_info));
+        if crash {
+            init(&db).unwrap();
+            let job = Job::read(&db, "owner", id).unwrap().view();
+            assert_eq!(job["state"], "unknown");
+            assert_eq!(job["phase"], "report");
+            assert!(prepare(&db, "owner", id).unwrap().is_none());
+        } else {
+            let reply = Reply::Success(json!({"report_id":"11"}));
+            assert!(finish(&db, "owner", id, call, reply).unwrap());
+            assert!(matches!(
+                prepare(&db, "owner", id).unwrap(),
+                Some(Call::Session(_))
+            ));
+        }
+        let stored: String = db
+            .query_row("SELECT progress FROM report_jobs", [], |row| row.get(0))
+            .unwrap();
+        assert!(!stored.contains("Player"));
+    }
 }
 
 #[test]

@@ -4,6 +4,14 @@
 
 [027 서울 실기](027-chat-report-sync.md#서울-dev와-pixel-검수)에서 에뮬레이터의 요청을 Pixel로 받아 합성 17샷 중 7번 아이언 12샷으로 실제 Power-U 1건을 생성했다. 두 기기에서 지난 대화와 통계 목록을 통해 평균 154 yd와 샷별 값을 확인했다. 공유 창의 주소가 회사 응답과 일치했고 외부로 보내지 않았다.
 
+## Power-U 선수 정보
+
+[중계 0.6.0](../api/report-relay.yaml)에서는 [생성 본문](../integration/mobile.md#power-u-생성-요청-예시)의 최상위에 `user_name`, `user_hand`, `user_gender`를 각각 선택해 보낸다. 공통 형식과 기존 앱 형식에 같은 검사를 적용한다. 선수 이름과 리포트 제목(`name`), 세션 이름(`sessions[].name`)을 구분한다. 앱이 생략한 값을 로그인 정보나 샷에서 추정하지 않는다.
+
+- [회사 API](../../../uneekor-api/src/oldmyuneekor/report/dto/update-report-user-info.dto.ts)의 선수 정보는 생성과 별개다. [중계 작업자](../../crates/server/src/store/reports.rs)는 생성 응답에서 검증한 ID로 `PUT /v2/oldmyuneekor/report/{report_id}/user-info`에 선택한 값만 multipart로 보낸다. HTTP 200과 같은 `report_id`를 확인한 다음 세션을 등록한다. 모두 생략하면 PUT은 0회다.
+- `phase=report`에서 인증 만료나 중지 후 재개할 때 생성이 확인된 리포트는 다시 만들지 않는다. 외부 응답이 유실되거나 다른 ID가 돌아오면 `unknown`으로 중단한다. 선수 정보는 저장 성공·실패·결과 불명 시 진행 기록에서 지운다. 작업 조회와 [다른 기기의 완료 카드](../../scripts/assistant-power-u.test.mjs)에 선수 정보를 추가하지 않는다.
+- **앱 전환 검증** · [SDK 모의 검증](../../scripts/smoke-report.mjs)에서 세 값 전체·일부·생략, 잘못된 입력의 외부 호출 0회, 재로그인과 같은 키 재전송을 확인한다. 앱에서는 승인한 선수 정보와 리포트 상세의 이름·주손·성별, 제목과 세션명 유지를 확인한다. 실제 신규 생성은 원본 기기에서 별도로 승인한다.
+
 ## Power-U 공통 입력
 
 [서울 DEV 12:09 배포](028-unified-dev.md#power-u-공통-입력-배포)부터 [생성 요청](../integration/mobile.md#power-u-생성-요청-예시)에 제공된 「Power-U 리포트 API 이관 안내」와 [회사 업로드 DTO](../../../uneekor-api/src/oldmyuneekor/report/dto/upload-report.dto.ts)의 필드를 사용한다. Link가 받아야 하는 값은 리포트 선택 필드 4개, 회사 발급 `report_id`를 뺀 세션 필드 10개와 샷 필수 23개·선택 5개다. `type`의 의미는 회사 DTO와 담당자 답변의 구질을 따른다. 입력 문자열을 그대로 보낸다.

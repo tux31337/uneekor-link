@@ -34,6 +34,11 @@ export function mockReports() {
         release: null,
         async relay(req, res) {
             const path = req.url.split('/v2/oldmyuneekor/report')[1];
+            if (req.method === 'PUT' && path === `/${result.report_id}/user-info`) {
+                const form = await new Response(req, { headers: req.headers }).formData();
+                calls.push({ path, body: Object.fromEntries(form) });
+                return res.end(JSON.stringify({ report_id: result.report_id }));
+            }
             if (!['', '/session', '/session/shots'].includes(path)) return res.writeHead(404).end();
             let text = '';
             for await (const chunk of req) text += chunk;

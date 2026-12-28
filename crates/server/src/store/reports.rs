@@ -15,6 +15,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::{
     collections::HashMap,
     env, fs,
@@ -123,7 +124,10 @@ pub(super) fn init(db: &Connection) -> anyhow::Result<()> {
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, request_key TEXT NOT NULL, digest BLOB NOT NULL,
  status TEXT NOT NULL, progress TEXT NOT NULL, payload TEXT,
  UNIQUE(owner,request_key));
- UPDATE report_jobs SET status=CASE
+ UPDATE report_jobs SET progress=CASE
+ WHEN status IN ('sending','stopping') AND json_type(progress,'$.user_info') IS NOT NULL
+ THEN json_set(progress,'$.user_info',json('{}')) ELSE progress END,
+ status=CASE
  WHEN json_extract(progress,'$.files.next') IS NOT NULL
  AND json_extract(progress,'$.sent')=json_extract(progress,'$.total') THEN 'paused'
  WHEN status IN ('sending','stopping') THEN 'unknown' ELSE 'auth_required' END
@@ -138,6 +142,9 @@ struct Progress {
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     upload: Option<Value>,
+    // An empty map retains the failed report phase without keeping player details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_info: Option<BTreeMap<String, String>>,
     total: usize,
     sent: usize,
     group: usize,
@@ -230,7 +237,7 @@ impl Job {
             "done"
         } else if p.sent == p.total && p.files.is_some() {
             "files"
-        } else if p.result.is_none() {
+        } else if p.result.is_none() || p.user_info.is_some() {
             "report"
         } else if p.sessions.len() == p.group {
             "session"
@@ -282,6 +289,7 @@ fn admit(
         progress: Progress {
             name: plan.report["name"].as_str().unwrap_or_default().to_owned(),
             upload: Some(plan.report.clone()),
+            user_info: (!plan.user_info.is_empty()).then(|| plan.user_info.clone()),
             total: plan.total,
             files: (!plan.files.is_empty()).then_some(ReportFiles {
                 total: plan.files.len(),
@@ -309,10 +317,17 @@ fn admit(
 }
 
 const BATCH: usize = 100;
-struct Call {
-    end_group: bool,
-    path: &'static str,
-    body: Value,
+enum Call {
+    Report(Value),
+    UserInfo {
+        report_id: String,
+        fields: BTreeMap<String, String>,
+    },
+    Session(Value),
+    Shots {
+        body: Value,
+        end_group: bool,
+    },
 }
 
 fn prepare(db: &Connection, owner: &str, id: &str) -> ApiResult<Option<Call>> {
@@ -322,44 +337,43 @@ fn prepare(db: &Connection, owner: &str, id: &str) -> ApiResult<Option<Call>> {
     if state != "queued" {
         return Ok(None);
     }
-    let call = if let Some(result) = p.result {
-        let data: String = db.query_row(
-            "SELECT json_extract(payload,?) FROM report_jobs WHERE id=?",
-            params![format!("$[{}]", p.group), id],
-            |r| r.get(0),
-        )?;
-        let mut group: Value = serde_json::from_str(&data)?;
-        if let Some(session) = p.sessions.get(p.group) {
-            let shots = group["shots"].as_array().ok_or_else(ApiError::internal)?;
-            let offset = p.offset;
-            Call {
-                end_group: offset + BATCH >= shots.len(),
-                path: "/session/shots",
-                body: json!({"session_id":session,"shots":&shots[offset..shots.len().min(offset+BATCH)]}),
-            }
-        } else {
-            group["session"]["report_id"] = json!(result.report_id);
-            Call {
-                end_group: false,
-                path: "/session",
-                body: group["session"].take(),
+    let call = match (p.result, p.user_info) {
+        // Only the validated creation response may select the player update target.
+        (Some(result), Some(fields)) => Call::UserInfo {
+            report_id: result.report_id,
+            fields,
+        },
+        (Some(result), None) => {
+            let data: String = db.query_row(
+                "SELECT json_extract(payload,?) FROM report_jobs WHERE id=?",
+                params![format!("$[{}]", p.group), id],
+                |r| r.get(0),
+            )?;
+            let mut group: Value = serde_json::from_str(&data)?;
+            if let Some(session) = p.sessions.get(p.group) {
+                let shots = group["shots"].as_array().ok_or_else(ApiError::internal)?;
+                let offset = p.offset;
+                Call::Shots {
+                    end_group: offset + BATCH >= shots.len(),
+                    body: json!({"session_id":session,"shots":&shots[offset..shots.len().min(offset+BATCH)]}),
+                }
+            } else {
+                group["session"]["report_id"] = json!(result.report_id);
+                Call::Session(group["session"].take())
             }
         }
-    } else {
-        Call {
-            end_group: false,
-            path: "",
+        (None, _) => Call::Report(
             // Jobs admitted before Power-U input was supported stored only name/videos.
-            body: if let Some(upload) = p.upload {
+            if let Some(upload) = p.upload {
                 upload
             } else if p.videos {
                 json!({"name":p.name, "swingoptix":"O"})
             } else {
                 json!({"name":p.name})
             },
-        }
+        ),
     };
-    // A crash from this commit until the response commit must never replay a POST.
+    // A crash from this commit until the response commit must never replay a request.
     db.execute("UPDATE report_jobs SET status='sending' WHERE id=?", [id])?;
     Ok(Some(call))
 }
@@ -370,10 +384,25 @@ enum Reply {
 }
 impl Relay {
     async fn send(&self, call: &Call, login: &auth::Login) -> Reply {
-        let request = self
-            .client
-            .post(format!("{}/report{}", self.base, call.path))
-            .json(&call.body);
+        let base = format!("{}/report", self.base);
+        let request = match call {
+            Call::UserInfo { report_id, fields } => {
+                let mut form = reqwest::multipart::Form::new();
+                for (field, value) in fields {
+                    form = form.text(field.clone(), value.clone());
+                }
+                let request = self
+                    .client
+                    .put(format!("{base}/{report_id}/user-info"))
+                    .multipart(form);
+                return self.execute(request, login, 200).await;
+            }
+            Call::Report(body) => self.client.post(base).json(body),
+            Call::Session(body) => self.client.post(format!("{base}/session")).json(body),
+            Call::Shots { body, .. } => {
+                self.client.post(format!("{base}/session/shots")).json(body)
+            }
+        };
         self.execute(request, login, 201).await
     }
 
@@ -423,8 +452,8 @@ impl Relay {
 }
 
 fn apply(p: &mut Progress, call: Call, value: Value) -> Option<()> {
-    match call.path {
-        "" => {
+    match call {
+        Call::Report(_) => {
             let r: Report = serde_json::from_value(value).ok()?;
             if !r.valid() {
                 return None;
@@ -432,17 +461,23 @@ fn apply(p: &mut Progress, call: Call, value: Value) -> Option<()> {
             p.upload = None;
             p.result = Some(r)
         }
-        "/session" => {
+        Call::UserInfo { report_id, .. } => {
+            if value["report_id"] != report_id {
+                return None;
+            }
+            p.user_info = None;
+        }
+        Call::Session(_) => {
             let sid = value["session_id"].as_str()?;
             if !valid_id(sid) || p.sessions.iter().any(|s| s == sid) {
                 return None;
             }
             p.sessions.push(sid.into())
         }
-        _ => {
+        Call::Shots { body, end_group } => {
             let ids: Vec<String> = serde_json::from_value(value["shot_ids"].clone()).ok()?;
             let mut seen: std::collections::HashSet<_> = p.shots.values().collect();
-            let batch = call.body["shots"].as_array()?;
+            let batch = body["shots"].as_array()?;
             if ids.len() != batch.len() || ids.iter().any(|s| !valid_id(s) || !seen.insert(s)) {
                 return None;
             }
@@ -452,7 +487,7 @@ fn apply(p: &mut Progress, call: Call, value: Value) -> Option<()> {
                 p.shots
                     .insert(shot["client_shot_id"].as_str()?.into(), external);
             }
-            if call.end_group {
+            if end_group {
                 p.group += 1;
                 p.offset = 0;
             }
@@ -483,6 +518,11 @@ fn finish(db: &Connection, owner: &str, id: &str, call: Call, reply: Reply) -> A
             }
         }
     };
+    if matches!(next, "failed" | "profile_missing" | "unknown") {
+        if let Some(fields) = &mut p.user_info {
+            fields.clear();
+        }
+    }
     let tx = db.unchecked_transaction()?;
     save_progress(&tx, owner, id, next, &p)?;
     tx.commit()?;

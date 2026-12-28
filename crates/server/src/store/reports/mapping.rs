@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 // The second column is the Power-U measurement contract. The first is used only
 // when reading an older Link DEV request, never to infer a Power-U value.
@@ -104,6 +104,7 @@ fn id(v: &Value) -> Option<u64> {
 pub(super) struct Plan {
     pub key: String,
     pub report: Value,
+    pub user_info: BTreeMap<String, String>,
     pub groups: Vec<Value>,
     pub total: usize,
     pub files: Vec<super::media::File>,
@@ -130,22 +131,28 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
     }
     // Select a single format for the entire job. Never retry a malformed
     // Power-U request through the mobile converter.
-    if sessions[0].get("id").is_some() {
-        return mobile_plan(body, key, sessions);
+    let mobile = sessions[0].get("id").is_some();
+    let mut user_info = BTreeMap::new();
+    for (field, value) in body.as_object().ok_or("body")? {
+        let text = match (field.as_str(), value.as_str()) {
+            ("request_key" | "report_request_id" | "name" | "sessions", _) => continue,
+            ("webcam" | "swingoptix" | "uid", _) if !mobile => continue,
+            ("user_hand", Some(s @ ("L" | "R"))) => s,
+            ("user_gender", Some(s @ ("M" | "F" | "N"))) => s,
+            ("user_name", Some(s))
+                if !s.trim().is_empty()
+                    && s.chars().count() <= 255
+                    && !s.contains(char::is_control) =>
+            {
+                s.trim()
+            }
+            ("user_hand" | "user_gender" | "user_name", _) => return Err(field.clone()),
+            _ => return Err("body".into()),
+        };
+        user_info.insert(field.clone(), text.to_owned());
     }
-    if !fields(
-        body,
-        &[
-            "request_key",
-            "report_request_id",
-            "name",
-            "webcam",
-            "swingoptix",
-            "uid",
-            "sessions",
-        ],
-    ) {
-        return Err("body".into());
+    if mobile {
+        return mobile_plan(body, key, sessions, user_info);
     }
     let mut report = json!({});
     for field in ["name", "webcam", "swingoptix", "uid"] {
@@ -286,6 +293,7 @@ pub(super) fn plan(body: &Value) -> Result<Plan, String> {
     Ok(Plan {
         key,
         report,
+        user_info,
         groups,
         files,
         total: shot_ids.len(),
@@ -300,13 +308,12 @@ fn client_id(v: &Value) -> Option<&str> {
     (id >= 0 && id.to_string() == s).then_some(s)
 }
 
-fn mobile_plan(body: &Value, key: String, sessions: &[Value]) -> Result<Plan, String> {
-    if !fields(
-        body,
-        &["request_key", "name", "sessions", "report_request_id"],
-    ) {
-        return Err("body".into());
-    }
+fn mobile_plan(
+    body: &Value,
+    key: String,
+    sessions: &[Value],
+    user_info: BTreeMap<String, String>,
+) -> Result<Plan, String> {
     let name = body["name"]
         .as_str()
         .filter(|s| !s.trim().is_empty() && s.len() <= 256)
@@ -424,6 +431,7 @@ fn mobile_plan(body: &Value, key: String, sessions: &[Value]) -> Result<Plan, St
     Ok(Plan {
         key,
         report,
+        user_info,
         groups,
         files,
         total: shot_ids.len(),

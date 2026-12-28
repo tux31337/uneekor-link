@@ -470,7 +470,11 @@ export interface ReportInbox {
 export interface ReportInput {
     request_key: string;
     report_request_id?: string;
+    /** Report title, independent of the player's display name. */
     name?: string;
+    user_name?: string;
+    user_hand?: 'L' | 'R';
+    user_gender?: 'M' | 'F' | 'N';
     webcam?: string;
     swingoptix?: 'O' | 'X';
     uid?: string;

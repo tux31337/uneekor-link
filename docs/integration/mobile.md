@@ -814,6 +814,9 @@ HTTP 200의 `request_id`로 목록을 다시 대조한다. 수신 화면을 열�
 {
   "request_key": "00000000-0000-4000-8000-000000000031",
   "name": "7번 아이언 연습",
+  "user_name": "김하늘",
+  "user_hand": "L",
+  "user_gender": "F",
   "swingoptix": "X",
   "sessions": [{
     "client_created_date": "2026-12-26",
@@ -842,7 +845,9 @@ HTTP 200의 `request_id`로 목록을 다시 대조한다. 수신 화면을 열�
 }
 ```
 
-- 리포트에는 Power-U의 `name`, `webcam`, `swingoptix`, `uid`를 선택해서 보낸다. 이름을 비우면 회사 API가 UTC 날짜를 사용한다. 다른 휴대폰의 요청에 답할 때는 이름과 요청 ID, 각 세션의 종료일을 함께 보낸다.
+- 리포트 제목은 `name`이다. 비우면 회사 API가 UTC 날짜를 사용한다. 다른 휴대폰의 요청에 답할 때는 제목과 요청 ID, 각 세션의 종료일을 함께 보낸다. `webcam`, `swingoptix`, `uid`는 선택 항목이다.
+- 선수 이름 `user_name`(최대 255자), 주손 `user_hand`(왼손 `L` / 오른손 `R`), 성별 `user_gender`(남성 `M` / 여성 `F` / 기타 `N`)은 각각 선택 항목이다. 사용자가 확인한 값만 최상위에 넣고 모르는 값은 생략한다. 이름은 제어 문자와 공백만 있는 값을 허용하지 않고 앞뒤 공백을 제거한다.
+- Link는 리포트를 만든 뒤 `phase=report`에서 전달받은 선수 정보만 저장하고 세션 등록을 시작한다. 세 항목을 모두 생략하면 바로 세션을 등록한다. 다시 로그인한 뒤에는 같은 작업을 재개한다.
 - 클라이언트가 클럽·볼별 세션을 구성한다. `client_created_date`는 시작일이다. `client_session_id`와 `client_shot_id`는 각각 작업 전체에서 고유한 정수 문자열이다. 샷에 상위 세션과 같은 `client_session_id`를 넣는다. Link는 입력 순서를 유지하며 샷을 최대 100개씩 나누어 보낸다.
 - 필수 수치 19개는 단위 변환 전의 Power-U 값으로 보낸다. 낙하각은 `decent_angle`이다. 측정값 0은 그대로 두고 누락값을 0으로 대체하지 않는다. `type`은 구질이며 `shot_type`, `optix_x`, `optix_y`, `lie_angle`, `sensor_name`은 선택 문자열이다.
 - Link가 응답에서 받은 `report_id`, `session_id`, `shot_ids`를 순서대로 연결한다. 회원 ID, 회사 발급 ID나 공유 키를 입력에 넣지 않는다. `request_key`, `report_request_id`, `ended_date`, `media`는 Link가 처리한다.

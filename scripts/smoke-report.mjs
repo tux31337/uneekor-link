@@ -45,13 +45,21 @@ try {
     mock = createServer({ cert: await readFile(join(scratch, 'test.pem')), key: await readFile(join(scratch, 'test.key')) }, async (req,res) => {
         const id = req.headers['client-id'];
         assert.equal(req.headers['access-token'], 'token-' + id);
-        assert.equal(req.method, 'POST');
+        const player = req.url === `/v2/oldmyuneekor/report/${report.report_id}/user-info`;
+        assert.equal(req.method, player ? 'PUT' : 'POST');
         if (req.url === '/accounts/info') {
             assert.equal(req.headers['api-key'], 'account');
             return res.end(JSON.stringify({ result: 'ok', data: { account_uid: id, client_id: id } }));
         }
         assert.equal(req.headers['api-key'], 'relay');
         assert.equal(req.headers.authorization, undefined);
+        if (player) {
+            const form = await new Response(req, { headers: req.headers }).formData();
+            calls.push(Object.fromEntries(form));
+            if (mode === 'player-expired') return res.writeHead(401).end();
+            if (mode === 'player-lost') return res.destroy();
+            return res.end(JSON.stringify({ report_id: mode === 'wrong-player-report' ? '987' : report.report_id }));
+        }
         if (req.url.endsWith('/images/mini')) {
             const form = await new Response(req, { headers: req.headers }).formData();
             const field = [...form.keys()][0];
@@ -87,9 +95,44 @@ try {
     assert.deepEqual((await until(submitted.job_id,'done')).result, report);
     assert.deepEqual(calls.splice(0), [
         { name: sample.name, swingoptix: 'X' },
+        { user_name: '김하늘', user_hand: 'L', user_gender: 'F' },
         { ...sessionFields, report_id: report.report_id },
         { session_id: String(session), shots },
     ]);
+    assert.equal((await client.createReportJob(sample)).job_id, submitted.job_id);
+    await assert.rejects(client.createReportJob({ ...sample, user_hand: 'R' }), { status: 409 });
+    for (const [field, bad] of [['user_hand', 'LEFT'], ['user_gender', null], ['user_gender', 'X'],
+        ['user_name', '   '], ['user_name', 'A\nB'], ['user_name', '가'.repeat(256)]]) {
+        await assert.rejects(client.createReportJob({ ...sample, [field]: bad }), { status: 422, field });
+    }
+    assert.equal(calls.length, 0);
+    await stop(server.child);
+    await start();
+    mode = 'player-expired';
+    const withPlayer = { ...input(), user_gender: 'N' };
+    const pending = await client.createReportJob(withPlayer);
+    assert.equal((await until(pending.job_id, 'auth_required')).phase, 'report');
+    assert.deepEqual(calls.splice(0), [{ name: 'Test' }, { user_gender: 'N' }]);
+    await stop(server.child);
+    await start();
+    mode = '';
+    await client.resumeReportJob(pending.job_id);
+    await until(pending.job_id, 'done');
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls.shift(), { user_gender: 'N' });
+    assert.equal(calls.shift().report_id, report.report_id);
+    assert.equal(calls.shift().session_id, String(session));
+    for (mode of ['wrong-player-report', 'player-lost']) {
+        const data = { ...input(), user_name: '  Pat  ', user_hand: 'R', user_gender: 'M' };
+        const { job_id } = await client.createReportJob(data);
+        assert.equal((await until(job_id, 'unknown')).phase, 'report');
+        assert.equal((await client.resumeReportJob(job_id)).state, 'unknown');
+        assert.equal((await client.createReportJob(data)).state, 'unknown');
+        assert.deepEqual(calls.splice(0), [{ name: 'Test' }, { user_name: 'Pat', user_hand: 'R', user_gender: 'M' }]);
+    }
+    mode = '';
+    await stop(server.child);
+    await start();
     const jpeg = Buffer.from('ffd8ff01ffd9','hex');
     const file = { endpoint: 'images/mini', field: 'sideview34', sha256: createHash('sha256').update(jpeg).digest('hex') };
     const sid = '9007199254740993';

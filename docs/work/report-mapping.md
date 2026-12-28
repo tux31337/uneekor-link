@@ -4,11 +4,13 @@
 
 ## 공통 필드와 기존 앱
 
+[0.6.0 선수 정보](report-relay.md#power-u-선수-정보)는 리포트 단위로 선택한다. 앱의 [프로필 값](../../../uneekor-mobileapp/src/features/profile/model/profile-fields.ts)과 같은 주손 `user_hand`(L/R), 성별 `user_gender`(M/F/N), 표시할 선수 이름 `user_name`을 사용한다. 샷별 `hand`를 임의로 대표값으로 선택하지 않는다.
+
 [0.5.0 공통 입력](report-relay.md#power-u-공통-입력)은 아래 표의 Power-U 필드로 [세션과 샷](../integration/mobile.md#power-u-생성-요청-예시)을 받는다. 원본 ID 부여와 단위 변환, 세션 구분은 클라이언트에서 한다. [파일 정보](../integration/mobile.md#파일-전송과-재시도)에는 회사의 경로 종류와 필드명을 사용한다. 아래의 모바일 DB 변환과 모델 번호별 매핑은 이전 앱의 호환 기준이다.
 
 ## 일괄 입력과 생성
 
-- 계정과 UUID request_key는 Link에서만 사용한다. POST /report 선택값 name은 승인한 이름이다. 측정값만 보낼 때는 webcam, swingoptix, uid를 생략한다. deviceModelId는 UID로 쓰지 않는다.
+- 계정과 UUID request_key는 Link에서만 사용한다. POST /report 선택값 name은 승인한 리포트 제목이다. 측정값만 보낼 때는 webcam, swingoptix, uid를 생략한다. deviceModelId는 UID로 쓰지 않는다.
 - 승인한 원본 세션별 getSessionShots를 createdAt, id 오름차순으로 고정한다. 전체 선택은 퍼팅 포함 해당 세션 전부, 클럽 필터는 listBagShots와 같이 range, 지정 클럽, PUTTER 제외, carry > 0이다. 제안 수와 달라지면 다시 선택한다.
 - POST /report/session 필수 11개와 샷 배치의 session_id는 아래와 같다.
 

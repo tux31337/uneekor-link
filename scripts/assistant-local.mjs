@@ -19,7 +19,8 @@ export async function localAssistant({ relay, proxy = false, androidAccounts, ch
             const recognized = androidAccounts
                 ? id && androidAccounts.get(req.headers['access-token']) === id
                 : ['local-A', 'local-B'].includes(id) && req.headers['access-token'] === 'synthetic-' + id;
-            if (!recognized || req.method !== 'POST') return res.writeHead(401).end();
+            const player = req.method === 'PUT' && /^\/v2\/oldmyuneekor\/report\/\d+\/user-info$/.test(req.url);
+            if (!recognized || (req.method !== 'POST' && !player)) return res.writeHead(401).end();
             if (req.url === '/accounts/info' && req.headers['api-key'] === 'account') {
                 return res.end(JSON.stringify({ result: 'ok', data: { account_uid: ownerOf(id), client_id: id } }));
             }

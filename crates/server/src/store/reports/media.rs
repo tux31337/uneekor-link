@@ -477,6 +477,7 @@ mod tests {
         let payload = mapping::Plan {
             key: "k".into(),
             report: json!({"name":"n"}),
+            user_info: Default::default(),
             total: 1,
             groups: vec![],
             files,
