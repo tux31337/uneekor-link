@@ -11,6 +11,48 @@
     {"date":{"year":2024,"month":2,"day":29}},
     {"calendar_month":"previous"}
   ],
+  "extended": {
+    "base": {"filters":[]},
+    "valid": [
+      {"relative_day":"yesterday","list":{"order_by":"created_at","direction":"desc","limit":1}},
+      {"period_days":90,"list":{"order_by":"carry","direction":"asc","limit":50},"filters":[{"field":"club","operator":"eq","value":"DRIVER"}]},
+      {"date":{"month":12,"day":1},"list":{"order_by":"side_spin","direction":"desc","limit":10}},
+      {"calendar_month":"current","group_by":"club","ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"in","value":["SLICE","PULL_SLICE","PUSH_SLICE"]}]}},
+      {"period_days":1,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"carry","operator":"between","value":[120,200],"unit":"yd"},{"field":"ball_speed","operator":"gt","value":140,"unit":"mph"}]}},
+      {"relative_day":"yesterday","aggregations":[{"field":"total","function":"max"}]}
+    ],
+    "invalid": [
+      {"period_days":1},
+      {"period_days":1,"list":null},
+      {"period_days":1,"list":{"order_by":"carry","direction":"desc"}},
+      {"period_days":1,"list":{"order_by":"carry","direction":"down","limit":5}},
+      {"period_days":1,"list":{"order_by":"carry","direction":"desc","limit":0}},
+      {"period_days":1,"list":{"order_by":"carry","direction":"asc","limit":51}},
+      {"period_days":1,"list":{"order_by":"carry","direction":"asc","limit":1.1}},
+      {"period_days":1,"list":{"order_by":"carry","direction":"asc","limit":"5"}},
+      {"period_days":1,"list":{"order_by":"club","direction":"asc","limit":1}},
+      {"period_days":1,"list":{"order_by":"ball_flight_type","direction":"asc","limit":1}},
+      {"period_days":1,"list":{"order_by":"device_key","direction":"asc","limit":1}},
+      {"period_days":1,"list":{"order_by":"carry DESC; SELECT 1","direction":"asc","limit":1}},
+      {"period_days":1,"list":{"order_by":"carry","direction":"asc","limit":1,"columns":["image_src_path"]}},
+      {"period_days":1,"list":{"order_by":"carry","direction":"asc","limit":1},"group_by":"club"},
+      {"period_days":1,"list":{"order_by":"carry","direction":"asc","limit":1},"aggregations":[{"field":"carry","function":"avg"}]},
+      {"period_days":1,"list":{"order_by":"carry","direction":"asc","limit":1},"ratio":{"numerator_filters":[{"field":"carry","operator":"gt","value":150}]}},
+      {"relative_day":"today","list":{"order_by":"carry","direction":"desc","limit":1}},
+      {"relative_day":"yesterday","period_days":1,"list":{"order_by":"carry","direction":"desc","limit":1}},
+      {"relative_day":null,"period_days":1,"list":{"order_by":"carry","direction":"desc","limit":1}},
+      {"period_days":1,"ratio":null},
+      {"period_days":1,"ratio":{"numerator_filters":[]}},
+      {"period_days":1,"ratio":{"numerator_filters":[{"field":"ball_speed","operator":"gt","value":40,"unit":"yd"}]}},
+      {"period_days":1,"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"OTHER"}]}},
+      {"period_days":1,"ratio":{"numerator_filters":[{"field":"account_id","operator":"eq","value":"A"}]}},
+      {"period_days":1,"ratio":{"numerator_filters":[{"field":"carry","operator":"gt","value":150}],"sql":"SELECT 1"}},
+      {"period_days":1,"ratio":{"numerator_filters":[{"field":"carry","operator":"gt","value":150}]},"aggregations":[{"field":"carry","function":"max"}]},
+      {"period_days":1,"ratio":{"numerator_filters":[{"field":"carry","operator":"gt","value":150}]},"filters":[{"field":"carry","operator":"lt","value":200}]},
+      {"period_days":1,"ratio":{"numerator_filters":[{"field":"carry","operator":"gt","value":150},{"field":"carry","operator":"lt","value":200}]}},
+      {"period_days":1,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"total","operator":"gt","value":0},{"field":"carry","operator":"gt","value":0},{"field":"ball_speed","operator":"gt","value":0},{"field":"club_speed","operator":"gt","value":0},{"field":"club_path","operator":"gt","value":0},{"field":"side_spin","operator":"gt","value":0}]}}
+    ]
+  },
   "invalid": [
     {"period_days":0},
     {"period_days":91},

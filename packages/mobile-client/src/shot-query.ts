@@ -58,15 +58,24 @@ type NumericFilter = { field: Metric; unit?: 'display' | 'yd' | Exclude<Speed, '
 export type ShotFilter = NumericFilter
     | { field: Category; operator: 'eq' | 'neq'; value: string }
     | { field: Category; operator: 'in'; value: string[] };
-export type ShotPlan = { filters: ShotFilter[]; aggregations: Aggregation[]; group_by?: 'club' };
-export type ShotQuery = ShotPlan & (
-    | { period_days: number; date?: never; calendar_month?: never }
-    | { date: CalendarDay; period_days?: never; calendar_month?: never }
-    | { calendar_month: 'current' | 'previous'; period_days?: never; date?: never }
-);
-export type ShotInterpretation =
-    | { status: 'ready'; intent: 'query_shots'; args: ShotQuery }
-    | { status: 'clarify'; missing: ['shot_period']; args: ShotPlan }
+export const MAX_SHOT_LIST_LIMIT = 50;
+export type ShotAggregatePlan = { filters: ShotFilter[]; aggregations: Aggregation[]; group_by?: 'club' };
+export type ShotListPlan = {
+    filters: ShotFilter[];
+    list: { order_by: Metric | 'created_at'; direction: 'asc' | 'desc'; limit: number };
+};
+export type ShotRatioPlan = { filters: ShotFilter[]; ratio: { numerator_filters: ShotFilter[] }; group_by?: 'club' };
+export type ShotPlan = ShotAggregatePlan | ShotListPlan | ShotRatioPlan;
+type ShotPeriod =
+    | { period_days: number; date?: never; calendar_month?: never; relative_day?: never }
+    | { date: CalendarDay; period_days?: never; calendar_month?: never; relative_day?: never }
+    | { calendar_month: 'current' | 'previous'; period_days?: never; date?: never; relative_day?: never }
+    | { relative_day: 'yesterday'; period_days?: never; date?: never; calendar_month?: never };
+type PlanFor<V> = V extends 1 ? ShotAggregatePlan : ShotPlan;
+export type ShotQuery = ShotPlan & ShotPeriod;
+export type ShotInterpretation<V extends 1 | 2 = 2> =
+    | { status: 'ready'; intent: 'query_shots'; args: PlanFor<V> & ShotPeriod }
+    | { status: 'clarify'; missing: ['shot_period']; args: PlanFor<V> }
     | { status: 'clarify'; missing: ['distance_metric'] };
 
 function keys(value: unknown, required: string[], optional: string[] = []): value is Record<string, unknown> {
@@ -108,14 +117,27 @@ function validFilter(v: unknown): v is ShotFilter {
 }
 
 function validPlan(v: Record<string, unknown>) {
-    const { filters, aggregations } = v;
-    if (('group_by' in v && v.group_by !== 'club') || !list(filters, 0, 6) || !list(aggregations, 1, 8)) return false;
+    const { filters, aggregations, list: order, ratio } = v;
+    if (('group_by' in v && v.group_by !== 'club') || !list(filters, 0, 6)
+        || ['aggregations', 'list', 'ratio'].filter(k => Object.hasOwn(v, k)).length !== 1) return false;
+    let predicates = filters;
+    if ('ratio' in v) {
+        if (!keys(ratio, ['numerator_filters']) || !list(ratio.numerator_filters, 1, 6 - filters.length)) return false;
+        predicates = [...filters, ...ratio.numerator_filters];
+    }
     const fields = new Set<string>();
-    const pairs = new Set<string>();
-    for (const f of filters) {
+    for (const f of predicates) {
         if (!validFilter(f) || fields.has(f.field)) return false;
         fields.add(f.field);
     }
+    if ('ratio' in v) return true;
+    if ('list' in v) {
+        return !('group_by' in v) && keys(order, ['order_by', 'direction', 'limit'])
+            && typeof order.order_by === 'string' && (order.order_by === 'created_at' || Object.hasOwn(metrics, order.order_by))
+            && (order.direction === 'asc' || order.direction === 'desc') && integer(order.limit, 1, MAX_SHOT_LIST_LIMIT);
+    }
+    if (!list(aggregations, 1, 8)) return false;
+    const pairs = new Set<string>();
     for (const a of aggregations) {
         if (!keys(a, ['field', 'function']) || typeof a.field !== 'string' || !Object.hasOwn(metrics, a.field)
             || typeof a.function !== 'string' || !Object.hasOwn(functions, a.function)) return false;
@@ -126,16 +148,18 @@ function validPlan(v: Record<string, unknown>) {
     return true;
 }
 
+const outputs = ['aggregations', 'list', 'ratio', 'group_by'];
 export function isShotPlan(value: unknown): value is ShotPlan {
-    return keys(value, ['filters', 'aggregations'], ['group_by']) && validPlan(value);
+    return keys(value, ['filters'], outputs) && validPlan(value);
 }
 
 export function isShotQuery(value: unknown): value is ShotQuery {
-    const periods = ['period_days', 'date', 'calendar_month'];
-    if (!keys(value, ['filters', 'aggregations'], ['group_by', ...periods]) || !validPlan(value)
+    const periods = ['period_days', 'date', 'calendar_month', 'relative_day'];
+    if (!keys(value, ['filters'], [...outputs, ...periods]) || !validPlan(value)
         || periods.filter(k => Object.hasOwn(value, k)).length !== 1) return false;
     if ('period_days' in value) return integer(value.period_days, 1, 90);
     if ('calendar_month' in value) return value.calendar_month === 'current' || value.calendar_month === 'previous';
+    if ('relative_day' in value) return value.relative_day === 'yesterday';
     const d = value.date;
     if (!keys(d, ['month', 'day'], ['year']) || !integer(d.month, 1, 12) || !integer(d.day, 1, 31)
         || ('year' in d && !integer(d.year, 1970, 9999))) return false;
@@ -144,13 +168,17 @@ export function isShotQuery(value: unknown): value is ShotQuery {
 
 // This check belongs at the transport boundary. A local picker can supply the same
 // query directly, without fabricating an assistant reply.
-export function isShotInterpretation(value: unknown): value is ShotInterpretation {
+export function isShotInterpretation(value: unknown, version: 1): value is ShotInterpretation<1>;
+export function isShotInterpretation(value: unknown, version?: 1 | 2): value is ShotInterpretation;
+export function isShotInterpretation(value: unknown, version: 1 | 2 = 2): value is ShotInterpretation {
+    if (version !== 1 && version !== 2) return false;
     if (keys(value, ['status', 'intent', 'args'])) {
-        return value.status === 'ready' && value.intent === 'query_shots' && isShotQuery(value.args);
+        return value.status === 'ready' && value.intent === 'query_shots' && isShotQuery(value.args)
+            && (version === 2 || ('aggregations' in value.args && !value.args.relative_day));
     }
     if (!keys(value, ['status', 'missing'], ['args']) || value.status !== 'clarify' || !list(value.missing, 1, 1)) return false;
     if (value.missing[0] === 'distance_metric') return !('args' in value);
-    return value.missing[0] === 'shot_period' && isShotPlan(value.args);
+    return value.missing[0] === 'shot_period' && isShotPlan(value.args) && (version === 2 || 'aggregations' in value.args);
 }
 
 // The host resolves local dates on the same device that supplied time_zone. Calendar arithmetic
@@ -172,6 +200,12 @@ function rangeOf(query: ShotQuery, now: number) {
     if (query.calendar_month) {
         const month = today.getMonth() - (query.calendar_month === 'previous' ? 1 : 0);
         return { from: new Date(year, month, 1).getTime(), to: Math.min(now, new Date(year, month + 1, 1).getTime() - 1) };
+    }
+    if (query.relative_day) {
+        return {
+            from: new Date(year, today.getMonth(), today.getDate() - 1).getTime(),
+            to: new Date(year, today.getMonth(), today.getDate()).getTime() - 1,
+        };
     }
     return { from: new Date(year, today.getMonth(), today.getDate() - query.period_days + 1).getTime(), to: now };
 }
@@ -229,41 +263,90 @@ function measurement(field: Metric) {
 
 const slots = (length: number) => Array(length).fill('?').join(', ');
 
-// Only the private, validated path can build SQL. The size of the projection depends on
-// the requested metrics, never on the number of shots, sessions or rows in the result.
-function statement(args: ShotQuery, from: number, to: number, units: Units) {
-    const params: (string | number)[] = [100, from, to, ...clubs];
-    const fields = new Set<Metric>(['carry', ...args.aggregations.map(a => a.field)]);
-    const conditions = ['carry IS NOT NULL'];
-    const columns = ['sh.club_id'];
-    for (const filter of args.filters) {
-        let col: string;
-        if (filter.field === 'club') col = 'club_id';
-        else if (filter.field === 'ball_flight_type') {
-            col = 'ball_flight_type';
-            columns.push('sh.ball_flight_type');
-            // Unknown labels, like NULL, must also be excluded from a negative comparison.
-            conditions.push(`ball_flight_type IN (${slots(flights.length)})`);
-            params.push(...flights);
-        } else {
-            fields.add(filter.field);
-            col = metrics[filter.field][0];
-        }
-        const values = boundValues(filter, units);
-        params.push(...values);
-        const op = filter.operator;
-        if (op === 'between') conditions.push(col + ' BETWEEN ? AND ?');
-        else if (op === 'in') conditions.push(`${col} IN (${slots(values.length)})`);
-        else conditions.push(`${col} ${comparisons[op]} ?`);
+function column(field: ShotFilter['field']) {
+    if (field === 'club') return 'club_id';
+    if (field === 'ball_flight_type') return 'ball_flight_type';
+    return metrics[field][0];
+}
+
+function predicate(filter: ShotFilter, units: Units, params: (string | number)[]) {
+    const name = column(filter.field);
+    const values = boundValues(filter, units);
+    params.push(...values);
+    const op = filter.operator;
+    if (op === 'between') return name + ' BETWEEN ? AND ?';
+    if (op === 'in') return `${name} IN (${slots(values.length)})`;
+    return `${name} ${comparisons[op]} ?`;
+}
+
+function listMetrics(args: ShotListPlan) {
+    const fields = new Set<Metric>(['carry', 'total', 'ball_speed', 'smash_factor']);
+    if (args.list.order_by !== 'created_at') fields.add(args.list.order_by);
+    for (const { field } of args.filters) {
+        if (field !== 'club' && field !== 'ball_flight_type') fields.add(field);
     }
-    columns.push(...Array.from(fields, measurement));
-    const grouped = args.group_by === 'club';
+    return [...fields];
+}
+
+// The list, denominator and aggregates share one eligibility gate. Normalize missing
+// measurements before applying any predicate, including negative comparisons.
+function statement(args: ShotQuery, from: number, to: number, units: Units) {
+    const numerator = 'ratio' in args ? args.ratio.numerator_filters : [];
+    const filters = [...args.filters, ...numerator];
+    const fields = new Set<Metric>(['carry']);
+    for (const { field } of filters) {
+        if (field !== 'club' && field !== 'ball_flight_type') fields.add(field);
+    }
+    const params: (string | number)[] = [100];
+    const columns = ['sh.club_id'];
+    if ('list' in args || filters.some(f => f.field === 'ball_flight_type')) {
+        columns.push(`CASE WHEN sh.ball_flight_type IN (${slots(flights.length)}) THEN sh.ball_flight_type END AS ball_flight_type`);
+        params.push(...flights);
+    }
+    params.push(from, to, ...clubs);
+
+    const conditions = ['carry IS NOT NULL'];
+    const grouped = 'group_by' in args && args.group_by === 'club';
     const select = grouped ? ['club_id'] : [];
-    for (const [i, { field, function: fn }] of args.aggregations.entries()) {
-        const name = metrics[field][0];
-        const count = `COUNT(${name}) AS n_${name}`;
-        if (!select.includes(count)) select.push(count);
-        if (fn !== 'count') select.push(`${functions[fn]}(${name}) AS v${i}`);
+    let tail = grouped ? 'GROUP BY club_id' : '';
+    let limit = grouped ? clubs.length : 1;
+    if ('list' in args) {
+        const { order_by: order, direction } = args.list;
+        const projected = listMetrics(args);
+        for (const field of projected) fields.add(field);
+        columns.push('sh.id AS shot_id', 'sh.session_id', 'sh.created_at');
+        select.push('shot_id', 'session_id', 'created_at', 'club_id', 'ball_flight_type', ...projected.map(column));
+        const key = order === 'created_at' ? 'created_at' : column(order);
+        if (order !== 'created_at' && order !== 'carry') conditions.push(key + ' IS NOT NULL');
+        const ties = order === 'created_at' ? 'shot_id DESC' : 'created_at DESC, shot_id DESC';
+        tail = `ORDER BY ${key} ${direction === 'asc' ? 'ASC' : 'DESC'}, ${ties}`;
+        limit = args.list.limit;
+    } else if ('ratio' in args) {
+        // SELECT parameters precede WHERE parameters. Keep clubs with no
+        // measured shots visible, and count both sets in the same snapshot.
+        const measured = numerator.map(f => column(f.field) + ' IS NOT NULL').join(' AND ');
+        const matching = numerator.map(f => predicate(f, units, params)).join(' AND ');
+        select.push('COUNT(*) AS base_count', `COUNT(CASE WHEN ${measured} THEN 1 END) AS total_count`,
+            `COUNT(CASE WHEN ${matching} THEN 1 END) AS matched_count`);
+    } else {
+        for (const [i, { field, function: fn }] of args.aggregations.entries()) {
+            fields.add(field);
+            const name = column(field);
+            const count = `COUNT(${name}) AS n_${name}`;
+            if (!select.includes(count)) select.push(count);
+            if (fn !== 'count') select.push(`${functions[fn]}(${name}) AS v${i}`);
+        }
+    }
+    for (const filter of args.filters) conditions.push(predicate(filter, units, params));
+    columns.push(...Array.from(fields, measurement));
+    let output = `SELECT ${select.join(', ')} FROM swings WHERE ${conditions.join(' AND ')} ${tail} LIMIT ?`;
+    if ('ratio' in args) {
+        // Use real division on the counts from the same statement. NULLIF
+        // distinguishes no measured shots from a measured zero percent.
+        const rate = 'CAST(matched_count AS REAL) / NULLIF(total_count, 0)';
+        output = `SELECT ${grouped ? 'club_id' : 'NULL AS club_id'}, total_count, matched_count,
+            base_count - total_count AS unmeasured_count, ${rate} AS ratio, (${rate}) * 100 AS percentage
+            FROM (${output})`;
     }
     const sql = `WITH recent AS (
         SELECT id, mode FROM live_range_sessions ORDER BY started_at DESC, id DESC LIMIT ?
@@ -273,9 +356,8 @@ function statement(args: ShotQuery, from: number, to: number, units: Units) {
         WHERE s.mode = 'range' AND sh.is_putt = 0 AND typeof(sh.created_at) = 'integer'
           AND sh.created_at BETWEEN ? AND ? AND sh.club_id IN (${slots(clubs.length)})
     )
-    SELECT ${select.join(', ')} FROM swings WHERE ${conditions.join(' AND ')}
-    ${grouped ? 'GROUP BY club_id' : ''} LIMIT ?`;
-    params.push(grouped ? clubs.length : 1);
+    ${output}`;
+    params.push(limit);
     return { sql, params };
 }
 
@@ -291,7 +373,7 @@ export interface ShotContext {
 }
 type Row = Record<`n_${string}` | `v${number}`, number | null> & { club_id?: string };
 
-function resultFor(row: Row, args: ShotQuery, units: Units) {
+function resultFor(row: Row, args: ShotAggregatePlan, units: Units) {
     const values = args.aggregations.map(({ field, function: fn }, i) => {
         const count = row[`n_${metrics[field][0]}`];
         const value = fn === 'count' ? count : row[`v${i}`];
@@ -303,21 +385,73 @@ function resultFor(row: Row, args: ShotQuery, units: Units) {
     return { club: row.club_id ?? null, values };
 }
 
+type ListRow = {
+    shot_id: number; session_id: number; created_at: number; club_id: string; ball_flight_type: string | null;
+} & Partial<Record<Metric, number | null>>;
+
+function listItem(row: ListRow, projected: Metric[], units: Units) {
+    const { shot_id, session_id, created_at, club_id: club, ball_flight_type } = row;
+    if (![shot_id, session_id, created_at].every(Number.isSafeInteger) || !clubs.includes(club)
+        || (ball_flight_type !== null && !flights.includes(ball_flight_type))) throw Error('Invalid shot identity');
+    const values = projected.map(field => {
+        const value = row[metrics[field][0]];
+        if (value === undefined || (value !== null && !Number.isFinite(value))) throw Error('Invalid shot measurement');
+        return { field, value, display: display(field, value, units) };
+    });
+    return { shot_id, session_id, created_at, club, ball_flight_type, values };
+}
+
+type RatioRow = {
+    club_id: string | null; total_count: number; matched_count: number; unmeasured_count: number;
+    ratio: number | null; percentage: number | null;
+};
+
+function ratioFor({ club_id: club, total_count, matched_count, unmeasured_count, ratio, percentage }: RatioRow) {
+    if (![total_count, matched_count, unmeasured_count].every(n => Number.isSafeInteger(n) && n >= 0)
+        || matched_count > total_count || (club !== null && !clubs.includes(club))) throw Error('Invalid shot counts');
+    if (total_count === 0 ? ratio !== null || percentage !== null
+        : !numeric(ratio) || ratio < 0 || ratio > 1 || percentage !== ratio * 100) throw Error('Invalid shot ratio');
+    return { club, total_count, matched_count, unmeasured_count, ratio, percentage };
+}
+
+function byClub(a: { club: string | null }, b: { club: string | null }) {
+    return clubs.indexOf(a.club!) - clubs.indexOf(b.club!);
+}
+
+function copyFilters(filters: ShotFilter[]) {
+    return filters.map(f => Array.isArray(f.value) ? { ...f, value: [...f.value] } as ShotFilter : { ...f });
+}
+
+function snapshot(input: ShotQuery): ShotQuery {
+    const filters = copyFilters(input.filters);
+    if ('list' in input) return { ...input, filters, list: { ...input.list } };
+    if ('ratio' in input) return { ...input, filters, ratio: { numerator_filters: copyFilters(input.ratio.numerator_filters) } };
+    return { ...input, filters, aggregations: input.aggregations.map(a => ({ ...a })) };
+}
+
+export type ShotListItem = ReturnType<typeof listItem>;
+export type ShotRatioRow = ReturnType<typeof ratioFor>;
+type RangeResult<P extends ShotPlan> = { args: P & ShotPeriod; from: number; to: number };
+export type ShotAggregateResult = RangeResult<ShotAggregatePlan> & { groups: ReturnType<typeof resultFor>[] };
+export type ShotListResult = RangeResult<ShotListPlan> & { shots: ShotListItem[] };
+export type ShotRatioResult = RangeResult<ShotRatioPlan> & { ratios: ShotRatioRow[] };
+export type ShotResult = ShotAggregateResult | ShotListResult | ShotRatioResult;
+
 /** Capture before sending the message. Abort the signal on cancel, replacement or screen exit.
  * The host's generation also changes on logout and re-login to the same account. */
 export function createShotReader(ctx: ShotContext, signal: AbortSignal) {
     const account = ctx.getAccountScope();
     const generation = ctx.getAuthGeneration();
     const current = () => !!account && !signal.aborted && ctx.getAuthGeneration() === generation && ctx.getAccountScope() === account;
-    return async (input: unknown) => {
+    function read(input: ShotAggregatePlan & ShotPeriod): Promise<ShotAggregateResult | undefined>;
+    function read(input: ShotListPlan & ShotPeriod): Promise<ShotListResult | undefined>;
+    function read(input: ShotRatioPlan & ShotPeriod): Promise<ShotRatioResult | undefined>;
+    function read(input: unknown): Promise<ShotResult | undefined>;
+    async function read(input: unknown): Promise<ShotResult | undefined> {
         if (!current()) return;
         if (!isShotQuery(input)) throw Error('Invalid shot query');
         // Snapshot the validated JSON before yielding so the displayed conditions match the bound values.
-        const args: ShotQuery = {
-            ...input,
-            filters: input.filters.map(f => Array.isArray(f.value) ? { ...f, value: [...f.value] } as ShotFilter : { ...f }),
-            aggregations: input.aggregations.map(a => ({ ...a })),
-        };
+        const args = snapshot(input);
         if (args.date) args.date = { ...args.date };
         const units = { ...ctx.units() };
         const { from, to } = rangeOf(args, ctx.now?.() ?? Date.now());
@@ -326,13 +460,25 @@ export function createShotReader(ctx: ShotContext, signal: AbortSignal) {
         try {
             const db = await ctx.getDb();
             if (!current()) return;
+            if ('list' in args) {
+                const rows = await db.getAllAsync<ListRow>(sql, ...params);
+                if (!current()) return;
+                const projected = listMetrics(args);
+                return { args, from, to, shots: rows.map(row => listItem(row, projected, units)) };
+            }
+            if ('ratio' in args) {
+                const rows = await db.getAllAsync<RatioRow>(sql, ...params);
+                if (!current()) return;
+                return { args, from, to, ratios: rows.map(ratioFor).sort(byClub) };
+            }
             const rows = await db.getAllAsync<Row>(sql, ...params);
             if (!current()) return;
             const groups = rows.map(row => resultFor(row, args, units));
-            if (args.group_by) groups.sort((a, b) => clubs.indexOf(a.club!) - clubs.indexOf(b.club!));
+            if (args.group_by) groups.sort(byClub);
             return { args, from, to, groups };
         } catch (error) {
             if (current()) throw error;
         }
-    };
+    }
+    return read;
 }

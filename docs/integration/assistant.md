@@ -26,6 +26,8 @@ Content-Type: application/json
 
 **Link 로컬 전용** · [지원 지표와 통계 기준](../work/024-shot-query.md#허용-지표) · [클라이언트 모듈](../../packages/mobile-client/src/shot-query.ts) · [실행 가능한 예제](../../scripts/shot-query.test.mjs)
 
+[모바일 연동용 질문과 응답 40가지](shot-query-examples.html)를 브라우저로 열면 요청 본문, 서버 응답, 합성 샷으로 계산한 SDK 결과와 화면 예시를 볼 수 있다. 파일 하나로 공유할 수 있고 **예제 JSON 저장**을 누르면 테스트 데이터도 받을 수 있다. [v2](#샷-조건-조회-v2)는 집계에 목록과 비율을 추가한다.
+
 같은 로그인과 본문으로 `POST /v1/assistant`에 `Link-Shot-Query: 1`을 추가한다. Link SDK는 `interpretWithShots(message, timeZone, signal)`로 보낸다. 일반 평균, PC 동작, Power-U 제안은 기존 처리로 유지한다. 지원 헤더를 생략하면 새 응답이 오지 않는다. 실제 앱에는 아직 이 헤더나 화면 처리가 없다.
 
 ~~~http
@@ -43,11 +45,58 @@ Link-Shot-Query: 1
 ~~~
 
 1. 해석 전 `createShotReader(context, signal)`로 로그인 세대와 계정을 고정한다. 현재 계정 DB를 여는 인자 없는 `getDb`, 계정 범위, 로그인 세대, 현지 시각과 표시 단위는 호스트에서 제공한다. 입력 교체·취소·화면 이탈·계정 변경 시 같은 signal을 중단한다.
-2. `isShotInterpretation(reply)`로 응답 전체를 검사하고 `ready`일 때만 읽기 함수에 `reply.args`를 넣는다. 직접 선택한 조건도 같은 함수를 쓴다. 모르는 의도·추가 키·잘못된 조합은 조회하지 않는다. 서버에 샷 행이나 계산 결과를 회신하지 않는다.
+2. `isShotInterpretation(reply, 1)`로 응답 전체를 검사하고 `ready`일 때만 읽기 함수에 `reply.args`를 넣는다. 직접 선택한 조건도 같은 함수를 쓴다. 모르는 의도·추가 키·잘못된 조합은 조회하지 않는다. 서버에 샷 행이나 계산 결과를 회신하지 않는다.
 3. `clarify`의 `shot_period`는 검증한 조건을 유지하고 기간을 고른 뒤 조회한다. `distance_metric`은 캐리 또는 총거리를 명시해 다시 묻는다. `unit: "display"`의 설정이 없으면 `ShotUnitRequired`가 가리키는 필드의 단위를 먼저 확인한다.
 4. `args`, `from`, `to`와 `groups[].values[]`로 적용 조건, 현지 범위, 지표별 원본 집계값·개수와 표시 단위를 보여 준다. 누락값은 0으로 채우지 않는다. 취소된 요청의 반환값은 `undefined`다.
 
 본문에 계정·SQL·샷 데이터를 넣거나 잘못된 버전을 보내면 400이다. 401은 로그인 갱신 후 현재 요청에 한해 한 번 재시도하고, 429는 Retry-After를 따른다. 503이나 `unsupported`를 받았을 때 조건을 빼고 자동 재조회하지 않는다.
+
+## 샷 조건 조회 v2
+
+**Link 로컬 전용** · 같은 로그인과 요청 본문에 `Link-Shot-Query: 2`를 사용한다. SDK의 네 번째 인자를 생략하면 v1이다. 버전 2를 모르는 서버에서 400을 받으면 사용자 조건을 바꿔 재전송하지 않는다. 기존 평균·PC·Power-U 응답은 해당 의도의 검증기를 그대로 거친다.
+
+~~~ts
+import { createShotReader, isShotInterpretation } from '@uneekor/link-client/shot-query';
+
+const read = createShotReader(context, signal);
+const reply = await client.interpretWithShots(message, timeZone, signal, 2);
+if (isShotInterpretation(reply, 2) && reply.status === 'ready') {
+    const result = await read(reply.args);
+    if (result) {
+        if ('shots' in result) showShots(result.shots);
+        else if ('ratios' in result) showRatios(result.ratios);
+        else showAggregates(result.groups);
+    }
+}
+~~~
+
+`query_shots`의 `args`와 `shot_period`의 조건에는 `aggregations`, `list`, `ratio` 중 한 키만 있다. `ready`에는 최근 1~90일, 날짜, 이번 달·지난달, 어제 중 하나가 필수다. `relative_day: "yesterday"`는 기기 현지의 어제 자정부터 오늘 자정 직전까지다. 모든 결과에 `args`, `from`, `to`가 있다. 서버는 SDK 결과를 받거나 반환하지 않는다.
+
+### 샷 목록과 상세 화면
+
+“최근 30일 드라이버 캐리가 가장 긴 샷 5개 보여줘”에 대한 응답이다.
+
+~~~json
+{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"list":{"order_by":"carry","direction":"desc","limit":5}}}
+~~~
+
+- 정렬을 생략하면 `created_at` 내림차순, 수량을 생략하면 10개다. [수치 지표 24종](../work/024-shot-query.md#허용-지표)의 오름차순 `asc`와 내림차순 `desc`를 지원한다. 미측정 정렬값은 제외하고 반올림 전 값으로 정렬한다. 같은 값이면 최신 시각, 같은 시각이면 큰 샷 ID를 우선한다. 동점도 1~50개 제한 안에서 자른다. 51개 이상은 `unsupported`다. 목록에 그룹을 지정할 수 없다.
+- SDK의 `shots[]`에는 `shot_id`, `session_id`, `created_at`(epoch ms), `club`, `ball_flight_type`(미측정은 null), `values[]`가 있다. `values[]`의 `field`로 캐리·총거리·볼스피드·스매시팩터와 추가 정렬·비교 지표를 찾는다. `value`는 저장 단위이고 `display.value`와 `display.unit`은 표시용이다. 빈 배열은 조건에 맞는 샷이 없는 경우다.
+- 행을 누르면 계정·로그인 세대와 요청 상태를 다시 확인하고 같은 계정 DB에서 세션 ID와 샷 ID가 모두 맞는 기록만 연다. 계정 전환·삭제 뒤에 같은 번호의 다른 기록을 열지 않는다. 경로·기기 식별자·이미지는 목록에 없다.
+- “가장 멀리 친 샷 10개”는 `distance_metric`을 먼저 묻는다. 캐리나 총거리와 기간을 넣어 다시 해석한다. “스매시팩터 1.45 이상인 샷만 보여줘”는 `shot_period`로 조건과 정렬을 유지한다. 사용자가 고른 기간을 추가하고 `isShotQuery`로 확인한다.
+
+### 조건 충족 비율
+
+“최근 30일 드라이버 슬라이스 비율 알려줘”에 대한 응답이다.
+
+~~~json
+{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]}}}
+~~~
+
+1. 기간과 `filters`로 유효 샷을 고른다. “A 중 B”는 A가 대상이고 B가 분자 조건이다. 구분이 없으면 클럽으로 대상을 정하고 나머지 조건을 분자에 넣는다. “전체 샷 중” 또는 “전체의 몇 퍼센트”라고 명시하면 클럽도 분자 조건이 될 수 있다. `group_by: "club"`은 클럽마다 따로 계산한다.
+2. `ratio.numerator_filters`의 지표가 모두 유효한 샷이 분모 `total_count`다. 하나라도 누락된 샷은 분모에서 빼고 `unmeasured_count`에 한 번만 센다. 두 수의 합이 대상 샷 수다. 구질은 알려진 15종만 측정으로 인정한다. `SLICE`는 정확히 일치하는 경우다. 푸시·풀 슬라이스를 함께 원하면 세 구질을 명시해 `in`으로 묶는다.
+3. 분모 중 분자 조건을 모두 충족한 수가 `matched_count`다. 기존 수치·범주 비교와 단위를 그대로 적용한다. 분자는 1개 이상이고 대상과 합쳐 서로 다른 필드 최대 6개다. 예를 들어 “캐리 150m 이상인 샷 중 볼스피드 65m/s 이상이고 스매시팩터 1.45 이상인 샷 비율”은 캐리로 대상을 정한 뒤 두 지표를 함께 검사한다.
+4. SDK의 `ratios[]` 각 행에는 `club`(전체는 null), 위 세 개수, `ratio`(0~1), `percentage`(0~100)가 있다. 반올림은 화면에서만 한다. 3샷 중 1샷은 33.3%, 3샷 중 0샷은 0%다. 분모가 0이면 두 비율은 모두 null이다. 그룹 조회에서 대상 샷 자체가 없으면 빈 배열이고, 대상은 있지만 전부 미측정인 클럽은 계산 불가 행으로 남긴다.
 
 ## Agent에서 리포트 종류 선택
 

@@ -321,15 +321,20 @@ pub fn interpret(message: &str) -> Interpretation {
 
 /// Same as [`interpret`], but keeps the reason for a refusal inside the server.
 pub fn try_interpret(message: &str) -> Result<Interpretation, Refusal> {
-    parse(message, false)
+    parse(message, None)
 }
 
-/// Only clients that implement the shot query validator may opt in.
+/// Keep v1 clients on the original aggregate-only grammar.
+pub fn interpret_with_aggregates(message: &str) -> Interpretation {
+    parse(message, Some(shots::Version::Aggregates)).unwrap_or(Interpretation::Unsupported)
+}
+
+/// The CLI and clients with the v2 validator support all three outputs.
 pub fn interpret_with_shots(message: &str) -> Interpretation {
-    parse(message, true).unwrap_or(Interpretation::Unsupported)
+    parse(message, Some(shots::Version::Extended)).unwrap_or(Interpretation::Unsupported)
 }
 
-fn parse(message: &str, allow_shots: bool) -> Result<Interpretation, Refusal> {
+fn parse(message: &str, version: Option<shots::Version>) -> Result<Interpretation, Refusal> {
     // The unread end of a long message may hold a cancellation.
     if message.chars().nth(256).is_some() {
         return Err(Refusal::Blocked);
@@ -340,13 +345,13 @@ fn parse(message: &str, allow_shots: bool) -> Result<Interpretation, Refusal> {
     }
     let normalized = normalize(message);
     // Select one grammar up front. Never retry a refusal with a more permissive interpreter.
-    let shots = allow_shots && shots::applies(&normalized);
+    let shots = version.filter(|v| shots::applies(&normalized, *v));
     if block::stops(message, &normalized, shots) {
         return Err(Refusal::Blocked);
     }
     let (mut text, thanked) = trim_ends(&normalized);
-    if shots {
-        return shots::read(text, thanked).ok_or(Refusal::Blocked);
+    if let Some(version) = shots {
+        return shots::read(text, thanked, version).ok_or(Refusal::Blocked);
     }
     let mut days = None;
     let mut date = None;

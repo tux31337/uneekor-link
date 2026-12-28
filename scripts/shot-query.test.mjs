@@ -16,6 +16,9 @@ const agg = (field, fn = 'avg') => ({ field, function: fn });
 const filter = (field, operator, value, unit) => ({ field, operator, value, ...(unit && { unit }) });
 const query = (filters = [], aggregations = [agg('carry')], period = { period_days: 30 }) =>
     ({ ...period, filters, aggregations });
+const listing = (order_by = 'created_at', direction = 'desc', limit = 10, filters = []) =>
+    ({ period_days: 30, filters, list: { order_by, direction, limit } });
+const ratio = (numerator_filters, filters = []) => ({ period_days: 30, filters, ratio: { numerator_filters } });
 
 async function setup(t) {
     const { local, scope } = databases();
@@ -55,12 +58,22 @@ test('the Rust and TypeScript validators agree and reject invalid inputs before 
     const ctx = { getAccountScope: () => 'local', getAuthGeneration: () => 1,
         units: () => ({}), now: () => now, getDb: () => { opens++; throw Error('unexpected DB'); } };
     const read = createShotReader(ctx, new AbortController().signal);
-    for (const patch of cases.valid) assert.ok(isShotQuery({ ...cases.base, ...patch }), JSON.stringify(patch));
-    for (const patch of cases.invalid) {
-        const raw = { ...cases.base, ...patch };
-        assert.equal(isShotQuery(raw), false, JSON.stringify(patch));
-        assert.equal(isShotInterpretation(ready(raw)), false);
-        await assert.rejects(read(raw), /Invalid shot query/);
+    for (const patch of cases.extended.valid) {
+        const raw = { ...cases.extended.base, ...patch };
+        assert.ok(isShotInterpretation(ready(raw), 2));
+        assert.equal(isShotInterpretation(ready(raw), 1), false);
+    }
+    const prompt = { status: 'clarify', missing: ['shot_period'], args: { filters: [], list: listing().list } };
+    assert.ok(isShotInterpretation(prompt, 2));
+    assert.equal(isShotInterpretation(prompt, 1), false);
+    for (const { base, valid, invalid } of [cases, cases.extended]) {
+        for (const patch of valid) assert.ok(isShotQuery({ ...base, ...patch }), JSON.stringify(patch));
+        for (const patch of invalid) {
+            const raw = { ...base, ...patch };
+            assert.equal(isShotQuery(raw), false, JSON.stringify(patch));
+            assert.equal(isShotInterpretation(ready(raw)), false);
+            await assert.rejects(read(raw), /Invalid shot query/);
+        }
     }
     for (const value of [Infinity, -Infinity, NaN, undefined]) {
         await assert.rejects(read(query([filter('carry', 'gt', value)])), /Invalid shot query/);
@@ -74,6 +87,9 @@ test('the Rust and TypeScript validators agree and reject invalid inputs before 
     ]) assert.equal(isShotInterpretation(input), false);
     await assert.rejects(read(query([], undefined, { date: { year: 2027, month: 1, day: 2 } })), /future/);
     await assert.rejects(read(query([filter('ball_speed', 'gte', 65, 'display')])), /unit required/);
+    const display = [filter('ball_speed', 'gte', 65, 'display')];
+    await assert.rejects(read(listing('carry', 'asc', 5, display)), /unit required/);
+    await assert.rejects(read(ratio(display)), /unit required/);
     assert.equal(opens, 0);
 });
 
@@ -111,6 +127,9 @@ test('actual app schema: shot dates, session cap and metric counts', async (t) =
             g => [g.clubId, [g.carry.meters, g.carry.count], [g.total.meters ?? null, g.total.count]]));
     }
     assert.deepEqual(actual.groups[0].values.map(v => v.value), [210, 230]);
+    assert.deepEqual((await run(listing('carry'))).shots.map(s => s.values[0].value), [220, 200, 120]);
+    assert.deepEqual((await run(ratio([filter('carry', 'gte', 200)]))).ratios[0],
+        { club: null, total_count: 3, matched_count: 2, unmeasured_count: 0, ratio: 2/3, percentage: 2/3 * 100 });
     const legit = Array.from(clubs.CLUBS).filter(c => c.id !== 'PUTTER');
     assert.equal(legit.length, 41);
     for (const club of legit) {
@@ -146,6 +165,7 @@ test('metric validation preserves signed values and legitimate zeroes across fil
     const empty = await run(query([filter('carry', 'gt', 1000)], [agg('carry','count'), agg('total','sum')]));
     assert.deepEqual(empty.groups[0].values.map(v => [v.value,v.count]), [[0,0],[null,0]]);
     for (const patch of cases.valid) await run({ ...cases.base, ...patch });
+    for (const patch of cases.extended.valid) await run({ ...cases.extended.base, ...patch });
 });
 
 test('user units are normalized before comparison and converted after aggregation without rounding', async (t) => {
@@ -182,6 +202,9 @@ test('shot date and calendar month use local midnights including DST, year rollo
         assert.equal(got.to + 1, new Date(2026, month, day + 1).getTime());
         assert.equal((got.to + 1 - got.from) / 3_600_000, { 'Asia/Seoul': 24, 'America/New_York': 23, 'Europe/Berlin': 25 }[zone]);
         assert.equal((await run(query([], undefined, { period_days: 2 }))).from, got.from);
+        const previousDay = await run({ relative_day: 'yesterday', filters: [], list: listing().list });
+        assert.equal(previousDay.from, got.from);
+        assert.equal(previousDay.to, got.to);
     }
     ctx.now = () => new Date(2027, 0, 3).getTime();
     const boundary = new Date(2027, 0, 1).getTime();
@@ -195,6 +218,99 @@ test('shot date and calendar month use local midnights including DST, year rollo
     assert.equal(current.groups[0].values[0].value, 240);
     const leap = await run(query([], undefined, { date: { month: 2, day: 29 } }));
     assert.equal(leap.from, new Date(2024, 1, 29).getTime());
+});
+
+test('lists use a deterministic cutoff, local detail keys and only measured sort values', async t => {
+    const { shot, session, ctx, calls, run } = await setup(t);
+    ctx.units = () => ({ distance: 'yard', speed: 'mph' });
+    await session(2, now);
+    await shot(200, { id: 8, session_id: 2, ball_speed: 65, total: 0, club_path: -1, ball_flight_type: 'SLICE' });
+    await shot(200, { id: 9, created_at: now - 1, ball_speed: 65, club_path: 0 });
+    await shot(205, { id: 2, ball_speed: 65, club_path: -2, ball_flight_type: 'UNKNOWN' });
+    await shot(210, { id: 3, ball_speed: 0, club_path: Infinity });
+    await shot(220, { id: 4, ball_speed: null });
+    await shot(0, { id: 5, ball_speed: 90 });
+    await shot(190, { id: 6, ball_speed: 60 });
+    const ids = async q => (await run(q)).shots.map(s => s.shot_id);
+    const args = listing('ball_speed', 'desc', 2, [filter('ball_speed', 'gte', 140, 'display')]);
+    const got = await run(args);
+    assert.deepEqual(got.shots.map(s => s.shot_id), [8, 2]);
+    assert.equal(got.shots[1].ball_flight_type, null);
+    const { values, ...identity } = got.shots[0];
+    assert.deepEqual(identity, { shot_id: 8, session_id: 2, created_at: now, club: 'DRIVER', ball_flight_type: 'SLICE' });
+    assert.deepEqual(values.map(v => v.field), ['carry', 'total', 'ball_speed', 'smash_factor']);
+    assert.equal(values[0].display.value, units.distanceFromMeters(200, 'yard'));
+    assert.equal(values[1].value, null);
+    assert.equal(values[2].display.value, units.speedFromMs(65, 'mph'));
+    assert.deepEqual(await ids(args), [8, 2]);
+    assert.deepEqual(await ids(listing('ball_speed', 'asc')), [6, 8, 2, 9]);
+    assert.deepEqual(await ids(listing('created_at', 'asc')), [9, 8, 6, 4, 3, 2]);
+    assert.deepEqual(await ids(listing('total')), []);
+    const path = await run(listing('club_path', 'asc'));
+    assert.deepEqual(path.shots.map(s => s.values.at(-1).value), [-2, -1, 0]);
+    assert.doesNotMatch(calls[0].sql, /140|SELECT \*|device_|impact_|image_|app_settings|SLICE/);
+    assert.match(calls[0].sql, /ORDER BY ball_speed DESC, created_at DESC, shot_id DESC LIMIT \?/);
+    assert.deepEqual(calls[0].params.slice(-2), [140 * 0.44704, 2]);
+    for (let i = 10; i <= 60; ++i) await shot(200, { id: i });
+    assert.deepEqual(await ids(listing('created_at', 'desc', 50)), Array.from({ length: 50 }, (_, i) => 60 - i));
+});
+
+test('ratios separate population, missing measurements and matches in a single SQLite read', async t => {
+    const { shot, calls, run, ctx } = await setup(t);
+    for (const [i, label] of ['SLICE', 'PUSH_SLICE', 'PULL_SLICE', 'HOOK', 'UNKNOWN', null].entries()) {
+        await shot(200 + i, { ball_flight_type: label, ball_speed: [65, 60, null, 66, 0, 67][i], smash_factor: [1.45, 1.44, 1.5, null, 0, 1.48][i] });
+    }
+    await shot(199, { club_id: 'IRON7', ball_flight_type: 'DRAW' });
+    await shot(160, { club_id: 'IRON9' });
+    await shot(0, { ball_flight_type: 'SLICE' });
+    const driver = filter('club', 'eq', 'DRIVER');
+    const slice = filter('ball_flight_type', 'eq', 'SLICE');
+    const row = (club, total_count, matched_count, unmeasured_count, ratio) =>
+        ({ club, total_count, matched_count, unmeasured_count, ratio, percentage: ratio === null ? null : ratio * 100 });
+    const all = await run({ ...ratio([slice]), group_by: 'club' });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].sql, /CAST\(matched_count AS REAL\) \/ NULLIF\(total_count, 0\)/);
+    assert.deepEqual(all.ratios, [row('DRIVER', 4, 1, 2, .25), row('IRON7', 1, 0, 0, 0), row('IRON9', 0, 0, 1, null)]);
+    const result = async (filters, base = [driver]) => (await run(ratio(filters, base))).ratios[0];
+    assert.deepEqual(await result([{ ...slice, operator: 'neq' }]), row(null, 4, 3, 2, .75));
+    assert.deepEqual(await result([filter('ball_flight_type', 'in', ['SLICE', 'PUSH_SLICE', 'PULL_SLICE'])]), row(null, 4, 3, 2, .75));
+    assert.deepEqual(await result([slice], [filter('carry', 'gt', 500)]), row(null, 0, 0, 0, null));
+    ctx.units = () => ({ distance: 'yard', speed: 'mph' });
+    const fast = filter('ball_speed', 'gte', 140, 'display');
+    const smash = filter('smash_factor', 'gte', 1.45);
+    assert.deepEqual(await result([fast, smash], [driver, filter('carry', 'between', [210, 225], 'yd')]), row(null, 3, 2, 3, 2/3));
+    assert.deepEqual(await result([smash], [driver, fast]), row(null, 2, 2, 1, 1));
+    assert.deepEqual(await result([fast, slice]), row(null, 3, 1, 3, 1/3));
+    assert.doesNotMatch(calls.at(-1).sql, /DRIVER|SLICE|140|SELECT \*/);
+});
+
+test('list and ratio queries snapshot nested fields and discard late results', async t => {
+    const { shot, ctx, reader, local } = await setup(t);
+    await shot(200, { ball_flight_type: 'SLICE' });
+    const getDb = ctx.getDb;
+    for (const input of [listing(), ratio([filter('ball_flight_type', 'in', ['SLICE', 'HOOK'])])]) {
+        ctx.getDb = getDb;
+        const copy = structuredClone(input);
+        const pending = reader()(input);
+        if (input.list) input.list.limit = 1;
+        else input.ratio.numerator_filters[0].value.pop();
+        assert.deepEqual((await pending).args, copy);
+        const stale = reader();
+        await local.setLocalDbAccount('synthetic-B');
+        assert.equal(await stale(input), undefined);
+        await local.setLocalDbAccount('synthetic-A');
+        for (const reason of ['abort', 'relogin']) {
+            const cancel = new AbortController();
+            let generation = 1;
+            ctx.getAuthGeneration = () => generation;
+            ctx.getDb = async () => ({ getAllAsync: async () => {
+                if (reason === 'abort') cancel.abort();
+                else generation++;
+                return [{}];
+            } });
+            assert.equal(await createShotReader(ctx, cancel.signal)(input), undefined);
+        }
+    }
 });
 
 test('late interpretation, DB open, rows and errors are discarded after cancellation or login change', async (t) => {
@@ -297,7 +413,13 @@ test('authenticated loopback → validated plan → local SQLite, with legacy re
     assert.equal(http.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await http.json(), parsed);
     assert.equal((await post('1', {}, 'expired')).status, 401);
-    for (const bad of ['0', '2', '1, 1', '']) assert.equal((await post(bad)).status, 400);
+    assert.deepEqual(await (await post('2')).json(), parsed);
+    for (const bad of ['0', '3', '1, 1', '1, 2', '2, 2', '']) assert.equal((await post(bad)).status, 400);
+    for (const question of ['오늘 슬라이스 비율', '오늘 캐리가 가장 긴 샷 5개 보여줘']) {
+        assert.deepEqual(await sdk.interpretWithShots(question, zone), { status: 'unsupported' });
+        assert.deepEqual(await sdk.interpret(question, zone), { status: 'unsupported' });
+        assert.ok(isShotInterpretation(await sdk.interpretWithShots(question, zone, undefined, 2)));
+    }
     for (const extra of [{ args: parsed.args }, { shots: [] }, { db_path: 'other.db' }, { account: 'B' }, { sql: 'SELECT 1' }]) {
         assert.equal((await post('1', extra)).status, 400);
     }

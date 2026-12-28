@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'">
+<title>샷 조회 질문과 응답 40가지 | Uneekor Link</title>
+<style>
+:root{--ink:#132b42;--text:#354f64;--muted:#536d83;--line:#d8e2e9;--blue:#174fa9;--teal:#00695b}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f8fa;color:var(--ink);font:16px/1.65 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+button,summary{font:inherit;cursor:pointer;touch-action:manipulation}
+button{color:inherit;background:none;border:0}
+a{color:var(--blue);text-underline-offset:4px}
+:focus-visible{outline:3px solid #f29728;outline-offset:2px}
+.wrap{width:min(1080px,92%);margin:auto}
+header{background:#112c41;color:white}
+header .wrap,nav,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header .wrap{min-height:66px;padding:12px 0;justify-content:space-between}
+.brand{font-size:17px;letter-spacing:.02em}
+.brand span{border-left:1px solid #8197a5;padding-left:15px;margin-left:12px;color:#cee0e9;font-size:14px}
+#save{background:#b0f2e0;color:#093d3b;font-weight:700;padding:8px 15px;border-radius:7px;font-size:14px}
+#save:hover{background:white}
+main{padding:30px 0 60px}
+.meta{color:var(--teal);font-size:14px;font-weight:700}
+h1{line-height:1.3;margin:6px 0 10px;font-size:clamp(26px,4vw,36px);letter-spacing:-.05em}
+h2{font-size:22px;margin:0 0 14px;letter-spacing:-.04em}
+h3{font-size:16px;margin:0 0 6px}
+p{margin:0 0 10px;color:var(--text)}
+.lead{font-size:17px;margin-bottom:18px}
+code,pre,.idx,.endpoint{font-family:Consolas,"SFMono-Regular",monospace}
+code{font-size:.94em;color:#164f91}
+summary{list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"＋";font-size:19px;font-weight:400;line-height:1;color:var(--muted);justify-self:end}
+details[open]>summary:after{content:"−"}
+.box{background:white;border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
+.guide>summary{display:grid;grid-template-columns:1fr auto;align-items:center;padding:14px 18px;gap:10px}
+.guide>summary b{color:var(--teal)}
+.guide .content{border-top:1px solid var(--line);padding:18px}
+.endpoint{font-size:15px;font-weight:bold}
+.endpoint span{color:var(--muted);font-size:14px;font-family:"Malgun Gothic",sans-serif;font-weight:500}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;font-size:15px}
+.cols p:last-child{margin-bottom:0}
+.footnote{font-size:14px;color:var(--muted)}
+.notice{font-size:14px;display:flex;gap:14px;justify-content:space-between;flex-wrap:wrap;line-height:1.6;margin:14px 0 22px}
+nav{gap:6px;margin-bottom:12px}
+nav button{border-radius:20px;padding:6px 13px;font-size:14px;color:var(--text);background:white;border:1px solid var(--line);font-weight:700}
+nav button span{font-size:13px;font-weight:500;margin-left:6px}
+nav button[aria-pressed=true]{background:#153e5b;color:white;border-color:#153e5b}
+nav button:hover{border-color:var(--blue)}
+#fold{margin-left:auto;border:0;background:transparent;min-height:38px}
+.case[open]{border-color:#86aaba;box-shadow:0 4px 14px #203a4d09}
+.case>summary{display:grid;grid-template-columns:2.1em 5.25em minmax(0,1.6fr) minmax(0,1fr) 20px;align-items:center;gap:12px;padding:17px 18px}
+summary:hover{background:#eaf3f961;border-radius:inherit}
+.idx{font-weight:600;color:var(--muted);font-size:15px}
+.badge{color:#006758;background:#dcf5ec;font-weight:700;text-align:center;border-radius:5px;font-size:13px;line-height:2}
+.empty,.legacy{color:#33588a;background:#e7effc}
+.list{color:#174fa9;background:#e5f0ff}
+.ratio{color:#614195;background:#f0ebfc}
+.clarify{color:#8c4d06;background:#fff0d7}
+.unsupported{color:#47596c;background:#eaf0f4}
+.question{font-size:16px;line-height:1.55;font-weight:700;letter-spacing:-.015em}
+.answer{font-size:15px;color:#114b81;font-weight:600;line-height:1.55}
+.info{padding:0 18px 18px}
+.note{padding:13px 16px;background:#f0f5f9;margin-bottom:12px;border-radius:7px;font-size:15px;color:var(--text)}
+.note strong{color:#173754;display:block;margin-bottom:3px}
+.warning{display:block;color:#824514;margin-top:7px;font-weight:bold}
+.follow{display:block;color:var(--blue);font-weight:bold;margin-top:8px;padding:4px 0}
+.preview{width:min(100%,414px);border:1px solid var(--line);padding:12px 14px;border-radius:10px;margin:12px 0;font-size:14px}
+.preview h3{color:var(--muted);font-size:13px}
+.preview summary,.rate{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:7px}
+.preview summary,.rate,.preview p{padding:9px 0;border-top:1px solid var(--line)}
+.preview p{margin:0;font-size:13px}
+.preview small,.rate small{display:block;font-size:12px;color:var(--muted)}
+.preview b{color:var(--blue);font-variant-numeric:tabular-nums}
+.rate{grid-template-columns:1fr auto}
+.track{grid-column:1/-1;height:5px;background:#e9eef5;border-radius:3px;overflow:hidden}
+.track span{display:block;height:100%;background:#057369}
+.actions{gap:4px;margin:10px 0 6px}
+.actions button{font-size:14px;font-weight:bold;padding:7px 12px;border-radius:5px;color:var(--muted)}
+.actions [aria-pressed=true]{background:#e1eeff;color:#174d99}
+.actions button:hover{color:#152e47;background:#e6f1f9}
+.actions .copy{margin-left:auto;color:var(--blue);border:1px solid var(--line)}
+pre{border-radius:8px;padding:16px 18px;background:#11293c;color:#f0f6fa;font-size:14px;line-height:1.52;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:0}
+.key{color:#9cd4ff}.val{color:#a7f4d6}.num{color:#ffd398}
+.caption{margin:7px 0 0;font-size:13px;color:var(--muted)}
+footer{margin-top:32px}
+ol{padding-left:23px;margin:0}
+li{padding:0 0 10px 4px}
+li::marker{color:var(--teal);font-weight:bold}
+footer .box{padding:19px 22px}
+footer p{font-size:14px}
+@media(max-width:800px){
+ .case>summary{grid-template-columns:auto 74px 1fr 20px;gap:8px 12px;padding:14px}
+ .question,.answer{grid-column:1/-1}
+ .case>summary:after{grid-row:1;grid-column:4}
+ .cols{grid-template-columns:minmax(0,1fr)}
+ .notice{gap:4px}
+}
+@media(max-width:560px){
+ .wrap{width:93%}.brand span{display:none}.brand{font-size:15px}
+ main{padding-top:22px}
+ .lead{font-size:16px}
+ .endpoint span{display:block}.endpoint{font-size:14px}
+ .guide>summary,.guide .content,footer .box{padding:13px}
+ .info{padding:0 11px 11px}
+ nav button{padding:5px 10px}
+ .actions button{padding:7px;font-size:13px}
+ .note{padding:12px;font-size:14px}
+ pre{font-size:12px;line-height:1.55;padding:13px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="brand"><strong>UNEEKOR LINK</strong><span>모바일 연동 가이드</span></div>
+<button id="save" type="button">예제 JSON 저장 ↓</button></div></header>
+<main class="wrap">
+<div class="meta">Shot Query v1 · v2　·　로컬 검증본　·　2026. 12. 28.</div>
+<h1>샷 조회 질문과 응답 40가지</h1>
+<p class="lead">서버는 질문을 <strong>조회 조건</strong>으로 바꿉니다. 휴대폰은 현재 계정의 연습 기록으로 <strong>집계, 샷 목록, 조건 충족 비율</strong>을 보여 줍니다.</p>
+<details class="box guide">
+<summary><div class="endpoint"><b>POST</b> /v1/assistant　<span>요청 형식과 지원 헤더 확인</span></div></summary>
+<div class="content cols">
+<div><h3>01번 질문을 보내는 방법</h3>
+<pre>POST /v1/assistant HTTP/1.1
+Authorization: Bearer &lt;access_token&gt;
+Client-Id: &lt;client_id&gt;
+Content-Type: application/json
+Link-Shot-Query: 1
+
+{
+  "message": "최근 30일 드라이버 볼스피드 65m/s 이상인 샷 평균 캐리 알려줘",
+  "time_zone": "Asia/Seoul"
+}</pre></div>
+<div><h3>응답을 받은 뒤</h3>
+<p>본문에는 문장과 시간대만 넣습니다. SDK의 <code>interpretWithShots(message, timeZone, signal)</code>은 집계용 헤더 1을 보냅니다. 목록·비율·어제도 지원하면 네 번째 인자로 <code>2</code>를 넘깁니다. 각 요청 본문 아래에 적용한 헤더를 표시합니다.</p>
+<p><code>ready</code>와 <code>query_shots</code>를 확인하고 응답을 검증한 뒤 <code>args</code>로 로컬 조회를 실행합니다. <code>clarify</code>이면 먼저 누락된 조건을 확인합니다. <code>unsupported</code>이면 조회를 중단합니다.</p>
+<p>기존 평균은 <code>get_report</code>로 올 수 있습니다. 샷 ID, 측정값, 계산 결과는 서버에 보내지 않습니다.</p></div></div></details>
+<div class="notice"><span>서울 DEV와 실제 앱에는 아직 적용되지 않았습니다. 화면 문구는 합성 샷으로 만든 예시입니다.</span><a href="#mobile">모바일 연동 논의 사항 ↓</a></div>
+<nav aria-label="예제 분류"></nav>
+<section id="examples" aria-label="질문별 응답과 화면 예시"></section>
+<noscript>브라우저에서 JavaScript를 허용하면 이 파일에 담긴 응답과 조회 결과를 볼 수 있습니다.</noscript>
+<footer id="mobile">
+<h2>모바일 연동 논의 사항</h2>
+<div class="box">
+<ol>
+<li><strong>어떤 질문을 해석 API로 보낼까요?</strong> 현재 앱의 <code>agent-request.ts</code>에서 09번과 13번은 <code>unknown</code>으로 분류됩니다. 구질과 샷 개수 질문이 해석 요청까지 도달하도록 문장 분기 범위를 정해야 합니다.</li>
+<li><strong>결과를 어떻게 표시할까요?</strong> 04번처럼 지표마다 유효 샷 수가 다르고, 05번처럼 클럽별 결과가 여러 행일 수 있습니다. 06번처럼 표시 설정을 사용한 조건에는 실제 적용한 단위를 함께 보여 주는 안을 제안합니다.</li>
+<li><strong>어떻게 다시 물어볼까요?</strong> 12번과 15번은 기존 조건을 유지하고 기간만 선택합니다. 13번과 14번은 기간과 거리 기준이 들어간 문장 전체를 다시 보냅니다. 11번의 빈 결과, 38번의 미측정, 39번의 수량 초과는 구분합니다.</li>
+<li><strong>샷을 누르면 어디로 이동할까요?</strong> 19번 목록에서 행을 펼치면 상세 화면으로 전달할 두 ID가 보입니다. 이동 시 현재 계정과 로그인 세대를 확인하고 같은 세션의 샷을 다시 읽습니다.</li>
+</ol></div>
+<details class="box guide"><summary><strong>클라이언트 구현과 검수 기준</strong></summary>
+<div class="content cols">
+<div><h3>요청 및 응답 처리</h3>
+<p>현재 앱의 <code>link.ts</code>에는 지원 헤더가 없고 <code>average-request.ts</code>는 기존 응답의 키를 검사합니다. 신규 응답 검증과 화면 처리를 연결한 후 헤더를 켭니다. 01번, 17번, 18번으로 호환성을 확인합니다.</p>
+<p>SDK의 <code>createShotReader(context, signal)</code>로 해석 요청 전에 계정과 로그인 상태를 고정합니다. <code>isShotInterpretation</code>으로 검증한 새 응답 중 준비된 것만 <code>read(reply.args)</code>에 전달합니다. 추가 키와 알 수 없는 조합은 거부합니다.</p>
+<p>입력 교체, 화면 이탈, 취소, 계정 변경 시 같은 요청을 중단합니다. 재로그인 후 늦게 도착한 결과도 폐기합니다. <code>undefined</code>는 빈 결과로 그리지 않습니다.</p></div>
+<div><h3>조건과 집계</h3>
+<p>기간은 <code>period_days</code>(오늘 포함 1~90일), <code>date</code>, <code>calendar_month</code>(이번 달 또는 지난달), v2의 <code>relative_day</code>(어제) 중 하나입니다. <code>from</code>과 <code>to</code>는 현지 달력을 기준으로 계산한 밀리초 시각입니다.</p>
+<p>필터는 서로 다른 필드 최대 6개를 모두 충족해야 합니다. 집계는 최대 8개이며 <code>avg</code>, <code>min</code>, <code>max</code>, <code>sum</code>, <code>count</code>를 씁니다. 같은 지표의 집계와 개수는 한 줄로 표시할 수 있습니다.</p>
+<p>최근 100개 세션 중 연습 모드에서 퍼팅을 제외하고, 클럽이 확인되며 캐리가 양수인 샷을 사용합니다. <code>values[].value</code>는 원래 단위의 결과, <code>display</code>는 표시 단위로 환산한 결과입니다.</p></div>
+<div><h3>목록 · list</h3>
+<p>기본 최신 10개, 최대 50개입니다. 지표 정렬 시 미측정 샷을 제외합니다. 동점이면 최근 시각, 같은 시각이면 큰 샷 ID가 먼저입니다. <code>shots[].values</code>에는 캐리·총거리·볼스피드·스매시팩터와 추가 정렬·필터 지표가 담깁니다.</p></div>
+<div><h3>비율 · ratio</h3>
+<p>기간과 <code>filters</code>에 맞는 샷 중 <code>numerator_filters</code>의 지표가 모두 측정된 샷이 분모입니다. 모두 충족한 샷이 분자입니다. 구질은 15종만 인정합니다. 27번과 36번에서 단일 구질과 복합 구질의 차이를 확인하세요. 분모가 0이면 퍼센트는 <code>null</code>입니다.</p></div>
+</div></details>
+<details class="box guide"><summary><strong>예제 JSON을 테스트에 사용하는 방법</strong></summary>
+<div class="content">
+<p>상단 버튼으로 전체 예제를 저장합니다. <code>cases[].headers</code>는 공통 인증과 Content-Type을 제외한 추가 헤더입니다. <code>body</code>는 요청 본문, <code>response</code>는 실제 로컬 HTTP 200 응답입니다. <code>localResult</code>는 준비된 샷 조회에만 담기는 SDK 결과입니다. 예제 파일을 통째로 API에 보내지 않습니다.</p>
+<p><code>fixture</code>에는 2026년 12월 28일 13시(서울) 기준의 합성 샷 12개와 단위 설정을 담았습니다. <code>columns</code> 순서로 <code>rows</code>를 읽고 날짜마다 별도 연습 세션에 퍼팅이 아닌 샷으로 넣습니다. 날짜가 처음 등장하는 순서대로 세션 ID를, 행 순서대로 샷 ID를 1부터 부여합니다. 시각 문자열은 밀리초로 변환합니다. 캐리가 0인 한 샷은 모든 조회에서 제외됩니다.</p>
+<p>웹 연결 없이 열 수 있습니다. 실제 계정과 기기 정보는 포함하지 않았습니다.</p>
+</div></details>
+<p class="footnote">Uneekor Link · 로컬 해석 API 0.5.0 · feature/shot-query · 2026. 12. 28.</p>
+</footer>
+</main>
+
+<script id="samples" type="application/json">
+{
+  "method": "POST", "path": "/v1/assistant",
+  "fixture": {
+    "now": "2026-12-28T13:00:00+09:00", "time_zone": "Asia/Seoul", "units": {"distance":"meter","speed":"m/s"},
+    "columns": ["created_at","club_id","carry","total","ball_speed","back_spin","club_path","ball_flight_type","smash_factor"],
+    "rows": [
+      ["2026-12-28T11:00:00+09:00","DRIVER",200,240,65,2450,-2.5,"SLICE",1.45],
+      ["2026-12-28T11:01:00+09:00","DRIVER",220,null,69,2550,1.5,"DRAW",1.49],
+      ["2026-12-28T11:02:00+09:00","DRIVER",100,118,60,2600,-1.5,"PULL_SLICE",1.32],
+      ["2026-12-28T11:03:00+09:00","DRIVER",0,280,75,2400,0,"SLICE",1.47],
+      ["2026-12-27T11:00:00+09:00","IRON7",140,152,46,4500,0,"STRAIGHT",1.31],
+      ["2026-12-20T11:00:00+09:00","IRON7",150,160,48,4200,0,"STRAIGHT",1.35],
+      ["2026-12-20T11:01:00+09:00","IRON7",155,167,50,4050,1,"HOOK",1.38],
+      ["2026-11-18T11:00:00+09:00","DRIVER",190,215,60,2450,0,"STRAIGHT",1.4],
+      ["2026-11-18T11:01:00+09:00","DRIVER",210,235,66,2550,0,"FADE",1.46],
+      ["2026-11-18T11:02:00+09:00","IRON7",155,162,52,3500,1,"DRAW",1.36],
+      ["2026-12-27T11:01:00+09:00","IRON5",187,199,65,4000,1,"SLICE",null],
+      ["2026-12-27T11:02:00+09:00","WEDGE_P",95,null,null,null,null,null,null]
+    ]
+  },
+  "cases": [
+    {"id":"01","headers":{"Link-Shot-Query":"1"},"body":{"message":"최근 30일 드라이버 볼스피드 65m/s 이상인 샷 평균 캐리 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"},{"field":"ball_speed","operator":"gte","value":65}],"aggregations":[{"field":"carry","function":"avg"},{"field":"carry","function":"count"}]}},
+     "localResult":{"args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"},{"field":"ball_speed","operator":"gte","value":65}],"aggregations":[{"field":"carry","function":"avg"},{"field":"carry","function":"count"}]},"from":1795878000000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"carry","function":"avg","count":2,"value":210,"display":{"unit":"m","value":210}},{"field":"carry","function":"count","count":2,"value":2,"display":{"unit":"count","value":2}}]}]}},
+    {"id":"02","headers":{"Link-Shot-Query":"1"},"body":{"message":"최근 일주일 평균 볼스피드 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":7,"filters":[],"aggregations":[{"field":"ball_speed","function":"avg"},{"field":"ball_speed","function":"count"}]}},
+     "localResult":{"args":{"period_days":7,"filters":[],"aggregations":[{"field":"ball_speed","function":"avg"},{"field":"ball_speed","function":"count"}]},"from":1797865200000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"ball_speed","function":"avg","count":5,"value":61,"display":{"unit":"m/s","value":61}},{"field":"ball_speed","function":"count","count":5,"value":5,"display":{"unit":"count","value":5}}]}]}},
+    {"id":"03","headers":{"Link-Shot-Query":"1"},"body":{"message":"12월 20일 7번 아이언으로 캐리 150m 넘긴 샷 몇 개야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"date":{"month":12,"day":20},"filters":[{"field":"club","operator":"eq","value":"IRON7"},{"field":"carry","operator":"gt","value":150}],"aggregations":[{"field":"carry","function":"count"}]}},
+     "localResult":{"args":{"date":{"month":12,"day":20},"filters":[{"field":"club","operator":"eq","value":"IRON7"},{"field":"carry","operator":"gt","value":150}],"aggregations":[{"field":"carry","function":"count"}]},"from":1797692400000,"to":1797778799999,"groups":[{"club":null,"values":[{"field":"carry","function":"count","count":1,"value":1,"display":{"unit":"count","value":1}}]}]}},
+    {"id":"04","headers":{"Link-Shot-Query":"1"},"body":{"message":"이번 달 최고 비거리 얼마야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[],"aggregations":[{"field":"carry","function":"max"},{"field":"carry","function":"count"},{"field":"total","function":"max"},{"field":"total","function":"count"}]}},
+     "localResult":{"args":{"calendar_month":"current","filters":[],"aggregations":[{"field":"carry","function":"max"},{"field":"carry","function":"count"},{"field":"total","function":"max"},{"field":"total","function":"count"}]},"from":1796050800000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"carry","function":"max","count":8,"value":220,"display":{"unit":"m","value":220}},{"field":"carry","function":"count","count":8,"value":8,"display":{"unit":"count","value":8}},{"field":"total","function":"max","count":6,"value":240,"display":{"unit":"m","value":240}},{"field":"total","function":"count","count":6,"value":6,"display":{"unit":"count","value":6}}]}]}},
+    {"id":"05","headers":{"Link-Shot-Query":"1"},"body":{"message":"지난달 클럽별 평균 백스핀 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"previous","filters":[],"aggregations":[{"field":"back_spin","function":"avg"},{"field":"back_spin","function":"count"}],"group_by":"club"}},
+     "localResult":{"args":{"calendar_month":"previous","filters":[],"aggregations":[{"field":"back_spin","function":"avg"},{"field":"back_spin","function":"count"}],"group_by":"club"},"from":1793458800000,"to":1796050799999,"groups":[{"club":"DRIVER","values":[{"field":"back_spin","function":"avg","count":2,"value":2500,"display":{"unit":"rpm","value":2500}},{"field":"back_spin","function":"count","count":2,"value":2,"display":{"unit":"count","value":2}}]},{"club":"IRON7","values":[{"field":"back_spin","function":"avg","count":1,"value":3500,"display":{"unit":"rpm","value":3500}},{"field":"back_spin","function":"count","count":1,"value":1,"display":{"unit":"count","value":1}}]}]}},
+    {"id":"06","headers":{"Link-Shot-Query":"1"},"body":{"message":"최근 7일 볼스피드가 65 이상인데 캐리가 210m 미만인 샷 몇 개야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":7,"filters":[{"field":"ball_speed","operator":"gte","value":65,"unit":"display"},{"field":"carry","operator":"lt","value":210}],"aggregations":[{"field":"carry","function":"count"}]}},
+     "localResult":{"args":{"period_days":7,"filters":[{"field":"ball_speed","operator":"gte","value":65,"unit":"display"},{"field":"carry","operator":"lt","value":210}],"aggregations":[{"field":"carry","function":"count"}]},"from":1797865200000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"carry","function":"count","count":2,"value":2,"display":{"unit":"count","value":2}}]}]}},
+    {"id":"07","headers":{"Link-Shot-Query":"1"},"body":{"message":"오늘 볼스피드 140mph 이상 샷의 총거리 합계","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":1,"filters":[{"field":"ball_speed","operator":"gte","value":140,"unit":"mph"}],"aggregations":[{"field":"total","function":"sum"},{"field":"total","function":"count"}]}},
+     "localResult":{"args":{"period_days":1,"filters":[{"field":"ball_speed","operator":"gte","value":140,"unit":"mph"}],"aggregations":[{"field":"total","function":"sum"},{"field":"total","function":"count"}]},"from":1798383600000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"total","function":"sum","count":1,"value":240,"display":{"unit":"m","value":240}},{"field":"total","function":"count","count":1,"value":1,"display":{"unit":"count","value":1}}]}]}},
+    {"id":"08","headers":{"Link-Shot-Query":"1"},"body":{"message":"최근 7일 클럽패스 -2.5~0도 사이 슬라이스 샷의 최소 총거리 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":7,"filters":[{"field":"club_path","operator":"between","value":[-2.5,0]},{"field":"ball_flight_type","operator":"eq","value":"SLICE"}],"aggregations":[{"field":"total","function":"min"},{"field":"total","function":"count"}]}},
+     "localResult":{"args":{"period_days":7,"filters":[{"field":"club_path","operator":"between","value":[-2.5,0]},{"field":"ball_flight_type","operator":"eq","value":"SLICE"}],"aggregations":[{"field":"total","function":"min"},{"field":"total","function":"count"}]},"from":1797865200000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"total","function":"min","count":1,"value":240,"display":{"unit":"m","value":240}},{"field":"total","function":"count","count":1,"value":1,"display":{"unit":"count","value":1}}]}]}},
+    {"id":"09","headers":{"Link-Shot-Query":"1"},"body":{"message":"이번 달 드라이버 또는 7번 아이언 슬라이스 또는 훅 샷 몇 개야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[{"field":"club","operator":"in","value":["DRIVER","IRON7"]},{"field":"ball_flight_type","operator":"in","value":["SLICE","HOOK"]}],"aggregations":[{"field":"carry","function":"count"}]}},
+     "localResult":{"args":{"calendar_month":"current","filters":[{"field":"club","operator":"in","value":["DRIVER","IRON7"]},{"field":"ball_flight_type","operator":"in","value":["SLICE","HOOK"]}],"aggregations":[{"field":"carry","function":"count"}]},"from":1796050800000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"carry","function":"count","count":2,"value":2,"display":{"unit":"count","value":2}}]}]}},
+    {"id":"10","headers":{"Link-Shot-Query":"1"},"body":{"message":"이번 달 스매시팩터 1.45 이상인 샷 평균 볼스피드 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[{"field":"smash_factor","operator":"gte","value":1.45}],"aggregations":[{"field":"ball_speed","function":"avg"},{"field":"ball_speed","function":"count"}]}},
+     "localResult":{"args":{"calendar_month":"current","filters":[{"field":"smash_factor","operator":"gte","value":1.45}],"aggregations":[{"field":"ball_speed","function":"avg"},{"field":"ball_speed","function":"count"}]},"from":1796050800000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"ball_speed","function":"avg","count":2,"value":67,"display":{"unit":"m/s","value":67}},{"field":"ball_speed","function":"count","count":2,"value":2,"display":{"unit":"count","value":2}}]}]}},
+    {"id":"11","headers":{"Link-Shot-Query":"1"},"body":{"message":"오늘 드라이버 캐리 300m 이상인 샷 평균 볼스피드 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":1,"filters":[{"field":"club","operator":"eq","value":"DRIVER"},{"field":"carry","operator":"gte","value":300}],"aggregations":[{"field":"ball_speed","function":"avg"},{"field":"ball_speed","function":"count"}]}},
+     "localResult":{"args":{"period_days":1,"filters":[{"field":"club","operator":"eq","value":"DRIVER"},{"field":"carry","operator":"gte","value":300}],"aggregations":[{"field":"ball_speed","function":"avg"},{"field":"ball_speed","function":"count"}]},"from":1798383600000,"to":1798430400000,"groups":[{"club":null,"values":[{"field":"ball_speed","function":"avg","count":0,"value":null,"display":{"unit":"m/s","value":null}},{"field":"ball_speed","function":"count","count":0,"value":0,"display":{"unit":"count","value":0}}]}]}},
+    {"id":"12","headers":{"Link-Shot-Query":"1"},"body":{"message":"드라이버 볼스피드 65 이상인 샷 평균 캐리 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["shot_period"],"args":{"filters":[{"field":"club","operator":"eq","value":"DRIVER"},{"field":"ball_speed","operator":"gte","value":65,"unit":"display"}],"aggregations":[{"field":"carry","function":"avg"},{"field":"carry","function":"count"}]}}},
+    {"id":"13","headers":{"Link-Shot-Query":"1"},"body":{"message":"7번 아이언으로 150m 넘긴 샷 몇 개야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["distance_metric"]}},
+    {"id":"14","headers":{"Link-Shot-Query":"2"},"body":{"message":"가장 멀리 친 샷 10개 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["distance_metric"]}},
+    {"id":"15","headers":{"Link-Shot-Query":"2"},"body":{"message":"드라이버 슬라이스 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["shot_period"],"args":{"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]}}}},
+    {"id":"16","headers":{"Link-Shot-Query":"1"},"body":{"message":"지난달이랑 이번 달 드라이버 평균 비교해줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"unsupported"}},
+    {"id":"17","headers":{"Link-Shot-Query":"1"},"body":{"message":"최근 30일 드라이버 평균 캐리 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"get_report","args":{"period_days":30,"aggregation":"average","club":"DRIVER","metric":"carry"}}},
+    {"id":"18","headers":{},"body":{"message":"최근 30일 드라이버 볼스피드 65m/s 이상인 샷 평균 캐리 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"unsupported"}},
+    {"id":"19","headers":{"Link-Shot-Query":"2"},"body":{"message":"최근 30일 드라이버 캐리가 가장 긴 샷 5개 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"list":{"order_by":"carry","direction":"desc","limit":5}}},
+     "localResult":{"args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"list":{"order_by":"carry","direction":"desc","limit":5}},"from":1795878000000,"to":1798430400000,"shots":[{"shot_id":2,"session_id":1,"created_at":1798423260000,"club":"DRIVER","ball_flight_type":"DRAW","values":[{"field":"carry","value":220,"display":{"unit":"m","value":220}},{"field":"total","value":null,"display":{"unit":"m","value":null}},{"field":"ball_speed","value":69,"display":{"unit":"m/s","value":69}},{"field":"smash_factor","value":1.49,"display":{"unit":"","value":1.49}}]},{"shot_id":1,"session_id":1,"created_at":1798423200000,"club":"DRIVER","ball_flight_type":"SLICE","values":[{"field":"carry","value":200,"display":{"unit":"m","value":200}},{"field":"total","value":240,"display":{"unit":"m","value":240}},{"field":"ball_speed","value":65,"display":{"unit":"m/s","value":65}},{"field":"smash_factor","value":1.45,"display":{"unit":"","value":1.45}}]},{"shot_id":3,"session_id":1,"created_at":1798423320000,"club":"DRIVER","ball_flight_type":"PULL_SLICE","values":[{"field":"carry","value":100,"display":{"unit":"m","value":100}},{"field":"total","value":118,"display":{"unit":"m","value":118}},{"field":"ball_speed","value":60,"display":{"unit":"m/s","value":60}},{"field":"smash_factor","value":1.32,"display":{"unit":"","value":1.32}}]}]}},
+    {"id":"20","headers":{"Link-Shot-Query":"2"},"body":{"message":"오늘 볼스피드가 가장 빠른 샷 10개 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":1,"filters":[],"list":{"order_by":"ball_speed","direction":"desc","limit":10}}},
+     "localResult":{"args":{"period_days":1,"filters":[],"list":{"order_by":"ball_speed","direction":"desc","limit":10}},"from":1798383600000,"to":1798430400000,"shots":[{"shot_id":2,"session_id":1,"created_at":1798423260000,"club":"DRIVER","ball_flight_type":"DRAW","values":[{"field":"carry","value":220,"display":{"unit":"m","value":220}},{"field":"total","value":null,"display":{"unit":"m","value":null}},{"field":"ball_speed","value":69,"display":{"unit":"m/s","value":69}},{"field":"smash_factor","value":1.49,"display":{"unit":"","value":1.49}}]},{"shot_id":1,"session_id":1,"created_at":1798423200000,"club":"DRIVER","ball_flight_type":"SLICE","values":[{"field":"carry","value":200,"display":{"unit":"m","value":200}},{"field":"total","value":240,"display":{"unit":"m","value":240}},{"field":"ball_speed","value":65,"display":{"unit":"m/s","value":65}},{"field":"smash_factor","value":1.45,"display":{"unit":"","value":1.45}}]},{"shot_id":3,"session_id":1,"created_at":1798423320000,"club":"DRIVER","ball_flight_type":"PULL_SLICE","values":[{"field":"carry","value":100,"display":{"unit":"m","value":100}},{"field":"total","value":118,"display":{"unit":"m","value":118}},{"field":"ball_speed","value":60,"display":{"unit":"m/s","value":60}},{"field":"smash_factor","value":1.32,"display":{"unit":"","value":1.32}}]}]}},
+    {"id":"21","headers":{"Link-Shot-Query":"2"},"body":{"message":"스매시팩터 1.45 이상인 샷만 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["shot_period"],"args":{"filters":[{"field":"smash_factor","operator":"gte","value":1.45}],"list":{"order_by":"created_at","direction":"desc","limit":10}}}},
+    {"id":"22","headers":{"Link-Shot-Query":"2"},"body":{"message":"오늘 스매시팩터 1.45 이상인 샷만 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":1,"filters":[{"field":"smash_factor","operator":"gte","value":1.45}],"list":{"order_by":"created_at","direction":"desc","limit":10}}},
+     "localResult":{"args":{"period_days":1,"filters":[{"field":"smash_factor","operator":"gte","value":1.45}],"list":{"order_by":"created_at","direction":"desc","limit":10}},"from":1798383600000,"to":1798430400000,"shots":[{"shot_id":2,"session_id":1,"created_at":1798423260000,"club":"DRIVER","ball_flight_type":"DRAW","values":[{"field":"carry","value":220,"display":{"unit":"m","value":220}},{"field":"total","value":null,"display":{"unit":"m","value":null}},{"field":"ball_speed","value":69,"display":{"unit":"m/s","value":69}},{"field":"smash_factor","value":1.49,"display":{"unit":"","value":1.49}}]},{"shot_id":1,"session_id":1,"created_at":1798423200000,"club":"DRIVER","ball_flight_type":"SLICE","values":[{"field":"carry","value":200,"display":{"unit":"m","value":200}},{"field":"total","value":240,"display":{"unit":"m","value":240}},{"field":"ball_speed","value":65,"display":{"unit":"m/s","value":65}},{"field":"smash_factor","value":1.45,"display":{"unit":"","value":1.45}}]}]}},
+    {"id":"23","headers":{"Link-Shot-Query":"2"},"body":{"message":"볼스피드 65 이상이고 캐리가 200m 미만인 샷 찾아줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["shot_period"],"args":{"filters":[{"field":"ball_speed","operator":"gte","value":65,"unit":"display"},{"field":"carry","operator":"lt","value":200}],"list":{"order_by":"created_at","direction":"desc","limit":10}}}},
+    {"id":"24","headers":{"Link-Shot-Query":"2"},"body":{"message":"최근 일주일 볼스피드 65 이상이고 캐리가 200m 미만인 샷 찾아줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":7,"filters":[{"field":"ball_speed","operator":"gte","value":65,"unit":"display"},{"field":"carry","operator":"lt","value":200}],"list":{"order_by":"created_at","direction":"desc","limit":10}}},
+     "localResult":{"args":{"period_days":7,"filters":[{"field":"ball_speed","operator":"gte","value":65,"unit":"display"},{"field":"carry","operator":"lt","value":200}],"list":{"order_by":"created_at","direction":"desc","limit":10}},"from":1797865200000,"to":1798430400000,"shots":[{"shot_id":11,"session_id":2,"created_at":1798336860000,"club":"IRON5","ball_flight_type":"SLICE","values":[{"field":"carry","value":187,"display":{"unit":"m","value":187}},{"field":"total","value":199,"display":{"unit":"m","value":199}},{"field":"ball_speed","value":65,"display":{"unit":"m/s","value":65}},{"field":"smash_factor","value":null,"display":{"unit":"","value":null}}]}]}},
+    {"id":"25","headers":{"Link-Shot-Query":"2"},"body":{"message":"어제 슬라이스 난 샷 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"relative_day":"yesterday","filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}],"list":{"order_by":"created_at","direction":"desc","limit":10}}},
+     "localResult":{"args":{"relative_day":"yesterday","filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}],"list":{"order_by":"created_at","direction":"desc","limit":10}},"from":1798297200000,"to":1798383599999,"shots":[{"shot_id":11,"session_id":2,"created_at":1798336860000,"club":"IRON5","ball_flight_type":"SLICE","values":[{"field":"carry","value":187,"display":{"unit":"m","value":187}},{"field":"total","value":199,"display":{"unit":"m","value":199}},{"field":"ball_speed","value":65,"display":{"unit":"m/s","value":65}},{"field":"smash_factor","value":null,"display":{"unit":"","value":null}}]}]}},
+    {"id":"26","headers":{"Link-Shot-Query":"2"},"body":{"message":"이번 달 총거리 오름차순으로 샷 3개 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[],"list":{"order_by":"total","direction":"asc","limit":3}}},
+     "localResult":{"args":{"calendar_month":"current","filters":[],"list":{"order_by":"total","direction":"asc","limit":3}},"from":1796050800000,"to":1798430400000,"shots":[{"shot_id":3,"session_id":1,"created_at":1798423320000,"club":"DRIVER","ball_flight_type":"PULL_SLICE","values":[{"field":"carry","value":100,"display":{"unit":"m","value":100}},{"field":"total","value":118,"display":{"unit":"m","value":118}},{"field":"ball_speed","value":60,"display":{"unit":"m/s","value":60}},{"field":"smash_factor","value":1.32,"display":{"unit":"","value":1.32}}]},{"shot_id":5,"session_id":2,"created_at":1798336800000,"club":"IRON7","ball_flight_type":"STRAIGHT","values":[{"field":"carry","value":140,"display":{"unit":"m","value":140}},{"field":"total","value":152,"display":{"unit":"m","value":152}},{"field":"ball_speed","value":46,"display":{"unit":"m/s","value":46}},{"field":"smash_factor","value":1.31,"display":{"unit":"","value":1.31}}]},{"shot_id":6,"session_id":3,"created_at":1797732000000,"club":"IRON7","ball_flight_type":"STRAIGHT","values":[{"field":"carry","value":150,"display":{"unit":"m","value":150}},{"field":"total","value":160,"display":{"unit":"m","value":160}},{"field":"ball_speed","value":48,"display":{"unit":"m/s","value":48}},{"field":"smash_factor","value":1.35,"display":{"unit":"","value":1.35}}]}]}},
+    {"id":"27","headers":{"Link-Shot-Query":"2"},"body":{"message":"최근 30일 드라이버 슬라이스 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]}}},
+     "localResult":{"args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]}},"from":1795878000000,"to":1798430400000,"ratios":[{"club":null,"total_count":3,"matched_count":1,"unmeasured_count":0,"ratio":0.3333333333333333,"percentage":33.33333333333333}]}},
+    {"id":"28","headers":{"Link-Shot-Query":"2"},"body":{"message":"이번 달 훅 비율은 몇 퍼센트야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"HOOK"}]}}},
+     "localResult":{"args":{"calendar_month":"current","filters":[],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"HOOK"}]}},"from":1796050800000,"to":1798430400000,"ratios":[{"club":null,"total_count":7,"matched_count":1,"unmeasured_count":1,"ratio":0.14285714285714285,"percentage":14.285714285714285}]}},
+    {"id":"29","headers":{"Link-Shot-Query":"2"},"body":{"message":"최근 일주일 스트레이트 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":7,"filters":[],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"STRAIGHT"}]}}},
+     "localResult":{"args":{"period_days":7,"filters":[],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"STRAIGHT"}]}},"from":1797865200000,"to":1798430400000,"ratios":[{"club":null,"total_count":5,"matched_count":1,"unmeasured_count":1,"ratio":0.2,"percentage":20}]}},
+    {"id":"30","headers":{"Link-Shot-Query":"2"},"body":{"message":"클럽별 슬라이스 비율 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["shot_period"],"args":{"filters":[],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]},"group_by":"club"}}},
+    {"id":"31","headers":{"Link-Shot-Query":"2"},"body":{"message":"이번 달 클럽별 슬라이스 비율 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]},"group_by":"club"}},
+     "localResult":{"args":{"calendar_month":"current","filters":[],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]},"group_by":"club"},"from":1796050800000,"to":1798430400000,"ratios":[{"club":"DRIVER","total_count":3,"matched_count":1,"unmeasured_count":0,"ratio":0.3333333333333333,"percentage":33.33333333333333},{"club":"IRON5","total_count":1,"matched_count":1,"unmeasured_count":0,"ratio":1,"percentage":100},{"club":"IRON7","total_count":3,"matched_count":0,"unmeasured_count":0,"ratio":0,"percentage":0},{"club":"WEDGE_P","total_count":0,"matched_count":0,"unmeasured_count":1,"ratio":null,"percentage":null}]}},
+    {"id":"32","headers":{"Link-Shot-Query":"2"},"body":{"message":"드라이버 캐리 200m 이상인 샷 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["shot_period"],"args":{"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"carry","operator":"gte","value":200}]}}}},
+    {"id":"33","headers":{"Link-Shot-Query":"2"},"body":{"message":"최근 30일 드라이버 캐리 200m 이상인 샷 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"carry","operator":"gte","value":200}]}}},
+     "localResult":{"args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"carry","operator":"gte","value":200}]}},"from":1795878000000,"to":1798430400000,"ratios":[{"club":null,"total_count":3,"matched_count":2,"unmeasured_count":0,"ratio":0.6666666666666666,"percentage":66.66666666666666}]}},
+    {"id":"34","headers":{"Link-Shot-Query":"2"},"body":{"message":"스매시팩터 1.45 이상인 샷은 전체의 몇 퍼센트야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"clarify","missing":["shot_period"],"args":{"filters":[],"ratio":{"numerator_filters":[{"field":"smash_factor","operator":"gte","value":1.45}]}}}},
+    {"id":"35","headers":{"Link-Shot-Query":"2"},"body":{"message":"이번 달 스매시팩터 1.45 이상인 샷은 전체의 몇 퍼센트야?","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[],"ratio":{"numerator_filters":[{"field":"smash_factor","operator":"gte","value":1.45}]}}},
+     "localResult":{"args":{"calendar_month":"current","filters":[],"ratio":{"numerator_filters":[{"field":"smash_factor","operator":"gte","value":1.45}]}},"from":1796050800000,"to":1798430400000,"ratios":[{"club":null,"total_count":6,"matched_count":2,"unmeasured_count":2,"ratio":0.3333333333333333,"percentage":33.33333333333333}]}},
+    {"id":"36","headers":{"Link-Shot-Query":"2"},"body":{"message":"최근 30일 드라이버 슬라이스 또는 푸시슬라이스 또는 풀슬라이스 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"in","value":["SLICE","PUSH_SLICE","PULL_SLICE"]}]}}},
+     "localResult":{"args":{"period_days":30,"filters":[{"field":"club","operator":"eq","value":"DRIVER"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"in","value":["SLICE","PUSH_SLICE","PULL_SLICE"]}]}},"from":1795878000000,"to":1798430400000,"ratios":[{"club":null,"total_count":3,"matched_count":2,"unmeasured_count":0,"ratio":0.6666666666666666,"percentage":66.66666666666666}]}},
+    {"id":"37","headers":{"Link-Shot-Query":"2"},"body":{"message":"이번 달 캐리 150m 이상인 샷 중 볼스피드 65m/s 이상이고 스매시팩터 1.45 이상인 샷 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"calendar_month":"current","filters":[{"field":"carry","operator":"gte","value":150}],"ratio":{"numerator_filters":[{"field":"ball_speed","operator":"gte","value":65},{"field":"smash_factor","operator":"gte","value":1.45}]}}},
+     "localResult":{"args":{"calendar_month":"current","filters":[{"field":"carry","operator":"gte","value":150}],"ratio":{"numerator_filters":[{"field":"ball_speed","operator":"gte","value":65},{"field":"smash_factor","operator":"gte","value":1.45}]}},"from":1796050800000,"to":1798430400000,"ratios":[{"club":null,"total_count":4,"matched_count":2,"unmeasured_count":1,"ratio":0.5,"percentage":50}]}},
+    {"id":"38","headers":{"Link-Shot-Query":"2"},"body":{"message":"어제 피칭웨지 슬라이스 비율 알려줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"relative_day":"yesterday","filters":[{"field":"club","operator":"eq","value":"WEDGE_P"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]}}},
+     "localResult":{"args":{"relative_day":"yesterday","filters":[{"field":"club","operator":"eq","value":"WEDGE_P"}],"ratio":{"numerator_filters":[{"field":"ball_flight_type","operator":"eq","value":"SLICE"}]}},"from":1798297200000,"to":1798383599999,"ratios":[{"club":null,"total_count":0,"matched_count":0,"unmeasured_count":1,"ratio":null,"percentage":null}]}},
+    {"id":"39","headers":{"Link-Shot-Query":"2"},"body":{"message":"오늘 캐리가 가장 긴 샷 51개 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"unsupported"}},
+    {"id":"40","headers":{"Link-Shot-Query":"2"},"body":{"message":"최근 30일 총거리가 가장 긴 샷 10개 보여줘","time_zone":"Asia/Seoul"},
+     "response":{"status":"ready","intent":"query_shots","args":{"period_days":30,"filters":[],"list":{"order_by":"total","direction":"desc","limit":10}}},
+     "localResult":{"args":{"period_days":30,"filters":[],"list":{"order_by":"total","direction":"desc","limit":10}},"from":1795878000000,"to":1798430400000,"shots":[{"shot_id":1,"session_id":1,"created_at":1798423200000,"club":"DRIVER","ball_flight_type":"SLICE","values":[{"field":"carry","value":200,"display":{"unit":"m","value":200}},{"field":"total","value":240,"display":{"unit":"m","value":240}},{"field":"ball_speed","value":65,"display":{"unit":"m/s","value":65}},{"field":"smash_factor","value":1.45,"display":{"unit":"","value":1.45}}]},{"shot_id":11,"session_id":2,"created_at":1798336860000,"club":"IRON5","ball_flight_type":"SLICE","values":[{"field":"carry","value":187,"display":{"unit":"m","value":187}},{"field":"total","value":199,"display":{"unit":"m","value":199}},{"field":"ball_speed","value":65,"display":{"unit":"m/s","value":65}},{"field":"smash_factor","value":null,"display":{"unit":"","value":null}}]},{"shot_id":7,"session_id":3,"created_at":1797732060000,"club":"IRON7","ball_flight_type":"HOOK","values":[{"field":"carry","value":155,"display":{"unit":"m","value":155}},{"field":"total","value":167,"display":{"unit":"m","value":167}},{"field":"ball_speed","value":50,"display":{"unit":"m/s","value":50}},{"field":"smash_factor","value":1.38,"display":{"unit":"","value":1.38}}]},{"shot_id":6,"session_id":3,"created_at":1797732000000,"club":"IRON7","ball_flight_type":"STRAIGHT","values":[{"field":"carry","value":150,"display":{"unit":"m","value":150}},{"field":"total","value":160,"display":{"unit":"m","value":160}},{"field":"ball_speed","value":48,"display":{"unit":"m/s","value":48}},{"field":"smash_factor","value":1.35,"display":{"unit":"","value":1.35}}]},{"shot_id":5,"session_id":2,"created_at":1798336800000,"club":"IRON7","ball_flight_type":"STRAIGHT","values":[{"field":"carry","value":140,"display":{"unit":"m","value":140}},{"field":"total","value":152,"display":{"unit":"m","value":152}},{"field":"ball_speed","value":46,"display":{"unit":"m/s","value":46}},{"field":"smash_factor","value":1.31,"display":{"unit":"","value":1.31}}]},{"shot_id":3,"session_id":1,"created_at":1798423320000,"club":"DRIVER","ball_flight_type":"PULL_SLICE","values":[{"field":"carry","value":100,"display":{"unit":"m","value":100}},{"field":"total","value":118,"display":{"unit":"m","value":118}},{"field":"ball_speed","value":60,"display":{"unit":"m/s","value":60}},{"field":"smash_factor","value":1.32,"display":{"unit":"","value":1.32}}]}]}}
+  ]
+}
+</script>
+<script>
+const examples = JSON.parse(document.getElementById('samples').textContent);
+const notes = [
+  ["조건부 평균","평균 캐리 210 m · 2샷","볼스피드가 정확히 65 m/s인 샷도 포함합니다. 캐리 200 m와 220 m의 평균은 210 m입니다. 드라이버로 필터링해도 클럽별로 묶지 않으면 groups[0].club은 null입니다."],
+  ["최근 7일","평균 볼스피드 61 m/s · 5샷","오늘을 포함한 7일입니다. filters가 비어 있어 모든 대상 클럽을 합칩니다. 볼스피드가 있어도 캐리가 0인 샷은 제외합니다."],
+  ["날짜와 초과 조건","캐리 150 m 초과 · 1샷","연도가 없으면 오늘까지 가장 최근의 12월 20일을 선택합니다. gt는 경계값을 제외하므로 150 m와 155 m 중 155 m만 해당합니다. 샷 수는 carry의 count로 받습니다."],
+  ["두 지표의 최댓값","캐리 220 m · 총거리 240 m","캐리는 8샷, 총거리는 6샷에서 측정됐습니다. 캐리 220 m인 샷은 총거리가 비어 있습니다. 최대 총거리 240 m는 다른 샷의 기록입니다. 두 지표에 각각 유효 샷 수를 표시합니다."],
+  ["클럽별 그룹","드라이버 2,500 rpm · 7번 아이언 3,500 rpm","group_by가 club이면 groups의 각 항목을 한 행으로 표시합니다. 지난달은 11월 1일부터 30일까지입니다. 드라이버는 2샷, 7번 아이언은 1샷입니다."],
+  ["단위 생략과 복합 조건","속도 설정이 m/s면 2샷 · mph면 4샷","볼스피드 단위를 생략해 unit이 display입니다. 앱의 단위로 65 이상을 해석하고 캐리 210 m 미만 조건도 함께 적용합니다. 예제 JSON은 m/s 설정입니다. 속도 단위 설정이 없으면 SDK에서 ShotUnitRequired 오류가 발생합니다. 이때 사용할 단위를 물어봅니다."],
+  ["명시한 단위와 합계","총거리 합계 240 m · 유효 1샷","140 mph는 62.5856 m/s입니다. 조건을 통과한 2샷 중 총거리가 있는 1샷만 합산합니다. 속도 비교는 변환 후 반올림하기 전에 수행합니다."],
+  ["구간과 구질","최소 총거리 240 m · 1샷","between은 양끝을 포함하므로 클럽패스가 −2.5°인 샷도 남습니다. SLICE와 PULL_SLICE는 서로 다른 구질입니다."],
+  ["두 범주의 선택","슬라이스 또는 훅 · 2샷","클럽은 드라이버와 7번 아이언 중 하나, 구질은 슬라이스와 훅 중 하나여야 합니다. 각 목록 안에서는 in을 적용하고, 두 목록 사이는 AND로 결합합니다."],
+  ["소수 기준","평균 볼스피드 67 m/s · 2샷","스매시팩터 1.45와 1.49가 조건을 충족합니다. 스매시팩터는 필터에만 쓰고 볼스피드 65 m/s와 69 m/s로 평균을 냅니다."],
+  ["조회 성공, 유효값 없음","이 조건에 맞는 샷이 없습니다.","해석과 조회에 성공했습니다. 그룹을 나누지 않은 이 예제는 평균이 null이고 개수는 0입니다. 평균을 0 m/s로 표시하거나 조건을 자동으로 완화하지 않습니다. 클럽별 조회에서 일치하는 샷이 없으면 groups는 빈 배열입니다."],
+  ["기간 누락","어느 기간을 조회할까요?","missing에 shot_period가 있습니다. args의 필터와 집계 조건을 보관하고 사용자가 기간을 선택할 때까지 조회를 보류합니다. 최근 30일을 선택하면 period_days를 30으로 채우고 다시 검증합니다. m/s 설정에서 210 m, 2샷입니다."],
+  ["거리 기준 누락","캐리와 총거리 중 어느 기준인가요?","missing에 distance_metric만 있고 args가 없습니다. 기간과 거리 기준을 포함한 전체 질문으로 다시 요청합니다. 사용자가 12월 20일과 캐리를 선택한 경우 03번 문장을 보냅니다."],
+  ["거리와 기간 누락","캐리와 총거리 중 어느 기준인가요?","어느 거리를 쓸지 먼저 묻습니다. 10개는 유지하고 기간도 확인합니다. 최근 30일과 총거리를 고르면 40번처럼 문장 전체를 다시 해석합니다.","40"],
+  ["비율의 기간 누락","어느 기간의 드라이버 샷을 볼까요?","드라이버 필터와 슬라이스 조건이 분리돼 있습니다. 기간 선택 전에는 SQLite를 읽지 않습니다.","27"],
+  ["기간 비교","두 기간 비교는 아직 지원하지 않습니다.","한 번의 조회에 기간은 하나입니다. 한쪽 기간만 골라 실행하지 않습니다. 추세 질문도 현재 지원 범위에 없습니다."],
+  ["기존 평균 조회","기존 평균 카드로 처리","지원 헤더를 보내도 이 질문은 기존 get_report로 내려옵니다. 기존 응답 검증과 평균 조회를 그대로 사용합니다. 새 SDK의 샷 조회 함수는 호출하지 않습니다."],
+  ["지원 헤더 생략","01번과 같은 질문 · 미지원 응답","01번과 본문이 같습니다. Link-Shot-Query 헤더를 생략한 이 요청은 unsupported입니다. 지원 여부를 헤더만으로 판단하지 않고 실제 status와 intent를 확인합니다."],
+  ["캐리 내림차순","드라이버 3샷 · 최장 캐리 220 m","요청한 5개보다 적은 3개가 조건을 충족합니다. 각 행을 펼쳐 세션·샷 ID와 상세 화면에 쓸 값을 확인하세요."],
+  ["볼스피드 내림차순","69 → 65 → 60 m/s","가장 빠른 75 m/s의 샷은 캐리가 0이라 제외합니다. 정렬은 저장값 기준이고 표시할 때만 단위를 환산합니다."],
+  ["목록의 기간 누락","어느 기간의 샷을 볼까요?","필터와 기본 최신순 10개를 보관합니다. 오늘을 선택하면 period_days에 1을 넣어 검증합니다.","22"],
+  ["최신순과 경계값","스매시팩터 1.45 이상 · 2샷","정렬 기준과 개수를 생략했습니다. 1.49와 경계값인 1.45가 최신순으로 나옵니다."],
+  ["복합 조건의 기간 누락","어느 기간의 샷을 찾을까요?","두 필터를 함께 보관합니다. 볼스피드는 표시 설정을 따르고 캐리는 미터가 지정됐습니다.","24"],
+  ["두 조건과 표시 단위","5번 아이언 · 65 m/s · 캐리 187 m","볼스피드 65 m/s는 포함하고 캐리 200 m는 제외합니다. 샷 11번만 남습니다."],
+  ["어제와 특정 구질","12월 27일 슬라이스 · 1샷","현지 어제 자정부터 오늘 자정 직전까지입니다. 오늘의 슬라이스와 어제의 구질 미측정 샷은 제외합니다."],
+  ["총거리 오름차순","118 → 152 → 160 m","총거리를 측정하지 못한 샷은 순위에 넣지 않습니다. 동점이면 최근 시각을, 시각도 같으면 큰 샷 ID를 우선해 3개만 표시합니다."],
+  ["단일 구질","드라이버 슬라이스 33.3% · 1/3","드라이버 중 구질이 있는 3샷이 분모입니다. PULL_SLICE도 측정값이므로 분모에 들어가지만 SLICE만 분자에 들어갑니다."],
+  ["숫자와 퍼센트","훅 14.3% · 1/7","이번 달 유효 샷 8개 중 구질 미측정 1개를 제외합니다. SDK는 반올림하지 않고 화면에만 소수 첫째 자리까지 표시합니다."],
+  ["최근 7일의 구질","스트레이트 20% · 1/5","구질이 있는 5샷 중 1샷입니다. 12월 20일의 스트레이트는 이 기간에 포함되지 않습니다."],
+  ["클럽별 조건 보관","어느 기간을 클럽별로 볼까요?","group_by와 분자 조건을 함께 보관합니다. 이번 달을 선택하면 클럽마다 따로 계산합니다.","31"],
+  ["클럽별 분모","드라이버 33.3% · 5번 아이언 100%","7번 아이언은 3샷 중 0샷이어서 0%입니다. 피칭웨지는 구질이 한 번도 측정되지 않아 퍼센트를 표시할 수 없습니다."],
+  ["수치 조건의 기간 누락","어느 기간의 드라이버 샷을 볼까요?","드라이버는 전체 대상 필터, 캐리 200 m 이상은 조건 충족 여부를 가리는 필터입니다.","33"],
+  ["거리 기준 충족률","캐리 200 m 이상 66.7% · 2/3","캐리가 200 m와 220 m인 두 샷이 조건을 충족합니다. 100 m인 한 샷도 분모에 포함합니다."],
+  ["전체 대비 비율","어느 기간의 전체 샷을 볼까요?","기간 선택 전에는 계산하지 않습니다. 클럽 필터가 없어 모든 대상 클럽을 합산합니다.","35"],
+  ["스매시팩터 기준","1.45 이상 33.3% · 2/6","이번 달 유효 샷 8개 중 스매시팩터가 측정된 6샷이 분모입니다. 미측정 2개는 별도로 표시합니다."],
+  ["복합 구질 명시","슬라이스 3종 66.7% · 2/3","in으로 세 구질을 명시했습니다. 27번과 분모가 같고 PULL_SLICE 1샷이 추가로 조건을 충족합니다."],
+  ["분모 필터와 두 분자 조건","두 조건 모두 충족 50% · 2/4","캐리 150 m 이상인 5샷에서 스매시팩터 미측정 1개를 제외합니다. 4샷 중 속도와 스매시팩터 조건을 모두 충족한 샷은 2개입니다."],
+  ["분모가 0인 경우","구질이 측정된 샷이 없습니다.","피칭웨지 샷 1개의 구질을 알 수 없습니다. total_count와 matched_count는 0이고 ratio와 percentage는 null입니다. 0%로 표시하지 않습니다."],
+  ["목록 상한 초과","샷은 한 번에 최대 50개까지 조회할 수 있습니다.","51개 요청은 unsupported입니다. 50개로 줄여 실행하지 않습니다. 서버가 거절 이유를 보내지 않으므로 일반 미지원 화면과 수량 선택 안내를 구분합니다."],
+  ["거리 기준 선택 후","총거리 순위 6샷 · 최장 240 m","14번에서 총거리와 최근 30일을 골랐습니다. 총거리가 없는 샷은 제외합니다. 가장 긴 캐리와 가장 긴 총거리는 다른 샷입니다."]
+];
+const names = {all:'전체', aggregate:'집계', list:'목록', ratio:'비율', empty:'결과 없음', clarify:'재질문', unsupported:'미지원', legacy:'호환성'};
+const list = document.querySelector('#examples');
+const nav = document.querySelector('nav');
+function make(parent, tag, text, className) {
+    const el = document.createElement(tag);
+    if (text) el.textContent = text;
+    if (className) el.className = className;
+    parent.append(el);
+    return el;
+}
+function jsonView(pre, value) {
+    const compact = JSON.stringify(value, null, 2).replace(/\{\n[^{}\[\]]+\n *\}/g, text => {
+        const line = text.replace(/\n */g, ' ');
+        return line.length <= 68 ? line : text;
+    });
+    pre.replaceChildren();
+    const tokens = /"(?:[^"\\]|\\.)*"|[-\d.]+|null|true|false/g;
+    let pos = 0;
+    for (const match of compact.matchAll(tokens)) {
+        const t = match[0];
+        pre.append(compact.slice(pos, match.index));
+        pos = match.index + t.length;
+        make(pre, 'span', t, compact[pos] === ':' ? 'key' : t[0] === '"' ? 'val' : 'num');
+    }
+    pre.append(compact.slice(pos));
+}
+const clubs = {DRIVER:'드라이버', IRON5:'5번 아이언', IRON7:'7번 아이언', WEDGE_P:'피칭웨지'};
+const labels = {carry:'캐리', total:'총거리', ball_speed:'볼스피드', smash_factor:'스매시팩터'};
+const time = new Intl.DateTimeFormat('ko-KR',{timeZone:examples.fixture.time_zone,month:'numeric', day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+function preview(area, data) {
+    const panel = make(area,'div','','preview');
+    if (data.shots) {
+        make(panel,'h3','화면 예시 · 샷을 펼쳐 상세 정보 확인');
+        const metric = data.args.list.order_by;
+        for (const shot of data.shots) {
+            const row = make(panel,'details');
+            const head = make(row,'summary');
+            const name = make(head,'span',clubs[shot.club] ?? shot.club);
+            make(name,'small',time.format(shot.created_at));
+            const values = shot.values.map(({field,display}) => [field,labels[field]+' '+(display.value===null?'—':(display.value+' '+display.unit).trim())]);
+            make(head,'b',(values.find(([field])=>field===metric) ?? values[0])[1]);
+            make(row,'p',values.map(([,value])=>value).join(' · ')+' · 구질 '+(shot.ball_flight_type ?? '미측정'));
+            make(row,'code','session_id '+shot.session_id+' · shot_id '+shot.shot_id);
+        }
+    } else {
+        make(panel,'h3','화면 예시 · 충족 샷 / 측정 샷');
+        for (const item of data.ratios) {
+            const row = make(panel,'div','','rate');
+            const club = make(row,'span',clubs[item.club] ?? item.club ?? '조회 대상');
+            make(club,'small',item.matched_count+' / '+item.total_count+'샷'+(item.unmeasured_count?' · 미측정 '+item.unmeasured_count+'샷':''));
+            const percent = item.percentage;
+            make(row,'b',percent===null?'계산 불가':Number(percent.toFixed(1))+'%');
+            if (percent!==null) make(make(row,'div','','track'),'span').style.width = percent+'%';
+        }
+    }
+}
+const cards = examples.cases.map(({id,headers,body,response,localResult}, i) => {
+    const [title, result, note, next] = notes[i];
+    const version = headers['Link-Shot-Query'];
+    const type = !version||response.intent==='get_report' ? 'legacy' : id==='11' ? 'empty' :
+        response.status!=='ready' ? response.status : localResult.shots ? 'list' : localResult.ratios ? 'ratio' : 'aggregate';
+    const card = make(list,'details','','box case');
+    card.dataset.type = type;
+    card.open = i === 0;
+    const summary = make(card,'summary');
+    make(summary,'span',id,'idx');
+    make(summary,'span',names[type],'badge '+type);
+    make(summary,'span',body.message,'question');
+    make(summary,'span',result,'answer');
+    const area = make(card,'div','','info');
+    const info = make(area,'div','','note');
+    make(info,'strong',title);
+    info.append(note);
+    if (next) {
+        const follow = make(info,'button','조건을 선택한 뒤 · '+next+'번 보기 →','follow');
+        follow.onclick = () => {
+            filters[0].click();
+            const target = cards.find(card=>card.querySelector('.idx').textContent===next);
+            target.open = true;
+            target.querySelector('summary').focus();
+            target.scrollIntoView({block:'start'});
+        };
+    }
+    if (['09','13'].includes(id)) make(info,'span','현재 모바일 앱은 이 문장을 서버에 보내기 전에 unknown으로 분류합니다.','warning');
+    if (localResult?.shots || localResult?.ratios) preview(area,localResult);
+    if (response.status==='clarify'||response.status==='unsupported') make(area,'p','SDK 조회 전 · SQLite를 읽지 않습니다.','caption');
+    const actions = make(area,'div','','actions');
+    const pre = make(area,'pre');
+    const caption = make(area,'p','','caption');
+    const views = [['서버 응답',response,'HTTP 200 · '+response.status + (response.intent ? ' · '+response.intent : '')]];
+    if (localResult) views.push(['SDK 결과',localResult,'휴대폰에서 계산한 예시 · 표시 단위 m, m/s · 서버 응답에 포함되지 않음']);
+    views.push(['요청 본문',body,'POST /v1/assistant · '+(version?'Link-Shot-Query: '+version:'지원 헤더 생략')]);
+    let current = response;
+    const buttons = views.map(([label,value,desc]) => {
+        const tab = make(actions,'button',label);
+        tab.onclick = () => {
+            current = value;
+            buttons.forEach(el=>el.setAttribute('aria-pressed',String(el===tab)));
+            jsonView(pre,value);
+            caption.textContent = desc;
+        };
+        return tab;
+    });
+    buttons[0].click();
+    const copy = make(actions,'button','JSON 복사','copy');
+    copy.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(JSON.stringify(current,null,2));
+            copy.textContent = '복사 완료';
+        } catch {
+            const range = document.createRange();
+            range.selectNodeContents(pre);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            copy.textContent = '선택한 내용 복사';
+        }
+        setTimeout(()=>copy.textContent='JSON 복사',1600);
+    };
+    return card;
+});
+const filters = Object.keys(names).map(type => {
+    const visible = cards.filter(el=>type==='all'||el.dataset.type===type);
+    const button = make(nav,'button',names[type]);
+    make(button,'span',String(visible.length));
+    button.setAttribute('aria-pressed',String(type==='all'));
+    button.onclick = () => {
+        filters.forEach(el=>el.setAttribute('aria-pressed',String(el===button)));
+        cards.forEach(el=>{el.hidden=!visible.includes(el);el.open=el===visible[0]});
+    };
+    return button;
+});
+const fold = make(nav,'button','모두 접기');
+fold.id = 'fold';
+fold.onclick = () => cards.forEach(el=>el.open=false);
+document.querySelector('#save').onclick = () => {
+    const file = new Blob([JSON.stringify(examples,null,2)+'\n'],{type:'application/json'});
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'shot-query-examples.json';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),3000);
+};
+</script>
+</body>
+</html>

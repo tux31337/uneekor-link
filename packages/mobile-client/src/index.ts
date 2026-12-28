@@ -603,7 +603,7 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
     }
 
     async function request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST',
-        controllerToken?: string, permissionRevision?: string, assistant?: { version?: 1; software?: boolean; signal?: AbortSignal }): Promise<T> {
+        controllerToken?: string, permissionRevision?: string, assistant?: { version?: 1 | 2; software?: boolean; signal?: AbortSignal }): Promise<T> {
         const token = await credentials();
         const headers: Record<string, string> = { Authorization: 'Bearer ' + token.access_token };
         if (path.endsWith('/gameday-update?catalog=true')) {
@@ -732,9 +732,10 @@ function clientFor(baseUrl: string, accessToken: () => Credentials | Promise<Cre
         interpretWithSoftware: (message: string, timeZone: string, signal?: AbortSignal) =>
             request<Interpretation | SoftwareInterpretation>('/v1/assistant', { message, time_zone: timeZone },
                 'POST', undefined, undefined, { software: true, signal }),
-        interpretWithShots: (message: string, timeZone: string, signal?: AbortSignal) =>
-            request<Interpretation | ShotInterpretation>('/v1/assistant', { message, time_zone: timeZone },
-                'POST', undefined, undefined, { version: 1, signal }),
+        // Existing callers stay on aggregates. Opt into v2 only after adding list and ratio handling.
+        interpretWithShots: <V extends 1 | 2 = 1>(message: string, timeZone: string, signal?: AbortSignal, version?: V) =>
+            request<Interpretation | ShotInterpretation<V>>('/v1/assistant', { message, time_zone: timeZone },
+                'POST', undefined, undefined, { version: version ?? 1, signal }),
         syncChats: (cursor: number, changes: ChatChange[]) => request<ChatPage>('/v1/chats/sync', { cursor, changes }),
         receiveReports: (receiving: boolean) => request<{ device_id: string; receiving: boolean }>('/v1/report-devices', { receiving }),
         reportRequests: () => request<ReportInbox>('/v1/report-requests'),

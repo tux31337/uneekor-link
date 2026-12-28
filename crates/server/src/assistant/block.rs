@@ -39,18 +39,22 @@ fn negated(text: &str) -> bool {
 }
 
 /// `message` keeps its spaces; `text` is the normalized form without them.
-pub(super) fn stops(message: &str, text: &str, shots: bool) -> bool {
+pub(super) fn stops(message: &str, text: &str, shots: Option<super::shots::Version>) -> bool {
     // Too short or too common to look for without the spaces around them.
     let word = |word: &str| {
         let word = word.trim_matches(|c: char| !c.is_alphanumeric());
         matches!(word, "안" | "마" | "노")
-            || word.starts_with("어제")
+            || (word.starts_with("어제") && shots != Some(super::shots::Version::Extended))
             || word.ends_with("까지")
             || word.to_ascii_lowercase().starts_with("pc")
     };
     // "웨지 말고" is a change of club, not the "-지 말고" of "만들지 말고".
     let text = &text.replace("웨지", "웨");
-    let extra = if shots { &[][..] } else { REPORT_ONLY };
+    let extra = if shots.is_some() {
+        &[][..]
+    } else {
+        REPORT_ONLY
+    };
     let mut phrases = PHRASES
         .iter()
         .chain(extra)

@@ -18,8 +18,8 @@ paths:
         - in: header
           name: Link-Shot-Query
           required: false
-          schema: { type: string, enum: ['1'] }
-          description: 샷 조회 조건과 재질문을 검증할 수 있을 때만 보낸다. 다른 값과 중복 헤더는 거부한다.
+          schema: { type: string, enum: ['1', '2'] }
+          description: 1은 집계, 2는 집계·목록·비율과 어제를 지원한다. 해당 버전의 응답과 재질문을 검증할 수 있을 때만 보낸다. 다른 값과 중복 헤더는 거부한다.
         - in: header
           name: Link-Software-Intent
           required: false
@@ -242,7 +242,7 @@ components:
       type: string
       enum: [install, update, download, start, stop]
     ShotInterpretation:
-      description: Link-Shot-Query 헤더가 1인 로컬 검증용 응답. 조회 조건을 완성하고 검증하기 전에는 DB를 읽지 않는다.
+      description: Link-Shot-Query 헤더가 있는 로컬 검증용 응답. 조회 조건을 완성하고 검증하기 전에는 DB를 읽지 않는다. 거리 기준이 모호하면 캐리 또는 총거리를 명시해 다시 요청한다. 기간만 빠졌으면 args에 기간을 추가하고 재검증한다.
       oneOf:
         - type: object
           additionalProperties: false
@@ -257,34 +257,53 @@ components:
           properties:
             status: { type: string, enum: [clarify] }
             missing: { type: array, minItems: 1, maxItems: 1, items: { type: string, enum: [shot_period] } }
-            args:
-              type: object
-              additionalProperties: false
-              required: [filters, aggregations]
-              properties:
-                filters: { $ref: '#/components/schemas/ShotFilters' }
-                aggregations: { $ref: '#/components/schemas/ShotAggregations' }
-                group_by: { type: string, enum: [club] }
+            args: { $ref: '#/components/schemas/ShotPlan' }
         - type: object
           additionalProperties: false
           required: [status, missing]
           properties:
             status: { type: string, enum: [clarify] }
             missing: { type: array, minItems: 1, maxItems: 1, items: { type: string, enum: [distance_metric] } }
+    ShotOutput:
+      description: aggregations, list, ratio 중 정확히 한 키만 쓴다. 목록은 그룹을 허용하지 않는다.
+      oneOf:
+        - required: [aggregations]
+        - required: [list]
+        - required: [ratio]
+      not:
+        required: [list, group_by]
+    ShotPlan:
+      type: object
+      additionalProperties: false
+      required: [filters]
+      allOf:
+        - $ref: '#/components/schemas/ShotOutput'
+      properties:
+        filters: { $ref: '#/components/schemas/ShotFilters' }
+        aggregations: { $ref: '#/components/schemas/ShotAggregations' }
+        list: { $ref: '#/components/schemas/ShotList' }
+        ratio: { $ref: '#/components/schemas/ShotRatio' }
+        group_by: { type: string, enum: [club] }
     ShotQuery:
       type: object
       additionalProperties: false
-      required: [filters, aggregations]
+      required: [filters]
+      allOf:
+        - $ref: '#/components/schemas/ShotOutput'
       oneOf:
         - required: [period_days]
         - required: [date]
         - required: [calendar_month]
+        - required: [relative_day]
       properties:
         period_days: { type: integer, minimum: 1, maximum: 90 }
         date: { $ref: '#/components/schemas/CalendarDay' }
         calendar_month: { type: string, enum: [current, previous] }
+        relative_day: { type: string, enum: [yesterday], description: v2 전용. 휴대폰 현지 달력에서 어제 자정부터 오늘 자정 직전까지다. }
         filters: { $ref: '#/components/schemas/ShotFilters' }
         aggregations: { $ref: '#/components/schemas/ShotAggregations' }
+        list: { $ref: '#/components/schemas/ShotList' }
+        ratio: { $ref: '#/components/schemas/ShotRatio' }
         group_by: { type: string, enum: [club], description: 생략 시 1행이고 지정 시 최대 41행이다. }
       example:
         period_days: 30
@@ -294,6 +313,34 @@ components:
         aggregations:
           - { field: carry, function: avg }
           - { field: carry, function: count }
+    ShotList:
+      type: object
+      description: v2 전용. 기본값은 최신순 10개다. 지표 정렬은 미측정을 제외하고 동점이면 최근 시각, 큰 샷 ID 순으로 제한을 적용한다. 상세 화면용 ID와 표시값은 기기에서만 읽는다.
+      additionalProperties: false
+      required: [order_by, direction, limit]
+      properties:
+        order_by:
+          oneOf:
+            - type: string
+              enum: [created_at]
+            - $ref: '#/components/schemas/ShotMetric'
+        direction: { type: string, enum: [asc, desc] }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+      example: { order_by: carry, direction: desc, limit: 5 }
+    ShotRatio:
+      type: object
+      description: v2 전용. 기간·filters·그룹을 적용한 유효 샷 중 분자 지표가 모두 측정된 샷이 분모다. 분자 조건을 모두 충족하면 분자에 포함한다. 전체 필터는 중복 필드 없이 최대 6개다. SLICE는 정확히 일치해야 하며 복합 구질은 in으로 지정한다. 분모가 0이면 비율과 퍼센트는 null이다.
+      additionalProperties: false
+      required: [numerator_filters]
+      properties:
+        numerator_filters:
+          allOf:
+            - $ref: '#/components/schemas/ShotFilters'
+            - type: array
+              minItems: 1
+      example:
+        numerator_filters:
+          - { field: ball_flight_type, operator: eq, value: SLICE }
     ShotMetric:
       type: string
       enum: [carry, total, ball_speed, club_speed, launch_angle, side_angle, back_spin, side_spin,

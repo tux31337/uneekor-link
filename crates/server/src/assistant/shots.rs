@@ -1,13 +1,20 @@
-//! A metric, an optional comparison and an aggregate are independent phrases.
+//! Periods, predicates and the requested output are independent phrases.
 //! Nothing from this module is used as an identifier or an expression in a database.
 use super::{
-    clubs, read_any, read_term, strip_any, Intent, Interpretation, Metric, Missing, PromptArgs,
-    Request, Term,
+    clubs, number, read_any, read_term, strip_any, Intent, Interpretation, Metric, Missing,
+    PromptArgs, Request, Term,
 };
 use link_protocol::assistant::shots::{
-    Aggregation, Dimension, Field, Filter, Function, GroupBy, Month, Operator, Period, ShotPlan,
-    Unit, Value, MAX_FILTERS, MAX_VALUE,
+    Aggregation, Dimension, Direction, Field, Filter, Function, GroupBy, Month, Operator, OrderBy,
+    Period, RelativeDay, ShotList, ShotPlan, ShotRatio, Unit, Value, DEFAULT_LIST_LIMIT,
+    MAX_FILTERS, MAX_VALUE,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Version {
+    Aggregates,
+    Extended,
+}
 
 const METRICS: &[(&str, Field)] = &[
     ("볼스피드", Field::BallSpeed),
@@ -108,8 +115,41 @@ const MONTHS: &[(&str, Month)] = &[
     ("저번달", Month::Previous),
 ];
 
+#[derive(Clone, Copy)]
+enum Sort {
+    Time(Direction),
+    Metric(Direction),
+    Distance(Direction),
+    Speed(Direction),
+}
+
+const SORTS: &[(&str, Sort)] = &[
+    ("최신순", Sort::Time(Direction::Desc)),
+    ("오래된순", Sort::Time(Direction::Asc)),
+    ("시간오름차순", Sort::Time(Direction::Asc)),
+    ("시간내림차순", Sort::Time(Direction::Desc)),
+    ("오름차순", Sort::Metric(Direction::Asc)),
+    ("내림차순", Sort::Metric(Direction::Desc)),
+    ("상위", Sort::Metric(Direction::Desc)),
+    ("하위", Sort::Metric(Direction::Asc)),
+    ("낮은순", Sort::Metric(Direction::Asc)),
+    ("높은순", Sort::Metric(Direction::Desc)),
+    ("가장낮은", Sort::Metric(Direction::Asc)),
+    ("가장높은", Sort::Metric(Direction::Desc)),
+    ("짧은순", Sort::Distance(Direction::Asc)),
+    ("긴순", Sort::Distance(Direction::Desc)),
+    ("가장짧은", Sort::Distance(Direction::Asc)),
+    ("가장긴", Sort::Distance(Direction::Desc)),
+    ("가장먼", Sort::Distance(Direction::Desc)),
+    ("가장멀리", Sort::Distance(Direction::Desc)),
+    ("느린순", Sort::Speed(Direction::Asc)),
+    ("빠른순", Sort::Speed(Direction::Desc)),
+    ("가장느린", Sort::Speed(Direction::Asc)),
+    ("가장빠른", Sort::Speed(Direction::Desc)),
+];
+
 // Ordinary get_report requests (including corrections and the date picker) stay on 024.
-pub(super) fn applies(text: &str) -> bool {
+pub(super) fn applies(text: &str, version: Version) -> bool {
     METRICS.iter().any(|(word, _)| text.contains(word))
         || FUNCTIONS.iter().any(|(word, _)| text.contains(word))
         || MONTHS.iter().any(|(word, _)| text.contains(word))
@@ -117,6 +157,18 @@ pub(super) fn applies(text: &str) -> bool {
         || FLIGHTS.iter().any(|(word, _)| text.contains(word))
         || text.contains("또는")
         || text.contains('~') && text.contains("사이")
+        || version == Version::Extended && extended_request(text)
+}
+
+fn extended_request(text: &str) -> bool {
+    // "친 샷" can also be context in an implicit average or Power-U request.
+    let report =
+        "평균 average 리포트 레포트 보고서 report 파워유 power 거리 캐리 토탈 토털 carry total";
+    ["비율", "비중", "퍼센트", "몇%", "목록", "리스트"]
+        .iter()
+        .any(|word| text.contains(word))
+        || SORTS.iter().any(|(word, _)| text.contains(word))
+        || text.contains('샷') && !report.split(' ').any(|word| text.contains(word))
 }
 
 fn decimal(text: &str) -> Option<(f64, &str)> {
@@ -241,6 +293,67 @@ fn label(field: Field, first: String, mut text: &str) -> Option<(Filter, &str)> 
     ))
 }
 
+enum Phrase {
+    Yesterday,
+    List,
+    Sort(Sort),
+    SortRequest,
+    Limit(u32),
+    Among,
+    Ratio,
+    PercentQuestion { of_all: bool },
+}
+
+fn phrase(text: &str) -> Option<(Phrase, &str)> {
+    if let Some(rest) = text.strip_prefix("어제") {
+        return Some((Phrase::Yesterday, rest.strip_prefix('의').unwrap_or(rest)));
+    }
+    if let Some(rest) = strip_any(text, ["목록", "리스트"]) {
+        return Some((Phrase::List, rest));
+    }
+    if let Some((sort, rest)) = read_any(text, SORTS) {
+        return Some((Phrase::Sort(sort), rest));
+    }
+    if let Some(tail) = text.strip_prefix("정렬") {
+        let rest = if tail.is_empty() {
+            tail
+        } else {
+            let (Term::Request(Request::Other), rest) = read_term(tail)? else {
+                return None;
+            };
+            rest
+        };
+        return Some((Phrase::SortRequest, rest));
+    }
+    if let Some(rest) = text.strip_prefix("한개").filter(|s| !s.starts_with('월')) {
+        return Some((Phrase::Limit(1), rest));
+    }
+    if let Some((n, suffix)) = number(text) {
+        // "2개월" is a duration, never a row count.
+        return suffix
+            .strip_prefix('개')
+            .filter(|s| !s.starts_with('월'))
+            .map(|s| (Phrase::Limit(n), s));
+    }
+    let scope = text.strip_prefix("전체샷").unwrap_or(text);
+    if let Some(rest) = strip_any(scope, ["중에서", "중에", "중"]) {
+        return Some((Phrase::Among, rest));
+    }
+    if let Some(rest) = strip_any(text, ["비율", "비중", "퍼센트"]) {
+        return Some((Phrase::Ratio, rest));
+    }
+    let question = text.strip_prefix("전체의").unwrap_or(text);
+    let tail = strip_any(question, ["몇퍼센트", "몇%"])?;
+    let rest =
+        strip_any(tail, ["야", "예요", "인가요", "지", "일까", "인지알려줘"]).unwrap_or(tail);
+    Some((
+        Phrase::PercentQuestion {
+            of_all: question != text,
+        },
+        rest,
+    ))
+}
+
 #[derive(Default)]
 struct Question {
     period: Option<Period>,
@@ -249,15 +362,48 @@ struct Question {
     function: Option<Function>,
     targets: Vec<Field>,
     ambiguous_distance: bool,
+    summary_distance: bool,
     request: bool,
     relative: bool,
     per_day: bool,
+    shot: bool,
+    list: bool,
+    sort: Option<Sort>,
+    limit: Option<u8>,
+    ratio: bool,
+    among: Option<usize>,
 }
 
 impl Question {
-    fn finish(mut self, thanked: bool) -> Option<Interpretation> {
-        let function = self.function?;
-        if (thanked && !self.request) || (self.per_day && function == Function::Avg) {
+    fn accept(&mut self, phrase: Phrase) -> Option<()> {
+        match phrase {
+            Phrase::Yesterday if !self.relative && self.period.is_none() => {
+                self.period = Some(Period::Relative {
+                    relative_day: RelativeDay::Yesterday,
+                });
+            }
+            Phrase::List if !self.list => self.list = true,
+            Phrase::Sort(sort) if self.sort.is_none() => self.sort = Some(sort),
+            Phrase::SortRequest if self.sort.is_some() && !self.request => self.request = true,
+            Phrase::Limit(n) if self.limit.is_none() => self.limit = Some(u8::try_from(n).ok()?),
+            Phrase::Ratio if !self.ratio => self.ratio = true,
+            Phrase::PercentQuestion { of_all } if !self.request => {
+                if of_all && self.among.replace(0).is_some() {
+                    return None;
+                }
+                self.request = true;
+                self.ratio = true;
+            }
+            Phrase::Among if self.among.is_none() && !self.ratio => {
+                self.among = Some(self.filters.len())
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn aggregate(mut self, function: Function) -> Option<ShotPlan> {
+        if self.per_day && function == Function::Avg {
             return None;
         }
         // All eligible swings have a measured carry. Count it to count shots.
@@ -274,14 +420,90 @@ impl Question {
                 });
             }
         }
-        let plan = ShotPlan::new(self.filters, aggregations, self.group_by)?;
-        if self.ambiguous_distance {
+        ShotPlan::new(self.filters, aggregations, self.group_by)
+    }
+
+    fn proportion(mut self) -> Option<ShotPlan> {
+        if !self.targets.is_empty() {
+            return None;
+        }
+        // "A 중 B" makes the boundary explicit. Otherwise the club scopes the
+        // population and all measured predicates describe the numerator.
+        let (filters, numerator_filters) = if let Some(index) = self.among {
+            let numerator = self.filters.split_off(index);
+            (self.filters, numerator)
+        } else {
+            self.filters
+                .into_iter()
+                .partition(|f| f.field == Field::Club)
+        };
+        ShotPlan::ratio(filters, ShotRatio { numerator_filters }, self.group_by)
+    }
+
+    fn listing(self) -> Option<ShotPlan> {
+        if self.group_by.is_some() || !(self.shot || self.list) {
+            return None;
+        }
+        let metric = |field: Field, direction| (OrderBy::Metric(field), direction);
+        let (order_by, direction) = match (self.sort, self.targets.as_slice()) {
+            (None, []) => (OrderBy::CreatedAt, Direction::Desc),
+            (Some(Sort::Time(dir)), []) => (OrderBy::CreatedAt, dir),
+            (Some(Sort::Metric(dir)), [field]) => metric(*field, dir),
+            (Some(Sort::Speed(dir)), [field]) if field.dimension() == Dimension::Speed => {
+                metric(*field, dir)
+            }
+            (Some(Sort::Distance(dir)), [field]) if field.dimension() == Dimension::Distance => {
+                metric(*field, dir)
+            }
+            _ => return None,
+        };
+        ShotPlan::list(
+            self.filters,
+            ShotList {
+                order_by,
+                direction,
+                limit: self.limit.unwrap_or(DEFAULT_LIST_LIMIT),
+            },
+        )
+    }
+
+    fn finish(mut self, thanked: bool, version: Version) -> Option<Interpretation> {
+        let wants_list = self.list || self.limit.is_some() || self.sort.is_some();
+        if (thanked && !self.request)
+            || (self.among.is_some() && !self.ratio)
+            || (self.ratio && self.function.is_some())
+            || (wants_list && (self.ratio || self.function.is_some()))
+        {
+            return None;
+        }
+        let period = self.period;
+        let mut ambiguous = self.ambiguous_distance;
+        let plan = if let Some(function) = self.function {
+            self.aggregate(function)?
+        } else if self.ratio {
+            self.proportion()?
+        } else if version == Version::Extended {
+            // Validate the rest of the ranking (including the limit) before
+            // prompting. No provisional metric ever leaves this function.
+            if (matches!(self.sort, Some(Sort::Distance(_))) && self.targets.is_empty())
+                || (self.summary_distance
+                    && self.targets == [Field::Carry, Field::Total]
+                    && matches!(self.sort, Some(Sort::Distance(_) | Sort::Metric(_))))
+            {
+                ambiguous = true;
+                self.targets = vec![Field::Carry];
+            }
+            self.listing()?
+        } else {
+            return None;
+        };
+        if ambiguous {
             return Some(Interpretation::Clarify {
                 missing: [Missing::DistanceMetric],
                 args: None,
             });
         }
-        Some(match self.period {
+        Some(match period {
             Some(period) => Interpretation::Ready(Intent::QueryShots(plan.during(period)?)),
             None => Interpretation::Clarify {
                 missing: [Missing::ShotPeriod],
@@ -301,14 +523,28 @@ impl Question {
     }
 }
 
-pub(super) fn read(mut text: &str, thanked: bool) -> Option<Interpretation> {
+pub(super) fn read(mut text: &str, thanked: bool, version: Version) -> Option<Interpretation> {
     let mut q = Question::default();
     let mut recent = false;
     let mut particle = false;
     while !text.is_empty() {
         let mut allow_particle = true;
         let mut is_recent = false;
-        let rest = if let Some((calendar_month, rest)) = read_any(text, MONTHS) {
+        let extra = if version == Version::Extended {
+            // The report grammar treats "하나만 보여줘" as polite filler.
+            // In a list it is an explicit limit and must never expand to ten.
+            phrase(text).or_else(|| {
+                text.strip_prefix("하나")
+                    .filter(|_| (q.shot || q.list) && q.function.is_none())
+                    .map(|rest| (Phrase::Limit(1), rest))
+            })
+        } else {
+            None
+        };
+        let rest = if let Some((phrase, rest)) = extra {
+            q.accept(phrase)?;
+            rest
+        } else if let Some((calendar_month, rest)) = read_any(text, MONTHS) {
             if q.relative || q.period.is_some() {
                 return None;
             }
@@ -319,7 +555,15 @@ pub(super) fn read(mut text: &str, thanked: bool) -> Option<Interpretation> {
         } else if let Some((flight, tail)) = read_any(text, FLIGHTS) {
             let (filter, rest) = label(Field::BallFlightType, flight.to_owned(), tail)?;
             q.filters.push(filter);
-            rest
+            if version == Version::Extended {
+                strip_any(
+                    rest,
+                    ["인", "난", "이난", "가난", "나온", "이나온", "가나온"],
+                )
+                .unwrap_or(rest)
+            } else {
+                rest
+            }
         } else if let Some((function, tail)) = read_any(text, FUNCTIONS) {
             if q.function.replace(function).is_some() {
                 return None;
@@ -334,12 +578,15 @@ pub(super) fn read(mut text: &str, thanked: bool) -> Option<Interpretation> {
             } else {
                 tail
             }
-        } else if let Some((_, rest)) = comparison(text, Field::Carry) {
+        } else if let Some((filter, rest)) = comparison(text, Field::Carry) {
             // A distance threshold without an explicit carry/total is never executable.
             if q.ambiguous_distance {
                 return None;
             }
             q.ambiguous_distance = true;
+            if version == Version::Extended {
+                q.filters.push(filter);
+            }
             rest
         } else {
             let (term, tail) = read_term(text)?;
@@ -372,13 +619,17 @@ pub(super) fn read(mut text: &str, thanked: bool) -> Option<Interpretation> {
                 Term::Metric(Metric::Carry) => q.measure(Field::Carry, tail),
                 Term::Metric(Metric::Total) => q.measure(Field::Total, tail),
                 Term::Metric(Metric::Summary) | Term::Distance => {
-                    if let Some((_, rest)) = comparison(tail, Field::Carry) {
+                    if let Some((filter, rest)) = comparison(tail, Field::Carry) {
                         if q.ambiguous_distance {
                             return None;
                         }
                         q.ambiguous_distance = true;
+                        if version == Version::Extended {
+                            q.filters.push(filter);
+                        }
                         rest
                     } else {
+                        q.summary_distance = text.starts_with("비거리") || text.starts_with("거리");
                         q.targets.extend([Field::Carry, Field::Total]);
                         tail
                     }
@@ -396,7 +647,10 @@ pub(super) fn read(mut text: &str, thanked: bool) -> Option<Interpretation> {
                     allow_particle = false;
                     tail
                 }
-                Term::Context => tail,
+                Term::Context => {
+                    q.shot |= text.starts_with('샷');
+                    tail
+                }
                 _ => return None,
             }
         };
@@ -407,5 +661,5 @@ pub(super) fn read(mut text: &str, thanked: bool) -> Option<Interpretation> {
         recent = is_recent;
         text = rest.trim_start_matches([' ', ',']);
     }
-    q.finish(thanked)
+    q.finish(thanked, version)
 }

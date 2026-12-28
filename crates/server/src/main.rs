@@ -802,7 +802,8 @@ async fn interpret(
     let mut versions = headers.get_all(shots::HEADER).iter();
     let legacy: fn(&str) -> _ = match (versions.next(), versions.next()) {
         (None, None) => assistant::interpret,
-        (Some(v), None) if v == shots::VERSION => assistant::interpret_with_shots,
+        (Some(v), None) if v == shots::VERSION => assistant::interpret_with_aggregates,
+        (Some(v), None) if v == shots::EXTENDED_VERSION => assistant::interpret_with_shots,
         _ => return Err(invalid()),
     };
     let reply = if extended {

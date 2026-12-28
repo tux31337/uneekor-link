@@ -260,7 +260,7 @@ test('Seoul and local interpretation agree on dates, PC proposals and report fil
     assert.deepEqual(localSchema, { oneOf: [...media.schema.oneOf, local.components.schemas.ShotInterpretation, local.components.schemas.SoftwareInterpretation] });
     assert.equal(source.parameters[0].name, 'Link-Shot-Query');
     assert.equal(source.parameters[0].required, false);
-    assert.deepEqual(source.parameters[0].schema.enum, ['1']);
+    assert.deepEqual(source.parameters[0].schema.enum, ['1', '2']);
     assert.equal(source.parameters[1].name, 'Link-Software-Intent');
     assert.equal(source.parameters[1].required, false);
     assert.deepEqual(source.parameters[1].schema.enum, ['1']);
@@ -287,8 +287,29 @@ test('Seoul and local interpretation agree on dates, PC proposals and report fil
     ]) assert.equal(ajv.validate(localSchema, invalid), false);
     const shots = args => ready('query_shots', args);
     const cases = JSON.parse(await read('crates/server/tests/shot-query-cases.json'));
-    for (const patch of cases.valid) {
-        const response = shots({ ...cases.base, ...patch });
+    for (const { base, valid } of [cases, cases.extended]) {
+        for (const patch of valid) {
+            const response = shots({ ...base, ...patch });
+            check(localSchema, response);
+            assert.equal(ajv.validate(media.schema, response), false);
+        }
+    }
+    for (const change of [
+        { list: { order_by: 'device_key', direction: 'asc', limit: 1 } },
+        { list: { order_by: 'carry', direction: 'desc', limit: 51 } },
+        { list: { order_by: 'carry', direction: 'desc', limit: 1 }, group_by: 'club' },
+        { ...cases.base, list: { order_by: 'carry', direction: 'desc', limit: 1 } },
+        { ratio: { numerator_filters: [] } },
+        { ratio: { numerator_filters: [{ field: 'carry', operator: 'gt', value: 20, unit: 'mph' }] } },
+    ]) {
+        const args = { filters: [], ...change };
+        assert.equal(ajv.validate(localSchema, shots({ period_days: 1, ...args })), false);
+        assert.equal(ajv.validate(localSchema, { status: 'clarify', missing: ['shot_period'], args }), false);
+    }
+    const html = await read('docs/integration/shot-query-examples.html');
+    const samples = JSON.parse(html.match(/<script id="samples" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+    for (const { body, response } of samples.cases) {
+        check(source.requestBody.content['application/json'].schema, body);
         check(localSchema, response);
         assert.equal(ajv.validate(media.schema, response), false);
     }
